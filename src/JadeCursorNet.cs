@@ -34,7 +34,7 @@ namespace JadeCursor
 
         public static void EnsureTls()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; } catch { }
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; } catch { }  // assign, NOT |= (default Ssl3|Tls makes handshakes time out)
             try { ServicePointManager.DefaultConnectionLimit = 8; } catch { }
         }
 

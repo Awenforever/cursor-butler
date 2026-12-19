@@ -2,7 +2,7 @@
   "version": "4.0.0",
   "notes": "v4.0.0：新增 自升级（启动自动检查 / 主窗口「检查更新」→ 弹窗确认后一键升级）与 主题库（主窗口「主题库」→ 在线获取并一键安装主题）。",
   "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.0.0/JadeCursorSetup.exe",
-  "setup_sha256": "6f3a2b86788c560f76abe1c8b6f6e2f1b8c5861ba9cc195ba81a5df85599f785",
+  "setup_sha256": "c4b8a11a499f4dec56201de49885c417e5ca8f793e428a2b23764c4afb931935",
   "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.0.0/JadeCursorTray.exe",
-  "tray_sha256": "c06846dffb798614c340663880ede4253a5dea77922010848c9d8e2c29cb2876"
+  "tray_sha256": "de5f719e63333fc6eb803f7a7e424e9e34ffc5c04daa9c1fa8fb69c095f55eb2"
 }
