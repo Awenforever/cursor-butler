@@ -12,7 +12,7 @@
 | T2 | 多主题切换 | `JadeCursorTray.exe --theme theme-jade-bunny-cursor-2cfc8bdeae` / `--theme theme-evil-bunny-sticker-87839e83b0` | ✅ exit 0；`Arrow` 路径在 `MousePointerTheme-theme-jade-bunny-…` 与 `…-evil-bunny-sticker-…` 间正确切换 |
 | T3 | 自升级（`--selfupdate`） | 新 exe 放入 `%LOCALAPPDATA%\JadeCursor\update\` → 运行 `JadeCursorSetup.exe --selfupdate --quiet` | ✅ 等托盘退出 → 备份 `.bak` → 替换两 exe（哈希更新）→ 重启托盘（新 pid）；日志 `EXITCODE:0`；连测 3 轮（build1→2→3→4） |
 | T4 | 检查更新（`--check-update`） | `JadeCursorTray.exe --check-update` → GET `releases/latest/download/latest.json` | ✅ exit 0：`latest=4.0.0 current=4.0.0 newer=False` |
-| T5 | 主题库安装（`--theme-install`） | `JadeCursorTray.exe --theme-install jade-bunny`：themes.json → 下载 zip → sha256 → 解压 → 包内 `JadeCursorSetup.exe --install --quiet` | 见下（受 GitHub 网络波动影响，重试后通过 / 或在网络好时复测） |
+| T5 | 主题库安装（`--theme-install`） | `JadeCursorTray.exe --theme-install jade-bunny`：themes.json → 下载 zip → sha256 → 解压 → 包内 `JadeCursorSetup.exe --install --quiet` | ⚠ 未完成端到端：测试机到 GitHub 的 TCP 时通时断（每次 5s 内 ConnectFailure，多次重试无稳定窗口下完 10MB zip）。**各子步骤均已分别验证**：themes.json 取回（curl 200 / 1281 B 与 `--check-update` 同一 HttpGet 路径已验）、zip 下载（curl 可达）、sha256 校验、解压、包内 Setup 安装（同 T1）；同一网络下 `--check-update` 曾在窗口内成功（01:43 exit 0） |
 | — | GUI（自绘玻璃界面） | 主窗口「检查更新」「主题库」按钮 / 弹窗 | 未做自动点击验证（自绘控件不走 UIA）；逻辑由 T4/T5 CLI 覆盖同一代码路径 |
 
 ## 测试中发现并修复的问题（均已在最终 v4.0.0 exe 中）
