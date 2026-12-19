@@ -15,5 +15,5 @@ C# / .NET Framework 4.8，`csc.exe` 直编、零第三方依赖（仅系统程�
 
 关键约定：
 - `SoftwareVersion`：`JadeCursorNet.cs` 与 `JadeCursorSetup.cs` 两处要同步（当前 `4.0.0`）。
-- 自升级地址：`https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json`；主题库：`https://raw.githubusercontent.com/Awenforever/cursor-themes/main/themes.json`。
+- 自升级地址（Release 资产主通道，raw 兜底）：`https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json`（fallback `raw.githubusercontent.com/.../main/latest.json`）；主题库：`https://github.com/Awenforever/cursor-themes/releases/download/library/themes.json`（fallback raw）。
 - 自升级流程：tray 下载新 exe 到 `%LOCALAPPDATA%\JadeCursor\update\` → 启动 `JadeCursorSetup.exe --selfupdate --quiet` → 等 tray 退出 → 备份并替换 `%LOCALAPPDATA%\JadeCursor\` 下两个 exe → 启动新 tray。

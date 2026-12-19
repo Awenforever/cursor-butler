@@ -13,8 +13,8 @@ Windows 10/11 鼠标光标主题管理器（v4.0.0）· C# / .NET Framework 4.8 
 - 左/右键托盘图标 → 液态玻璃快捷面板：当前方案、px、已装主题 chips 一键切换、15 档滑块、自动守护开关、打开主窗口 / 退出；托盘图标滚轮 ±1 档。
 - 主窗口：当前方案卡片（真实 `.cur` 预览）、15 档滑块、光标方案与主题卡片网格（已装主题 + 系统方案，点击即切、主题可移除）、自动守护 / 登录自启开关、还原安装前方案、安装 / 卸载向导入口。
 - **守护**：锁屏解锁 / 睡眠唤醒 / 显示变更 / 系统重置 → 立即重套所选方案与大小 + 1.2s/3s 复核 + 每秒守护。
-- **自升级（v4.0.0）**：启动 ~6s 后自动检查（之后每 24h）+ 主窗口「检查更新」按钮。读 [latest.json](latest.json)（`version / notes / setup_url / setup_sha256 / tray_url / tray_sha256`）→ 有新版本弹窗询问 → 一键升级：下载新 exe（sha256 校验）→ `JadeCursorSetup.exe --selfupdate --quiet`（等托盘退出 → 备份旧 exe 为 `.bak` → 替换 → 重启托盘）。
-- **主题库（v4.0.0）**：主窗口「主题库」按钮 → 读取 [cursor-themes](https://github.com/Awenforever/cursor-themes) 的 [`themes.json`](https://raw.githubusercontent.com/Awenforever/cursor-themes/main/themes.json) → 列表（名称 / 版本 / 大小 / 已装状态）→ 一键「安装 / 更新」：下载 zip → sha256 校验 → 解压 → 运行包内 `JadeCursorSetup.exe --install --size <当前档> --quiet`。
+- **自升级（v4.0.0）**：启动 ~6s 后自动检查（之后每 24h）+ 主窗口「检查更新」按钮。读 [`latest.json`](https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json)（Release 资产，主通道；raw 兜底）（`version / notes / setup_url / setup_sha256 / tray_url / tray_sha256`）→ 有新版本弹窗询问 → 一键升级：下载新 exe（sha256 校验）→ `JadeCursorSetup.exe --selfupdate --quiet`（等托盘退出 → 备份旧 exe 为 `.bak` → 替换 → 重启托盘）。
+- **主题库（v4.0.0）**：主窗口「主题库」按钮 → 读取 [cursor-themes](https://github.com/Awenforever/cursor-themes) 的 [`themes.json`](https://github.com/Awenforever/cursor-themes/releases/download/library/themes.json) → 列表（名称 / 版本 / 大小 / 已装状态）→ 一键「安装 / 更新」：下载 zip → sha256 校验 → 解压 → 运行包内 `JadeCursorSetup.exe --install --size <当前档> --quiet`。
 - 命令行：`--tray [--apply]`、`--window`、`--flyout`、`--set <32…256>`、`--theme <slug|方案名>`、`--remove <slug|方案名>`。
 
 **通用安装向导（Setup）**
