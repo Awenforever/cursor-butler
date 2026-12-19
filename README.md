@@ -1,6 +1,6 @@
 # 光标管家 · Cursor Butler
 
-Windows 10/11 鼠标光标主题管理器（v4.0.0）· C# / .NET Framework 4.8 · `csc.exe` 直编、零第三方依赖 · 液态玻璃自绘 UI
+Windows 11 鼠标光标主题管理器（v4.0.0）· C# / .NET Framework 4.8 · `csc.exe` 直编、零第三方依赖 · 液态玻璃自绘 UI
 
 - **JadeCursorTray.exe**（光标管家 · 托盘 + 主窗口）：多主题管理 / 一键切换 / 15 档大小 / 自动守护 / **自升级** / **主题库**
 - **JadeCursorSetup.exe**（通用安装向导）：读取主题包里的 `theme.json`，安装 / 更新 / 卸载任意主题包，可与已装主题共存
