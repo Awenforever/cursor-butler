@@ -129,8 +129,12 @@ namespace JadeCursor
             string json = null; Exception last = null;
             foreach (string url in new[] { UpdateUrl, UpdateUrlFallback })
             {
-                try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 6000); break; }
-                catch (Exception ex) { last = ex; }
+                for (int t = 0; t < 2 && json == null; t++)
+                {
+                    try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 15000); }
+                    catch (Exception ex) { last = ex; }
+                }
+                if (json != null) break;
             }
             if (json == null) throw (last ?? new Exception("无法连接更新服务"));
             var u = new UpdateInfo
@@ -218,8 +222,12 @@ namespace JadeCursor
             string json = null; Exception last = null;
             foreach (string url in new[] { ThemesUrl, ThemesUrlFallback })
             {
-                try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 6000); break; }
-                catch (Exception ex) { last = ex; }
+                for (int t = 0; t < 2 && json == null; t++)
+                {
+                    try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 15000); }
+                    catch (Exception ex) { last = ex; }
+                }
+                if (json != null) break;
             }
             if (json == null) throw (last ?? new Exception("无法连接主题库"));
             var res = new List<StoreTheme>();
