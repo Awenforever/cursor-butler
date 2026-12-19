@@ -22,8 +22,11 @@ namespace JadeCursor
     public static class Net
     {
         public const string SoftwareVersion = "4.0.0";
-        public const string UpdateUrl = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
-        public const string ThemesUrl = "https://raw.githubusercontent.com/Awenforever/cursor-themes/main/themes.json";
+        // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
+        public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
+        public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
+        public const string ThemesUrl = "https://github.com/Awenforever/cursor-themes/releases/download/library/themes.json";
+        public const string ThemesUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-themes/main/themes.json";
         public const string UserAgent = "CursorButler/" + SoftwareVersion;
 
         public static Control UiInvoker = null;
@@ -123,7 +126,13 @@ namespace JadeCursor
 
         public static UpdateInfo FetchLatest()
         {
-            string json = HttpGet(UpdateUrl + "?t=" + DateTime.UtcNow.Ticks, 6000);
+            string json = null; Exception last = null;
+            foreach (string url in new[] { UpdateUrl, UpdateUrlFallback })
+            {
+                try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 6000); break; }
+                catch (Exception ex) { last = ex; }
+            }
+            if (json == null) throw (last ?? new Exception("无法连接更新服务"));
             var u = new UpdateInfo
             {
                 Version = JStr(json, "version"),
@@ -177,8 +186,8 @@ namespace JadeCursor
                     Directory.CreateDirectory(dir);
                     string setup = Path.Combine(dir, "JadeCursorSetup.exe");
                     string tray = Path.Combine(dir, "JadeCursorTray.exe");
-                    Download(u.SetupUrl, setup, 60000);
-                    Download(u.TrayUrl, tray, 60000);
+                    Download(u.SetupUrl, setup, 120000);
+                    Download(u.TrayUrl, tray, 120000);
                     if (!string.IsNullOrEmpty(u.SetupSha) && !Sha256Of(setup).Equals(u.SetupSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorSetup.exe 校验失败（sha256 不符）");
                     if (!string.IsNullOrEmpty(u.TraySha) && !Sha256Of(tray).Equals(u.TraySha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorTray.exe 校验失败（sha256 不符）");
                     Post(delegate
@@ -206,7 +215,13 @@ namespace JadeCursor
 
         public static List<StoreTheme> FetchThemeStore()
         {
-            string json = HttpGet(ThemesUrl + "?t=" + DateTime.UtcNow.Ticks, 6000);
+            string json = null; Exception last = null;
+            foreach (string url in new[] { ThemesUrl, ThemesUrlFallback })
+            {
+                try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 6000); break; }
+                catch (Exception ex) { last = ex; }
+            }
+            if (json == null) throw (last ?? new Exception("无法连接主题库"));
             var res = new List<StoreTheme>();
             int start = json.IndexOf("\"themes\"", StringComparison.Ordinal);
             if (start < 0) return res;
@@ -262,7 +277,7 @@ namespace JadeCursor
                 work = Path.Combine(Path.GetTempPath(), "JadeCursorTheme_" + e.Id + "_" + DateTime.UtcNow.Ticks);
                 Directory.CreateDirectory(work);
                 string zip = Path.Combine(work, "theme.zip");
-                Download(e.Zip, zip, 180000);
+                Download(e.Zip, zip, 900000);
                 if (!string.IsNullOrEmpty(e.Sha256) && !Sha256Of(zip).Equals(e.Sha256, StringComparison.OrdinalIgnoreCase))
                 { message = "安装包 sha256 校验失败"; return false; }
                 string ext = Path.Combine(work, "x");

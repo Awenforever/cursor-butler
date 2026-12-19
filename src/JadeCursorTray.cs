@@ -188,6 +188,18 @@ namespace JadeCursor
             if (argTheme != null) { bool ok = CliSwitchTheme(argTheme); Environment.Exit(ok ? 0 : 1); }
             string argRemove = GetArgValue(args, "--remove");
             if (argRemove != null) { bool ok = CliRemoveTheme(argRemove); Environment.Exit(ok ? 0 : 1); }
+            if (args.Any(delegate(string a) { return a == "--check-update"; }))
+            {
+                try
+                {
+                    Net.UpdateInfo u = Net.FetchLatest();
+                    CliLogLine("check-update latest=" + u.Version + " current=" + Net.SoftwareVersion + " newer=" + (Net.CompareVersion(u.Version, Net.SoftwareVersion) > 0));
+                    Environment.Exit(0);
+                }
+                catch (Exception ex) { CliLogLine("check-update ERR " + ex.Message); Environment.Exit(2); }
+            }
+            string argThemeInstall = GetArgValue(args, "--theme-install");
+            if (argThemeInstall != null) { bool ok = CliInstallTheme(argThemeInstall); Environment.Exit(ok ? 0 : 1); }
             if (args.Any(delegate(string a) { return a == "--window"; }))
             {
                 IntPtr hw = FindMsgWindow();
@@ -308,6 +320,29 @@ namespace JadeCursor
             bool ok = RemoveTheme(t.Slug);
             if (ok) NotifyTrayRefresh();
             return ok;
+        }
+        static void CliLogLine(string s)
+        {
+            try { File.AppendAllText(Path.Combine(AppDir, "tray-cli.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + "\r\n"); } catch { }
+        }
+        // `--theme-install <id|name>`: fetch themes.json -> download zip -> sha256 -> setup --install (headless).
+        static bool CliInstallTheme(string key)
+        {
+            try
+            {
+                CliLogLine("theme-install begin: " + key);
+                var list = Net.FetchThemeStore();
+                Net.StoreTheme hit = null;
+                foreach (var t in list)
+                    if (string.Equals(t.Id, key, StringComparison.OrdinalIgnoreCase) || string.Equals(t.Name, key, StringComparison.OrdinalIgnoreCase)) { hit = t; break; }
+                if (hit == null) { CliLogLine("theme not found: " + key); return false; }
+                int px = ReadBaseSize(); if (Array.IndexOf(Sizes, px) < 0) px = 96;
+                string msg; bool ok = Net.InstallTheme(hit, px, out msg);
+                CliLogLine((ok ? "OK " : "FAIL ") + msg);
+                if (ok) { try { ApplyDesired(); UpdateTooltip(); NotifyTrayRefresh(); } catch { } }
+                return ok;
+            }
+            catch (Exception ex) { CliLogLine("ERR " + ex.Message); return false; }
         }
 
         // ---------- config ----------
