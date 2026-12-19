@@ -275,14 +275,17 @@ namespace JadeCursor
             return null;
         }
 
-        // Download + verify + extract + run the package's own JadeCursorSetup.exe --install --quiet.
+        // Download + verify + extract -> launch the package's own JadeCursorSetup.exe --install --quiet (detached).
+        // The calling tray must exit right afterwards (Environment.Exit / UiExit): Setup kills leftover JadeCursorTray
+        // processes, replaces %LOCALAPPDATA%\JadeCursor\*.exe, applies the theme and starts a fresh tray.
         public static bool InstallTheme(StoreTheme e, int sizePx, out string message)
         {
             message = "";
-            string work = null;
+            string work = Path.Combine(Path.GetTempPath(), "JadeCursorThemeInstall_" + e.Id);
+            bool started = false;
             try
             {
-                work = Path.Combine(Path.GetTempPath(), "JadeCursorTheme_" + e.Id + "_" + DateTime.UtcNow.Ticks);
+                try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { }
                 Directory.CreateDirectory(work);
                 string zip = Path.Combine(work, "theme.zip");
                 Download(e.Zip, zip, 900000);
@@ -294,19 +297,17 @@ namespace JadeCursor
                 if (dir == null) { message = "压缩包里没找到 theme.json"; return false; }
                 string setup = Path.Combine(dir, "JadeCursorSetup.exe");
                 if (!File.Exists(setup)) { message = "压缩包里没找到 JadeCursorSetup.exe"; return false; }
-                var psi = new ProcessStartInfo { FileName = setup, Arguments = "--install --size " + sizePx + " --quiet", WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
-                using (var p = Process.Start(psi))
-                {
-                    if (!p.WaitForExit(180000)) { message = "安装超时"; return false; }
-                    if (p.ExitCode != 0) { message = "安装器返回错误码 " + p.ExitCode; return false; }
-                }
-                message = "已安装 " + e.Name + " v" + e.Version;
+                string ilog = Path.Combine(Program.AppDir, "theme-install.log");
+                var psi = new ProcessStartInfo { FileName = setup, Arguments = "--install --size " + sizePx + " --quiet --logfile \"" + ilog + "\"", WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
+                Process.Start(psi);
+                started = true;
+                message = "已开始安装 " + e.Name + " v" + e.Version + "（光标管家将重启）";
                 return true;
             }
             catch (Exception ex) { message = ex.Message; return false; }
             finally
             {
-                try { if (work != null && Directory.Exists(work)) Directory.Delete(work, true); } catch { }
+                if (!started) { try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { } }
             }
         }
     }
@@ -375,7 +376,13 @@ namespace JadeCursor
                     busy = false;
                     status = (ok ? "✔ " : "✘ ") + msg;
                     Invalidate();
-                    try { Program.UiNotify(); } catch { }
+                    if (ok)
+                    {
+                        var exitTimer = new System.Windows.Forms.Timer();
+                        exitTimer.Interval = 700;
+                        exitTimer.Tick += delegate { exitTimer.Stop(); Program.UiExit(); };
+                        exitTimer.Start();
+                    }
                 });
             });
         }

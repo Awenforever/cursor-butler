@@ -339,7 +339,7 @@ namespace JadeCursor
                 int px = ReadBaseSize(); if (Array.IndexOf(Sizes, px) < 0) px = 96;
                 string msg; bool ok = Net.InstallTheme(hit, px, out msg);
                 CliLogLine((ok ? "OK " : "FAIL ") + msg);
-                if (ok) { try { ApplyDesired(); UpdateTooltip(); NotifyTrayRefresh(); } catch { } }
+                // ok: Setup took over (detached) and will restart the tray; this process exits cleanly right away.
                 return ok;
             }
             catch (Exception ex) { CliLogLine("ERR " + ex.Message); return false; }

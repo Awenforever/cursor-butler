@@ -1,6 +1,7 @@
 # Changelog
 
 ## v4.0.0 (2026-12-20)
+- 修复：主题库安装（`--theme-install` / 「主题库」窗口）改为**脱离式**：托盘下载/校验/解压后启动 `JadeCursorSetup.exe --install --quiet`（带 --logfile）并立即自行退出，由 Setup 接手（清残留托盘 → 部署 exe → 应用主题 → 起新托盘）；避免 Setup 的 KillTray 把调用方托盘一起杀掉（CLI 退回 -1 / GUI 窗口突兀消失）。
 - 新增 **自升级**：托盘启动约 6 秒后自动检查（之后每 24h 一次）GitHub 上的 `latest.json`；主窗口新增「检查更新」按钮。发现新版本 → 弹窗说明并询问「是否一键升级」→ 自动下载新 `JadeCursorSetup.exe` / `JadeCursorTray.exe`（sha256 校验）→ 调 `JadeCursorSetup.exe --selfupdate --quiet` 等托盘退出后替换并重启托盘（旧 exe 留 `.bak`，失败可回滚）。
 - 新增 **主题库**：主窗口新增「主题库」按钮 → 在线读取公开主题库 `cursor-themes` 的 `themes.json` → 列表展示（名称/版本/大小/已装状态）→ 一键「安装 / 更新」（下载 zip → sha256 校验 → 解压 → 运行包内 `JadeCursorSetup.exe --install --size <当前档> --quiet`）。
 - 安装向导新增 `--selfupdate` 模式；版本号提升到 4.0.0（`JadeCursorSetup.cs` `SoftwareVersion`、`JadeCursorNet.cs` `SoftwareVersion`）。
