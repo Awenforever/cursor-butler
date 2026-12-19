@@ -1,0 +1,450 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using JadeUi;
+
+namespace JadeCursor
+{
+    // Network + self-update + online theme store for 光标管家 (v4.0.0).
+    // Public source of truth:
+    //   software  : https://github.com/Awenforever/cursor-butler  (latest.json on main)
+    //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
+    public static class Net
+    {
+        public const string SoftwareVersion = "4.0.0";
+        public const string UpdateUrl = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
+        public const string ThemesUrl = "https://raw.githubusercontent.com/Awenforever/cursor-themes/main/themes.json";
+        public const string UserAgent = "CursorButler/" + SoftwareVersion;
+
+        public static Control UiInvoker = null;
+        static int updateChecking = 0;
+
+        public static void EnsureTls()
+        {
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; } catch { }
+            try { ServicePointManager.DefaultConnectionLimit = 8; } catch { }
+        }
+
+        public static void Post(Action a)
+        {
+            try
+            {
+                if (UiInvoker != null && UiInvoker.IsHandleCreated) { UiInvoker.BeginInvoke(a); return; }
+            }
+            catch { }
+            try { a(); } catch { }
+        }
+
+        public static string HttpGet(string url, int timeoutMs)
+        {
+            EnsureTls();
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = UserAgent;
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.AllowAutoRedirect = true;
+            req.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                return sr.ReadToEnd();
+        }
+
+        public static void Download(string url, string destPath, int timeoutMs)
+        {
+            EnsureTls();
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = UserAgent;
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.AllowAutoRedirect = true;
+            req.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var rs = resp.GetResponseStream())
+            using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                rs.CopyTo(fs);
+        }
+
+        public static string Sha256Of(string path)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(path))
+            {
+                var sb = new StringBuilder();
+                foreach (byte b in sha.ComputeHash(fs)) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        static string JStr(string json, string key)
+        {
+            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+            if (!m.Success) return "";
+            return m.Groups[1].Value.Replace("\\\"", "\"").Replace("\\\\", "\\").Replace("\\/", "/").Replace("\\n", "\n");
+        }
+        static long JNum(string json, string key)
+        {
+            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?\\d+)");
+            long v; if (m.Success && long.TryParse(m.Groups[1].Value, out v)) return v;
+            return 0;
+        }
+
+        // ---------- version helpers ----------
+        public static int CompareVersion(string a, string b)
+        {
+            string[] pa = (a ?? "").TrimStart('v', 'V').Split('.');
+            string[] pb = (b ?? "").TrimStart('v', 'V').Split('.');
+            int n = Math.Max(pa.Length, pb.Length);
+            for (int i = 0; i < n; i++)
+            {
+                int x = 0, y = 0;
+                if (i < pa.Length) int.TryParse(Regex.Replace(pa[i], "[^0-9].*$", ""), out x);
+                if (i < pb.Length) int.TryParse(Regex.Replace(pb[i], "[^0-9].*$", ""), out y);
+                if (x != y) return x < y ? -1 : 1;
+            }
+            return 0;
+        }
+
+        // ---------- self update ----------
+        public class UpdateInfo
+        {
+            public string Version = "", Notes = "", SetupUrl = "", SetupSha = "", TrayUrl = "", TraySha = "";
+        }
+
+        public static UpdateInfo FetchLatest()
+        {
+            string json = HttpGet(UpdateUrl + "?t=" + DateTime.UtcNow.Ticks, 6000);
+            var u = new UpdateInfo
+            {
+                Version = JStr(json, "version"),
+                Notes = JStr(json, "notes"),
+                SetupUrl = JStr(json, "setup_url"),
+                SetupSha = JStr(json, "setup_sha256"),
+                TrayUrl = JStr(json, "tray_url"),
+                TraySha = JStr(json, "tray_sha256"),
+            };
+            if (string.IsNullOrEmpty(u.Version)) throw new Exception("latest.json 缺少 version 字段");
+            return u;
+        }
+
+        // manual=true: show result dialogs even when there is nothing new / on error.
+        public static void CheckForUpdates(bool manual)
+        {
+            if (Interlocked.CompareExchange(ref updateChecking, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                UpdateInfo u = null; string err = null;
+                try { u = FetchLatest(); }
+                catch (Exception ex) { err = ex.Message; }
+                Post(delegate
+                {
+                    Interlocked.Exchange(ref updateChecking, 0);
+                    if (err != null)
+                    {
+                        if (manual) MessageBox.Show("检查更新失败：\n" + err + "\n\n（请检查网络连接后重试）", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    if (CompareVersion(u.Version, SoftwareVersion) <= 0)
+                    {
+                        if (manual) MessageBox.Show("当前已是最新版本 v" + SoftwareVersion + "。", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    string msg = "发现新版本 v" + u.Version + "（当前 v" + SoftwareVersion + "）\n\n" + (u.Notes ?? "") + "\n\n是否一键升级？（自动下载并替换，不用手动操作）";
+                    if (MessageBox.Show(msg, Program.AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                    DoUpgrade(u);
+                });
+            });
+        }
+
+        static void DoUpgrade(UpdateInfo u)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string err = null;
+                try
+                {
+                    string dir = Path.Combine(Program.AppDir, "update");
+                    Directory.CreateDirectory(dir);
+                    string setup = Path.Combine(dir, "JadeCursorSetup.exe");
+                    string tray = Path.Combine(dir, "JadeCursorTray.exe");
+                    Download(u.SetupUrl, setup, 60000);
+                    Download(u.TrayUrl, tray, 60000);
+                    if (!string.IsNullOrEmpty(u.SetupSha) && !Sha256Of(setup).Equals(u.SetupSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorSetup.exe 校验失败（sha256 不符）");
+                    if (!string.IsNullOrEmpty(u.TraySha) && !Sha256Of(tray).Equals(u.TraySha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorTray.exe 校验失败（sha256 不符）");
+                    Post(delegate
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo { FileName = setup, Arguments = "--selfupdate --quiet", WorkingDirectory = dir, UseShellExecute = false });
+                        }
+                        catch (Exception ex) { MessageBox.Show("启动升级失败：" + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                        Program.UiExit();
+                    });
+                }
+                catch (Exception ex) { err = ex.Message; }
+                if (err != null)
+                    Post(delegate { MessageBox.Show("升级失败：\n" + err, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); });
+            });
+        }
+
+        // ---------- theme store ----------
+        public class StoreTheme
+        {
+            public string Id = "", Name = "", Version = "", Summary = "", Sha256 = "", Zip = "", Preview = "";
+            public long Size = 0;
+        }
+
+        public static List<StoreTheme> FetchThemeStore()
+        {
+            string json = HttpGet(ThemesUrl + "?t=" + DateTime.UtcNow.Ticks, 6000);
+            var res = new List<StoreTheme>();
+            int start = json.IndexOf("\"themes\"", StringComparison.Ordinal);
+            if (start < 0) return res;
+            int lb = json.IndexOf('[', start), rb = json.IndexOf(']', lb);
+            if (lb < 0 || rb < 0) return res;
+            string body = json.Substring(lb, rb - lb + 1);
+            foreach (Match m in Regex.Matches(body, "\\{[^{}]*\\}"))
+            {
+                string o = m.Value;
+                var t = new StoreTheme
+                {
+                    Id = JStr(o, "id"), Name = JStr(o, "name"), Version = JStr(o, "version"),
+                    Summary = JStr(o, "summary"), Sha256 = JStr(o, "sha256"),
+                    Zip = JStr(o, "zip"), Preview = JStr(o, "preview"), Size = JNum(o, "size")
+                };
+                if (t.Id.Length == 0 || t.Zip.Length == 0) continue;
+                res.Add(t);
+            }
+            return res;
+        }
+
+        // Returns the installed version of the theme described by e ("" if not installed).
+        public static string InstalledVersion(StoreTheme e)
+        {
+            foreach (var t in Program.UiInstalledThemes())
+            {
+                bool hit = t.Slug.IndexOf(e.Id, StringComparison.OrdinalIgnoreCase) >= 0
+                    || string.Equals(t.Name, e.Name, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.SchemeName, e.Name, StringComparison.OrdinalIgnoreCase);
+                if (hit) return t.Version ?? "";
+            }
+            return null;
+        }
+
+        public static string FindThemeJsonDir(string root)
+        {
+            try
+            {
+                foreach (var f in Directory.GetFiles(root, "theme.json", SearchOption.AllDirectories))
+                    return Path.GetDirectoryName(f);
+            }
+            catch { }
+            return null;
+        }
+
+        // Download + verify + extract + run the package's own JadeCursorSetup.exe --install --quiet.
+        public static bool InstallTheme(StoreTheme e, int sizePx, out string message)
+        {
+            message = "";
+            string work = null;
+            try
+            {
+                work = Path.Combine(Path.GetTempPath(), "JadeCursorTheme_" + e.Id + "_" + DateTime.UtcNow.Ticks);
+                Directory.CreateDirectory(work);
+                string zip = Path.Combine(work, "theme.zip");
+                Download(e.Zip, zip, 180000);
+                if (!string.IsNullOrEmpty(e.Sha256) && !Sha256Of(zip).Equals(e.Sha256, StringComparison.OrdinalIgnoreCase))
+                { message = "安装包 sha256 校验失败"; return false; }
+                string ext = Path.Combine(work, "x");
+                ZipFile.ExtractToDirectory(zip, ext);
+                string dir = FindThemeJsonDir(ext);
+                if (dir == null) { message = "压缩包里没找到 theme.json"; return false; }
+                string setup = Path.Combine(dir, "JadeCursorSetup.exe");
+                if (!File.Exists(setup)) { message = "压缩包里没找到 JadeCursorSetup.exe"; return false; }
+                var psi = new ProcessStartInfo { FileName = setup, Arguments = "--install --size " + sizePx + " --quiet", WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
+                using (var p = Process.Start(psi))
+                {
+                    if (!p.WaitForExit(180000)) { message = "安装超时"; return false; }
+                    if (p.ExitCode != 0) { message = "安装器返回错误码 " + p.ExitCode; return false; }
+                }
+                message = "已安装 " + e.Name + " v" + e.Version;
+                return true;
+            }
+            catch (Exception ex) { message = ex.Message; return false; }
+            finally
+            {
+                try { if (work != null && Directory.Exists(work)) Directory.Delete(work, true); } catch { }
+            }
+        }
+    }
+
+    // ======================= Online theme store window =======================
+    public class ThemeStoreForm : GlassForm
+    {
+        static ThemeStoreForm current;
+        readonly int DW = 720, DH = 540;
+        List<Net.StoreTheme> items = new List<Net.StoreTheme>();
+        string status = "正在连接主题库…";
+        bool loading = true, busy = false;
+        int hover = -1, hoverBtn = -1, hoverClose = -1;
+        float xClose, yClose;
+        readonly string busyId = null;
+
+        public static void ShowStore()
+        {
+            if (current == null || current.IsDisposed) current = new ThemeStoreForm();
+            if (!current.Visible) current.Show();
+            if (current.WindowState == FormWindowState.Minimized) current.WindowState = FormWindowState.Normal;
+            current.Activate();
+            current.BringToFront();
+            current.Reload();
+        }
+
+        public ThemeStoreForm()
+        {
+            Text = Program.AppName + " · 主题库";
+            corner = 20;
+            ClientSize = new Size(Ui.Pi(DW), Ui.Pi(DH));
+            MinimumSize = ClientSize; MaximumSize = ClientSize;
+            Reload();
+        }
+
+        public void Reload()
+        {
+            if (busy) return;
+            loading = true; status = "正在连接主题库…"; items = new List<Net.StoreTheme>(); hover = -1; hoverBtn = -1;
+            Invalidate();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<Net.StoreTheme> got = null; string err = null;
+                try { got = Net.FetchThemeStore(); } catch (Exception ex) { err = ex.Message; }
+                Net.Post(delegate
+                {
+                    loading = false;
+                    if (err != null) { status = "加载失败：" + err; items = new List<Net.StoreTheme>(); }
+                    else { items = got ?? new List<Net.StoreTheme>(); status = "共 " + items.Count + " 套主题 · 点击右侧按钮一键安装（自动下载并校验）"; }
+                    Invalidate();
+                });
+            });
+        }
+
+        void Install(Net.StoreTheme e)
+        {
+            if (busy || loading) return;
+            busy = true; status = "正在安装 " + e.Name + " v" + e.Version + " …（下载 → 校验 → 安装）";
+            Invalidate();
+            int px = Program.UiPx();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string msg; bool ok = Net.InstallTheme(e, px, out msg);
+                Net.Post(delegate
+                {
+                    busy = false;
+                    status = (ok ? "✔ " : "✘ ") + msg;
+                    Invalidate();
+                    try { Program.UiNotify(); } catch { }
+                });
+            });
+        }
+
+        RectangleF RowRect(int i) { return Ui.R(24, 112 + i * 84, DW - 48, 74); }
+        RectangleF BtnRect(int i) { var r = RowRect(i); return new RectangleF(r.X + r.Width - 108, r.Y + 22, 92, 30); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            PaintGlass(e.Graphics);
+            var g = e.Graphics;
+            var ic = TrayUiState.AppIcon();
+            if (ic != null) g.DrawImage(ic, Ui.R(24, 16, 24, 24));
+            Ui.Text(g, "主题库", Ui.F(14f, true), Color.White, Ui.R(56, 12, 200, 32), StringAlignment.Near);
+            Ui.Text(g, "在线获取更多鼠标光标主题 · 安装后会自动出现在「光标方案与主题」里", Ui.F(8.5f, false), Ui.TextLo, Ui.R(56, 42, 520, 18), StringAlignment.Near);
+
+            xClose = DW - 46; yClose = 16;
+            var cr = Ui.R(xClose, yClose, 26, 26);
+            if (hoverClose == 1) Ui.FillRound(g, cr, Color.FromArgb(200, 239, 68, 68), Ui.P(13));
+            using (var pen = new Pen(hoverClose == 1 ? Color.White : Ui.TextMid, Math.Max(1.4f, 1.5f * Ui.S)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                float cx = cr.X + cr.Width / 2f, cy = cr.Y + cr.Height / 2f, k = Ui.P(5);
+                g.DrawLine(pen, cx - k, cy - k, cx + k, cy + k);
+                g.DrawLine(pen, cx - k, cy + k, cx + k, cy - k);
+            }
+
+            Ui.Text(g, status, Ui.F(8.5f, false), busy ? Ui.Amber : Ui.TextMid, Ui.R(24, 68, DW - 48, 20), StringAlignment.Near);
+
+            if (loading)
+            {
+                Ui.Text(g, "正在加载主题列表…", Ui.F(10f, true), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
+            }
+            else if (items.Count == 0)
+            {
+                Ui.Text(g, "暂时没有可显示的主题（可点右上角 × 关闭后重试）", Ui.F(9f, false), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                var t = items[i];
+                var r = RowRect(i);
+                bool hov = (hover == i);
+                Ui.Glass(g, r, Ui.P(14), 16, hov, false);
+                // name + version chip
+                Ui.Text(g, t.Name, Ui.F(10.5f, true), Color.White, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 10, 340, 22), StringAlignment.Near);
+                string inst = Net.InstalledVersion(t);
+                bool hasNew = inst != null && Net.CompareVersion(t.Version, inst) > 0;
+                bool installed = inst != null;
+                if (installed) Ui.Chip(g, installed && !hasNew ? ("已装 v" + inst) : ("已装 v" + inst + " · 可更新"), Ui.F(7.5f, false), Ui.P(r.X / Ui.S + 16 + Ui.Measure(g, t.Name, Ui.F(10.5f, true)).Width / Ui.S + 10), Ui.P(r.Y / Ui.S + 13), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                // summary
+                Ui.Text(g, t.Summary, Ui.F(8.5f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 36, r.Width / Ui.S - 140, 18), StringAlignment.Near);
+                Ui.Text(g, "v" + t.Version + " · " + (t.Size / 1048576.0).ToString("0.0") + " MB", Ui.F(8f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 54, r.Width / Ui.S - 140, 16), StringAlignment.Near);
+                // action button
+                var b = BtnRect(i);
+                string label = busy && busyId == null ? "…" : (!installed ? "安装" : (hasNew ? "更新" : "已安装"));
+                bool enabled = !busy && (!installed || hasNew);
+                if (enabled)
+                {
+                    Ui.FillRound(g, b, hoverBtn == i ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), Ui.P(11));
+                    Ui.Text(g, label, Ui.F(9f, true), Ui.AccentText, b, StringAlignment.Center);
+                }
+                else
+                {
+                    Ui.StrokeRound(g, b, Color.FromArgb(70, 255, 255, 255), Ui.P(11), Math.Max(1f, Ui.S));
+                    Ui.Text(g, label, Ui.F(9f, false), Ui.TextLo, b, StringAlignment.Center);
+                }
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int nh = -1, nb = -1, nc = -1;
+            if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) nc = 1;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (RowRect(i).Contains(e.Location)) nh = i;
+                if (BtnRect(i).Contains(e.Location)) nb = i;
+            }
+            if (nh != hover || nb != hoverBtn || nc != hoverClose) { hover = nh; hoverBtn = nb; hoverClose = nc; Invalidate(); }
+        }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverBtn = -1; hoverClose = -1; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) { Hide(); return; }
+            if (e.Y < Ui.P(60)) { BeginDrag(); return; }
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (BtnRect(i).Contains(e.Location)) { Install(items[i]); return; }
+            }
+        }
+    }
+}

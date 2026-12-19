@@ -1,0 +1,14 @@
+# Changelog
+
+## v4.0.0 (2026-12-20)
+- 新增 **自升级**：托盘启动约 6 秒后自动检查（之后每 24h 一次）GitHub 上的 `latest.json`；主窗口新增「检查更新」按钮。发现新版本 → 弹窗说明并询问「是否一键升级」→ 自动下载新 `JadeCursorSetup.exe` / `JadeCursorTray.exe`（sha256 校验）→ 调 `JadeCursorSetup.exe --selfupdate --quiet` 等托盘退出后替换并重启托盘（旧 exe 留 `.bak`，失败可回滚）。
+- 新增 **主题库**：主窗口新增「主题库」按钮 → 在线读取公开主题库 `cursor-themes` 的 `themes.json` → 列表展示（名称/版本/大小/已装状态）→ 一键「安装 / 更新」（下载 zip → sha256 校验 → 解压 → 运行包内 `JadeCursorSetup.exe --install --size <当前档> --quiet`）。
+- 安装向导新增 `--selfupdate` 模式；版本号提升到 4.0.0（`JadeCursorSetup.cs` `SoftwareVersion`、`JadeCursorNet.cs` `SoftwareVersion`）。
+- 新增源文件 `JadeCursorNet.cs`（网络 + 更新 + 主题库 UI）；`build.ps1` 托盘编译加入它并引用 `System.IO.Compression.FileSystem`。
+- 名称：产品中文名保留「光标管家」，英文名 **Cursor Butler**；exe 文件名与注册表键（`JadeCursor*`、`HKCU\Software\JadeCursor`）保持兼容不变。
+
+## v3.0（v8.7 包，2026-12-19）
+- 通用安装向导（读取主题包 `theme.json`，可装任意主题包）+ 多主题共存与一键切换（主题 chips / 主题卡片 / `--theme` / `--remove`）。
+
+## v2.0 / 更早
+- 见旧仓 jade-bunny-cursor-theme 的 README 版本史（v8.6 液态玻璃 UI、通用方案模型、安装向导等）。

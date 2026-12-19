@@ -1,0 +1,634 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace JadeUi
+{
+    // Shared "liquid glass" UI kit for 光标管家 (tray app) and 安装向导 (setup wizard).
+    // Design units are 96-dpi pixels; Ui.S scales them from the real system DPI so the UI stays crisp at 150%.
+    public static class Ui
+    {
+        public static float S = 1f;
+        public static readonly Color TextHi = Color.FromArgb(244, 246, 250);
+        public static readonly Color TextMid = Color.FromArgb(170, 181, 198);
+        public static readonly Color TextLo = Color.FromArgb(122, 134, 152);
+        public static readonly Color Accent = Color.FromArgb(74, 222, 128);
+        public static readonly Color Accent2 = Color.FromArgb(45, 212, 191);
+        public static readonly Color AccentText = Color.FromArgb(6, 37, 28);
+        public static readonly Color Sky = Color.FromArgb(56, 189, 248);
+        public static readonly Color Amber = Color.FromArgb(245, 158, 11);
+        public static readonly Color Danger = Color.FromArgb(248, 113, 113);
+        static readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
+
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+        public static void InitDpi()
+        {
+            try { SetProcessDPIAware(); } catch { }
+            try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) S = g.DpiX / 96f; } catch { S = 1f; }
+            if (S < 0.5f || S > 4f) S = 1f;
+        }
+        public static float P(float v) { return v * S; }
+        public static int Pi(float v) { return (int)Math.Round(v * S); }
+        public static RectangleF R(float x, float y, float w, float h) { return new RectangleF(x * S, y * S, w * S, h * S); }
+        public static Point Pt(float x, float y) { return new Point(Pi(x), Pi(y)); }
+        public static Rectangle Ri(float x, float y, float w, float h) { return new Rectangle((int)Math.Round(x * S), (int)Math.Round(y * S), (int)Math.Round(w * S), (int)Math.Round(h * S)); }
+
+        public static Font F(float pt, bool bold) { return F(pt, bold ? FontStyle.Bold : FontStyle.Regular); }
+        public static Font F(float pt, FontStyle st)
+        {
+            string key = pt.ToString("0.##") + "/" + ((int)st);
+            Font f;
+            if (!fonts.TryGetValue(key, out f))
+            {
+                f = new Font("Microsoft YaHei UI", pt, st, GraphicsUnit.Point);
+                fonts[key] = f;
+            }
+            return f;
+        }
+        public static void SetupGfx(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        }
+
+        // ---------- shapes ----------
+        public static GraphicsPath Round(RectangleF r, float rad)
+        {
+            float d = rad * 2f;
+            var p = new GraphicsPath();
+            if (d <= 0.5f) { p.AddRectangle(r); return p; }
+            if (d > r.Width) d = r.Width;
+            if (d > r.Height) d = r.Height;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+        public static void FillRound(Graphics g, RectangleF r, Color c, float rad)
+        {
+            using (var p = Round(r, rad)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
+        }
+        public static void StrokeRound(Graphics g, RectangleF r, Color c, float rad, float width)
+        {
+            using (var p = Round(r, rad)) using (var pen = new Pen(c, width)) g.DrawPath(pen, p);
+        }
+        // translucent white glass card
+        public static void Glass(Graphics g, RectangleF r, float rad, int alpha, bool hover, bool disabled)
+        {
+            int a = disabled ? Math.Max(6, alpha - 6) : (hover ? alpha + 12 : alpha);
+            FillRound(g, r, Color.FromArgb(a, 255, 255, 255), rad);
+            StrokeRound(g, r, Color.FromArgb(Math.Min(255, a + 14), 255, 255, 255), rad, Math.Max(1f, S));
+        }
+        static void Glow(Graphics g, float cx, float cy, float d, Color c)
+        {
+            var r = new RectangleF(cx - d / 2f, cy - d / 2f, d, d);
+            using (var p = new GraphicsPath())
+            {
+                p.AddEllipse(r);
+                using (var pg = new PathGradientBrush(p))
+                {
+                    pg.CenterColor = c;
+                    pg.SurroundColors = new Color[] { Color.FromArgb(0, c.R, c.G, c.B) };
+                    g.FillPath(pg, p);
+                }
+            }
+        }
+        public static void Backdrop(Graphics g, int w, int h)
+        {
+            if (w <= 0 || h <= 0) return;
+            using (var b = new LinearGradientBrush(new Rectangle(0, 0, w + 1, h + 1), Color.FromArgb(15, 21, 38), Color.FromArgb(9, 15, 24), 38f))
+                g.FillRectangle(b, 0, 0, w, h);
+            Glow(g, w * 0.10f, h * -0.02f, w * 0.62f, Color.FromArgb(70, 52, 211, 153));
+            Glow(g, w * 0.98f, h * 0.28f, w * 0.62f, Color.FromArgb(60, 56, 189, 248));
+            Glow(g, w * 0.32f, h * 1.08f, w * 0.66f, Color.FromArgb(46, 245, 158, 11));
+            using (var b = new LinearGradientBrush(new Rectangle(0, 0, 1, (int)(h * 0.42f) + 1), Color.FromArgb(22, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
+                g.FillRectangle(b, 0, 0, w, h * 0.42f);
+        }
+
+        // ---------- text ----------
+        public static void Text(Graphics g, string s, Font f, Color c, float x, float y)
+        {
+            using (var b = new SolidBrush(c)) g.DrawString(s, f, b, x * S, y * S);
+        }
+        public static void Text(Graphics g, string s, Font f, Color c, RectangleF r, StringAlignment al)
+        {
+            Text(g, s, f, c, r, al, StringAlignment.Center, false);
+        }
+        public static void Text(Graphics g, string s, Font f, Color c, RectangleF r, StringAlignment al, StringAlignment ln, bool wrap)
+        {
+            using (var sf = new StringFormat())
+            using (var b = new SolidBrush(c))
+            {
+                sf.Alignment = al;
+                sf.LineAlignment = ln;
+                sf.Trimming = StringTrimming.EllipsisCharacter;
+                sf.FormatFlags = wrap ? 0 : StringFormatFlags.NoWrap;
+                if (!wrap) sf.FormatFlags |= StringFormatFlags.NoClip;
+                g.DrawString(s, f, b, r, sf);
+            }
+        }
+        public static SizeF Measure(Graphics g, string s, Font f)
+        {
+            return g.MeasureString(s, f);
+        }
+        // small pill tag (e.g. "系统方案" / "使用中")
+        public static void Chip(Graphics g, string s, Font f, float x, float y, Color bg, Color fg)
+        {
+            var sz = g.MeasureString(s, f);
+            float w = sz.Width + 14 * S, h = sz.Height + 2 * S;
+            var r = new RectangleF(x, y, w, h);
+            FillRound(g, r, bg, h / 2f);
+            Text(g, s, f, fg, r, StringAlignment.Center);
+        }
+
+        // Paint the owning GlassForm's backdrop translated into a child control's coordinates
+        // (used as opaque OnPaintBackground so controls never rely on fragile pseudo-transparency).
+        public static void PaintBackdropFor(Control c, Graphics g)
+        {
+            SetupGfx(g);
+            var f = c.FindForm();
+            if (f == null) { g.Clear(Color.FromArgb(12, 17, 30)); return; }
+            try
+            {
+                Point po = f.PointToScreen(Point.Empty);
+                Point pc = c.PointToScreen(Point.Empty);
+                int dx = pc.X - po.X, dy = pc.Y - po.Y;
+                g.TranslateTransform(-dx, -dy);
+                Backdrop(g, f.Width, f.Height);
+                g.TranslateTransform(dx, dy);
+            }
+            catch { g.Clear(Color.FromArgb(12, 17, 30)); }
+        }
+
+        // ---------- cursor preview ----------
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadImage(IntPtr hinst, string name, uint type, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern bool DestroyCursor(IntPtr h);
+        [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon, int cx, int cy, int istep, IntPtr hbr, uint flags);
+        public static Bitmap LoadCursorBitmap(string path, int size)
+        {
+            if (string.IsNullOrEmpty(path) || size <= 0) return null;
+            try
+            {
+                if (!File.Exists(path)) return null;
+                IntPtr h = LoadImage(IntPtr.Zero, path, 2 /*IMAGE_CURSOR*/, size, size, 0x10 /*LR_LOADFROMFILE*/);
+                if (h == IntPtr.Zero) return null;
+                try
+                {
+                    var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.Transparent);
+                        IntPtr hdc = g.GetHdc();
+                        try { DrawIconEx(hdc, 0, 0, h, size, size, 0, IntPtr.Zero, 3 /*DI_NORMAL*/); }
+                        finally { g.ReleaseHdc(hdc); }
+                        g.Flush();
+                    }
+                    return bmp;
+                }
+                finally { DestroyCursor(h); }
+            }
+            catch { return null; }
+        }
+    }
+
+    // Borderless rounded dark-glass form with native drop shadow and drag helper.
+    public class GlassForm : Form
+    {
+        protected int corner = 20;
+        protected bool toolWindow = false;
+        public GlassForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(12, 17, 30);
+            ShowInTaskbar = false;
+            KeyPreview = true;
+            Font = Ui.F(9f, false);
+        }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ClassStyle |= 0x20000; // CS_DROPSHADOW
+                if (toolWindow) cp.ExStyle |= 0x80; // WS_EX_TOOLWINDOW
+                return cp;
+            }
+        }
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            UpdateRegionShape();
+        }
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            UpdateRegionShape();
+        }
+        void UpdateRegionShape()
+        {
+            if (Width <= 0 || Height <= 0) return;
+            using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), Ui.P(corner)))
+            {
+                var old = Region;
+                Region = new Region(p);
+                if (old != null) old.Dispose();
+            }
+        }
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+        protected void BeginDrag()
+        {
+            ReleaseCapture();
+            SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+        }
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Ui.SetupGfx(e.Graphics);
+            Ui.Backdrop(e.Graphics, Width, Height);
+        }
+        protected void PaintGlass(Graphics g)
+        {
+            Ui.SetupGfx(g);
+        }
+    }
+
+    // Flat translucent button: Primary (jade gradient) / Ghost / Danger / Link.
+    public class GlassButton : Control
+    {
+        public enum Kinds { Primary, Ghost, Danger, Link }
+        public Kinds Kind = Kinds.Ghost;
+        public bool Pill = false;
+        bool hover, press;
+        public GlassButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            AccessibleRole = AccessibleRole.PushButton;
+        }
+        protected override void OnTextChanged(EventArgs e) { AccessibleName = Text; base.OnTextChanged(e); }
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; press = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { press = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { press = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.SetupGfx(g);
+            bool en = Enabled;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            float rad = Pill ? r.Height / 2f : Ui.P(11);
+            Font f = Ui.F(9.5f, Kind == Kinds.Primary);
+            bool down = press && en;
+            if (Kind == Kinds.Primary)
+            {
+                Color c1 = en ? (hover ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153)) : Color.FromArgb(70, 110, 105);
+                Color c2 = en ? (hover ? Color.FromArgb(103, 232, 249) : Color.FromArgb(45, 212, 191)) : Color.FromArgb(64, 100, 110);
+                if (down) { c1 = Color.FromArgb(34, 197, 140); c2 = Color.FromArgb(32, 190, 180); }
+                using (var p = Ui.Round(r, rad))
+                using (var b = new LinearGradientBrush(new RectangleF(0, 0, Math.Max(2f, Width), Math.Max(2f, Height)), c1, c2, 0f))
+                    g.FillPath(b, p);
+                Ui.Text(g, Text, f, en ? Ui.AccentText : Color.FromArgb(200, 215, 220), new RectangleF(0, 0, Width, Height), StringAlignment.Center);
+            }
+            else if (Kind == Kinds.Danger)
+            {
+                int a = en ? (hover ? 84 : 46) : 22;
+                Ui.FillRound(g, r, Color.FromArgb(a, 248, 113, 113), rad);
+                Ui.StrokeRound(g, r, Color.FromArgb(en ? 130 : 60, 248, 113, 113), rad, Math.Max(1f, Ui.S));
+                Ui.Text(g, Text, f, en ? Color.FromArgb(254, 202, 202) : Color.FromArgb(150, 150, 150), new RectangleF(0, 0, Width, Height), StringAlignment.Center);
+            }
+            else if (Kind == Kinds.Link)
+            {
+                Ui.Text(g, Text, f, en ? (hover ? Color.FromArgb(134, 239, 172) : Ui.Accent) : Ui.TextLo, new RectangleF(0, 0, Width, Height), StringAlignment.Center);
+            }
+            else
+            {
+                Ui.Glass(g, r, rad, 18, hover && en, !en);
+                Ui.Text(g, Text, f, en ? Ui.TextHi : Ui.TextLo, new RectangleF(0, 0, Width, Height), StringAlignment.Center);
+            }
+        }
+    }
+
+    // Pill toggle switch with label text and a small slide animation.
+    public class GlassToggle : Control
+    {
+        bool on; float anim; bool hover;
+        Timer tm;
+        public event EventHandler CheckedChanged;
+        public GlassToggle()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            AccessibleRole = AccessibleRole.CheckButton;
+            tm = new Timer();
+            tm.Interval = 15;
+            tm.Tick += delegate
+            {
+                float target = on ? 1f : 0f;
+                float d = target - anim;
+                if (Math.Abs(d) < 0.04f) { anim = target; tm.Stop(); }
+                else anim += d * 0.35f;
+                Invalidate();
+            };
+        }
+        public bool Checked
+        {
+            get { return on; }
+            set
+            {
+                if (on == value) return;
+                on = value;
+                tm.Start();
+                if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+            }
+        }
+        public void SetCheckedSilent(bool v) { on = v; anim = v ? 1f : 0f; Invalidate(); }
+        protected override void OnTextChanged(EventArgs e) { AccessibleName = Text; base.OnTextChanged(e); }
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location)) Checked = !on;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.SetupGfx(g);
+            bool en = Enabled;
+            // label
+            Ui.Text(g, Text, Ui.F(9.5f, false), en ? Ui.TextHi : Ui.TextLo, new RectangleF(0, 0, Width - Ui.P(56), Height), StringAlignment.Near);
+            // switch
+            float sw = Ui.P(46), sh = Ui.P(24);
+            var r = new RectangleF(Width - sw - Ui.P(2), (Height - sh) / 2f, sw, sh);
+            Color track = Color.FromArgb(en ? 34 : 20, 255, 255, 255);
+            if (en)
+            {
+                if (on)
+                {
+                    Color c1 = Color.FromArgb(52, 211, 153), c2 = Color.FromArgb(45, 212, 191);
+                    using (var p = Ui.Round(r, sh / 2f))
+                    using (var b = new LinearGradientBrush(new RectangleF(r.X, r.Y, Math.Max(2f, r.Width), Math.Max(2f, r.Height)), c1, c2, 0f))
+                        g.FillPath(b, p);
+                }
+                else
+                {
+                    Ui.FillRound(g, r, Color.FromArgb(hover ? 44 : 30, 255, 255, 255), sh / 2f);
+                    Ui.StrokeRound(g, r, Color.FromArgb(52, 255, 255, 255), sh / 2f, Math.Max(1f, Ui.S));
+                }
+            }
+            else Ui.FillRound(g, r, track, sh / 2f);
+            float kd = sh - Ui.P(6);
+            float kx = r.X + Ui.P(3) + anim * (sw - kd - Ui.P(6));
+            var knob = new RectangleF(kx, r.Y + Ui.P(3), kd, kd);
+            using (var b = new SolidBrush(en ? Color.White : Color.FromArgb(150, 160, 170))) g.FillEllipse(b, knob);
+            if (on && en)
+                Ui.StrokeRound(g, new RectangleF(knob.X, knob.Y, knob.Width, knob.Height), Color.FromArgb(90, 6, 60, 45), kd / 2f, Math.Max(1f, Ui.S));
+        }
+    }
+
+    // 15-step size slider (32..256 px) with tick dots, key labels and a glowing thumb.
+    public class GlassSlider : Control
+    {
+        public static readonly int[] Sizes = { 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256 };
+        static readonly Dictionary<int, string> KeyNames = new Dictionary<int, string> { { 32, "原始" }, { 64, "小" }, { 96, "中" }, { 128, "大" } };
+        int index = 4;
+        bool dragging; bool hover;
+        public event EventHandler ValueChanged;
+        public GlassSlider()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            AccessibleRole = AccessibleRole.Slider;
+            AccessibleName = "光标大小";
+        }
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
+        public int Index
+        {
+            get { return index; }
+            set
+            {
+                int v = Math.Max(0, Math.Min(Sizes.Length - 1, value));
+                if (v == index) return;
+                index = v;
+                Invalidate();
+                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+            }
+        }
+        public int Pixels { get { return Sizes[index]; } }
+        public void SetIndexSilent(int value)
+        {
+            index = Math.Max(0, Math.Min(Sizes.Length - 1, value));
+            Invalidate();
+        }
+        public static int IndexOfPixels(int px)
+        {
+            int best = 0, bd = int.MaxValue;
+            for (int i = 0; i < Sizes.Length; i++)
+            {
+                int d = Math.Abs(Sizes[i] - px);
+                if (d < bd) { bd = d; best = i; }
+            }
+            return best;
+        }
+        float Pad { get { return Ui.P(14); } }
+        float TrackY { get { return Ui.P(22); } }
+        float TrackH { get { return Ui.P(8); } }
+        int IndexAt(int x)
+        {
+            float w = Math.Max(1f, Width - Pad * 2);
+            float t = (x - Pad) / w;
+            return Math.Max(0, Math.Min(Sizes.Length - 1, (int)Math.Round(t * (Sizes.Length - 1))));
+        }
+        protected override void OnMouseEnter(EventArgs e) { Focus(); hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                dragging = true;
+                Index = IndexAt(e.X);
+            }
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (dragging) Index = IndexAt(e.X);
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            dragging = false;
+            Invalidate();
+        }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Index = index + (e.Delta > 0 ? -1 : 1);
+        }
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if (keyData == Keys.Left || keyData == Keys.Right) return true;
+            return base.IsInputKey(keyData);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Left) Index = index - 1;
+            else if (e.KeyCode == Keys.Right) Index = index + 1;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.SetupGfx(g);
+            float pad = Pad, x0 = pad, x1 = Width - pad;
+            float ty = TrackY, th = TrackH;
+            var track = new RectangleF(x0, ty, x1 - x0, th);
+            Ui.FillRound(g, track, Color.FromArgb(34, 255, 255, 255), th / 2f);
+            Ui.StrokeRound(g, track, Color.FromArgb(30, 255, 255, 255), th / 2f, Math.Max(1f, Ui.S));
+            float frac = index / (float)(Sizes.Length - 1);
+            float tx = x0 + frac * (x1 - x0);
+            if (frac > 0.001f)
+            {
+                var fill = new RectangleF(x0, ty, Math.Max(th, tx - x0), th);
+                using (var p = Ui.Round(fill, th / 2f))
+                using (var b = new LinearGradientBrush(new RectangleF(x0, ty, Math.Max(2f, x1 - x0), Math.Max(2f, th)), Color.FromArgb(52, 211, 153), Color.FromArgb(45, 212, 191), 0f))
+                    g.FillPath(b, p);
+            }
+            // tick dots
+            using (var tb = new SolidBrush(Color.FromArgb(110, 255, 255, 255)))
+            {
+                for (int i = 0; i < Sizes.Length; i++)
+                {
+                    float txk = x0 + i / (float)(Sizes.Length - 1) * (x1 - x0);
+                    float d = (i == index) ? Ui.P(0) : Ui.P(3);
+                    if (d <= 0) continue;
+                    g.FillEllipse(tb, txk - d / 2f, ty + th / 2f - d / 2f, d, d);
+                }
+            }
+            // labels under key stops
+            foreach (var kv in KeyNames)
+            {
+                int i = Array.IndexOf(Sizes, kv.Key);
+                float txk = x0 + i / (float)(Sizes.Length - 1) * (x1 - x0);
+                Color c = (i == index) ? Ui.Accent : Ui.TextLo;
+                var lr = new RectangleF(txk - Ui.P(24), ty + th + Ui.P(10), Ui.P(48), Ui.P(18));
+                Ui.Text(g, kv.Value, Ui.F(8.5f, i == index), c, lr, StringAlignment.Center);
+            }
+            // thumb
+            float kd = Ui.P(20) + ((hover || dragging) ? Ui.P(2) : 0);
+            var glow = new RectangleF(tx - kd * 0.95f, ty + th / 2f - kd * 0.95f, kd * 1.9f, kd * 1.9f);
+            using (var p = new GraphicsPath())
+            {
+                p.AddEllipse(glow);
+                using (var pg = new PathGradientBrush(p))
+                {
+                    pg.CenterColor = Color.FromArgb(120, 52, 211, 153);
+                    pg.SurroundColors = new Color[] { Color.FromArgb(0, 52, 211, 153) };
+                    g.FillPath(pg, p);
+                }
+            }
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, tx - kd / 2f, ty + th / 2f - kd / 2f, kd, kd);
+            Ui.StrokeRound(g, new RectangleF(tx - kd / 2f, ty + th / 2f - kd / 2f, kd, kd), Color.FromArgb(60, 15, 118, 110), kd / 2f, Math.Max(1f, Ui.S));
+        }
+    }
+
+    // Transparent container (no background erase, parent's glass shows through).
+    public class GlassPanel : Panel
+    {
+        public GlassPanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+        }
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
+    }
+
+    // Scrollable read-only multi-line log drawn in the same glass style.
+    public class GlassLog : Control
+    {
+        readonly List<string> lines = new List<string>();
+        int scroll;
+        bool hover;
+        public GlassLog()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+        }
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
+        public void Clear() { lines.Clear(); scroll = 0; Invalidate(); }
+        public void Append(string s)
+        {
+            if (s == null) return;
+            lines.Add(s);
+            scroll = 0;
+            Invalidate();
+        }
+        public new string Text { get { return string.Join("\r\n", lines.ToArray()); } }
+        protected override void OnMouseEnter(EventArgs e) { Focus(); hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            int total = lines.Count;
+            int visible = VisibleLines();
+            int max = Math.Max(0, total - visible);
+            scroll = Math.Max(0, Math.Min(max, scroll + (e.Delta > 0 ? -2 : 2)));
+            Invalidate();
+        }
+        int LineH { get { return Ui.Pi(18); } }
+        int VisibleLines() { return Math.Max(1, (Height - Ui.Pi(20)) / LineH); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.SetupGfx(g);
+            var r = new RectangleF(0, 0, Width, Height);
+            Ui.FillRound(g, r, Color.FromArgb(120, 8, 12, 22), Ui.P(12));
+            Ui.StrokeRound(g, r, Color.FromArgb(34, 255, 255, 255), Ui.P(12), Math.Max(1f, Ui.S));
+            int vis = VisibleLines();
+            int total = lines.Count;
+            int max = Math.Max(0, total - vis);
+            int start = max - Math.Min(max, scroll);
+            g.SetClip(Ui.R(r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2));
+            for (int i = 0; i < vis; i++)
+            {
+                int li = start + i;
+                if (li >= total) break;
+                string s = lines[li];
+                Color c = s.StartsWith("!") ? Color.FromArgb(253, 186, 116) : Ui.TextMid;
+                if (s.StartsWith("!")) s = s.Substring(1);
+                Ui.Text(g, s, Ui.F(8.5f, false), c, new RectangleF(Ui.P(12), Ui.P(8) + i * LineH, Width - Ui.P(24), LineH), StringAlignment.Near);
+            }
+            g.ResetClip();
+            if (max > 0)
+            {
+                float sbH = Math.Max(Ui.P(24), (Height - Ui.P(12)) * vis / (float)total);
+                float sbY = Ui.P(6) + (Height - Ui.P(12) - sbH) * (1f - scroll / (float)max);
+                Ui.FillRound(g, new RectangleF(Width - Ui.P(7), sbY, Ui.P(3), sbH), Color.FromArgb(hover ? 120 : 70, 255, 255, 255), Ui.P(2));
+            }
+        }
+    }
+}
