@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.1.0 (2026-12-21)
+- 新增 **桌面 / 开始菜单快捷方式（UI 入口）**：安装时自动创建「光标管家」→ `JadeCursorTray.exe --window`（打开主窗口）；`--selfupdate` 自升级时同样补齐（缺则建）；卸载时移除。命令行新增 `--shortcuts 0|1`（默认 1），向导「安装选项」页新增同名开关。
+- **托盘交互更完整**：右键托盘图标 → 原生菜单（**打开光标管家** / 主题库… / 检查更新 / 退出光标管家）；双击托盘图标直接打开主窗口；左键单击仍弹出快捷面板。
+- **装完就能看到界面**：安装完成自动启动 `JadeCursorTray.exe --tray --apply --window`（托盘 + 主窗口）；向导完成页新增主按钮「打开光标管家」（安装成功时显示），「完成」改为次级按钮。
+- 安装向导文案更新（说明会创建快捷方式）。
+- 版本号 4.0.0 → 4.1.0（`JadeCursorSetup.cs` / `JadeCursorNet.cs` `SoftwareVersion`；`latest.json` 同步）。
+
 ## v4.0.0 (2026-12-20)
 - 修复：主题库安装（`--theme-install` / 「主题库」窗口）改为**脱离式**：托盘下载/校验/解压后启动 `JadeCursorSetup.exe --install --quiet`（带 --logfile）并立即自行退出，由 Setup 接手（清残留托盘 → 部署 exe → 应用主题 → 起新托盘）；避免 Setup 的 KillTray 把调用方托盘一起杀掉（CLI 退回 -1 / GUI 窗口突兀消失）。
 - 新增 **自升级**：托盘启动约 6 秒后自动检查（之后每 24h 一次）GitHub 上的 `latest.json`；主窗口新增「检查更新」按钮。发现新版本 → 弹窗说明并询问「是否一键升级」→ 自动下载新 `JadeCursorSetup.exe` / `JadeCursorTray.exe`（sha256 校验）→ 调 `JadeCursorSetup.exe --selfupdate --quiet` 等托盘退出后替换并重启托盘（旧 exe 留 `.bak`，失败可回滚）。

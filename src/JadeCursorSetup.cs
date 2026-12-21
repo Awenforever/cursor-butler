@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -48,7 +49,10 @@ namespace JadeCursorSetup
         public const string RunName = "JadeCursor";
         public const string TrayAppName = "光标管家";
         public const string WizardTitle = "光标管家 · 主题安装向导";
-        public const string SoftwareVersion = "4.0.0";
+        public const string SoftwareVersion = "4.1.0";
+        public const string ShortcutName = "光标管家";
+        public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk"); } }
+        public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName + ".lnk"); } }
         const string LegacyRootPrefix = "MousePointerTheme-";
 
         public static string PackageDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -102,7 +106,8 @@ namespace JadeCursorSetup
                 bool autostart = ParseIntArg(args, "--autostart", 1) != 0;
                 bool guard = ParseIntArg(args, "--guard", 1) != 0;
                 bool start = ParseIntArg(args, "--start", 1) != 0;
-                bool ok2 = DoInstall(px, autostart, guard, start, CliLog);
+                bool shortcuts = ParseIntArg(args, "--shortcuts", 1) != 0;
+                bool ok2 = DoInstall(px, autostart, guard, start, shortcuts, CliLog);
                 Environment.Exit(ok2 ? 0 : 1);
             }
 
@@ -660,6 +665,7 @@ namespace JadeCursorSetup
                 try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true)) { if (k != null) k.SetValue("DisplayVersion", SoftwareVersion, RegistryValueKind.String); } } catch { }
                 try { using (var k = Registry.CurrentUser.CreateSubKey(CfgKey)) k.SetValue("InstalledVersion", SoftwareVersion, RegistryValueKind.String); } catch { }
                 try { Process.Start(new ProcessStartInfo { FileName = TrayExePath, Arguments = "--tray --apply", UseShellExecute = false }); } catch (Exception ex) { log("!启动托盘失败：" + ex.Message); }
+                CreateShortcuts(log); // v4.1.0: make sure the desktop / Start Menu entry exists after self-update
                 log("自升级完成：" + SoftwareVersion);
                 return true;
             }
@@ -667,7 +673,7 @@ namespace JadeCursorSetup
         }
 
         // ---------- install ----------
-        public static bool DoInstall(int px, bool autostart, bool guard, bool startTray, Action<string> log)
+        public static bool DoInstall(int px, bool autostart, bool guard, bool startTray, bool shortcuts, Action<string> log)
         {
             log("== 开始安装 ==");
             if (Pack == null) { log("!当前目录缺少 theme.json：不是有效的主题包，无法安装。"); return false; }
@@ -772,17 +778,70 @@ namespace JadeCursorSetup
             // 7) single uninstall entry for the manager (+ all themes)
             WriteUninstallEntry();
 
+            // 8) desktop + Start Menu shortcuts: the visible UI entry for everyone
+            if (shortcuts) CreateShortcuts(log);
+
             if (startTray)
             {
                 try
                 {
-                    Process.Start(TrayExePath, "--tray --apply");
+                    Process.Start(TrayExePath, "--tray --apply --window");
                     log("已启动 " + TrayAppName);
                 }
                 catch (Exception ex) { log("!启动 " + TrayAppName + " 失败：" + ex.Message); }
             }
             log("安装完成：" + Pack.Name + " v" + Pack.Version + " · " + px + " px（已安装主题数：" + ListThemes().Count + "）");
             return true;
+        }
+        // ---------- shortcuts (v4.1.0: visible UI entry — desktop + Start Menu) ----------
+        static bool WriteShortcut(string lnkPath, string target, string args, string desc, Action<string> log)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(lnkPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                Type wt = Type.GetTypeFromProgID("WScript.Shell");
+                if (wt == null) throw new Exception("WScript.Shell 不可用");
+                object shell = Activator.CreateInstance(wt);
+                object sc = wt.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
+                Type st = sc.GetType();
+                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { target });
+                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { args });
+                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Path.GetDirectoryName(target) });
+                st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { target + ",0" });
+                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { desc });
+                st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("!创建快捷方式失败（" + Path.GetFileName(lnkPath) + "）：" + ex.Message);
+                return false;
+            }
+        }
+        public static bool CreateShortcuts(Action<string> log)
+        {
+            if (!File.Exists(TrayExePath)) { if (log != null) log("!未找到 " + TrayExePath + "，跳过快捷方式"); return false; }
+            string desc = TrayAppName + " — 鼠标光标主题管理（打开主界面）";
+            bool okDesktop = WriteShortcut(DesktopLnk, TrayExePath, "--window", desc, log);
+            bool okStart = WriteShortcut(StartMenuLnk, TrayExePath, "--window", desc, log);
+            if (log != null)
+            {
+                if (okDesktop) log("已创建桌面快捷方式：" + ShortcutName);
+                if (okStart) log("已创建开始菜单快捷方式：" + ShortcutName);
+            }
+            return okDesktop || okStart;
+        }
+        public static void RemoveShortcuts(Action<string> log)
+        {
+            foreach (string p in new[] { DesktopLnk, StartMenuLnk })
+            {
+                try
+                {
+                    if (File.Exists(p)) { File.Delete(p); if (log != null) log("已移除快捷方式：" + ShortcutName + ".lnk"); }
+                }
+                catch { }
+            }
         }
         static void WriteUninstallEntry()
         {
@@ -825,6 +884,7 @@ namespace JadeCursorSetup
             KillTray();
             Thread.Sleep(300);
             log("已停止 " + TrayAppName);
+            RemoveShortcuts(log);
 
             bool restored = RestoreOriginalBackup(log);
 
@@ -886,10 +946,10 @@ namespace JadeCursorSetup
         GlassPanel pageStatus, pageInstall, pageProgress, pageUninstall;
         GlassLog statusLog, log, confirmLog;
         GlassSlider slider;
-        GlassToggle tAuto, tGuard, tStart;
+        GlassToggle tAuto, tGuard, tStart, tShortcut;
         GlassButton btnInstall, btnUninstall, btnRefresh, btnExit;
         GlassButton btnBack1, btnDoInstall, btnCancel;
-        GlassButton btnFinish;
+        GlassButton btnFinish, btnOpen;
         GlassButton btnBack2, btnDoUninstall;
         string titleText = "", subText = "";
         bool busy = false;
@@ -958,13 +1018,13 @@ namespace JadeCursorSetup
                     "安装说明",
                     "· 通用安装器：读取本主题包内的 theme.json 安装该主题；多套主题可同时安装、互不覆盖，在「光标管家」里一键切换；",
                     "· 首次安装前会备份你当前的光标方案（原始备份），「卸载全部」可一键还原；之后装别的主题不会再改动它；",
-                    "· 只写当前用户设置（HKCU），不需要管理员权限；重复运行为更新 / 修复；",
+                    "· 只写当前用户设置（HKCU），无需管理员权限；重复运行为更新 / 修复；会在桌面与开始菜单创建「光标管家」快捷方式；",
                     "· 包内有 SHA256SUMS.txt 时先做完整性校验；想让其它主题共存？直接运行那个主题的安装向导即可。" };
-                float y = 232;
+                float y = 248;
                 for (int i = 0; i < notes.Length; i++)
                 {
                     Ui.Text(g, notes[i], Ui.F(8.7f, i == 0), i == 0 ? Ui.TextMid : Ui.TextLo, Ui.R(6, y, 716, 18), StringAlignment.Near);
-                    y += 20;
+                    y += 19;
                 }
             };
             slider = new GlassSlider();
@@ -973,8 +1033,9 @@ namespace JadeCursorSetup
             pageInstall.Controls.Add(slider);
 
             tAuto = NewToggle("登录时自动启动" + Program.TrayAppName + "（推荐）", 0, 106, 640, pageInstall);
-            tGuard = NewToggle("自动守护：锁屏解锁 / 睡眠唤醒 / 系统重置后自动恢复（推荐）", 0, 142, 640, pageInstall);
-            tStart = NewToggle("安装完成后立即启动" + Program.TrayAppName, 0, 178, 640, pageInstall);
+            tGuard = NewToggle("自动守护：锁屏解锁 / 睡眠唤醒 / 系统重置后自动恢复（推荐）", 0, 140, 640, pageInstall);
+            tStart = NewToggle("安装完成后立即启动" + Program.TrayAppName + "并打开主窗口", 0, 174, 660, pageInstall);
+            tShortcut = NewToggle("在桌面和开始菜单创建「" + Program.TrayAppName + "」快捷方式（推荐）", 0, 208, 660, pageInstall);
 
             btnBack1 = NewButton("上一步", 0, 368, 112, GlassButton.Kinds.Ghost, pageInstall);
             btnBack1.Click += delegate { ShowPage(pageStatus, MainTitle(), MainSub()); RefreshStatus(); };
@@ -989,9 +1050,12 @@ namespace JadeCursorSetup
             pageProgress = NewPage();
             log = NewLog(Ui.Ri(0, 0, 732, 354));
             pageProgress.Controls.Add(log);
-            btnFinish = NewButton("完成", 620, 368, 112, GlassButton.Kinds.Primary, pageProgress);
+            btnFinish = NewButton("完成", 620, 368, 112, GlassButton.Kinds.Ghost, pageProgress);
             btnFinish.Enabled = false;
             btnFinish.Click += delegate { ShowPage(pageStatus, MainTitle(), MainSub()); RefreshStatus(); };
+            btnOpen = NewButton("打开光标管家", 458, 368, 150, GlassButton.Kinds.Primary, pageProgress);
+            btnOpen.Visible = false;
+            btnOpen.Click += delegate { try { Process.Start(Program.TrayExePath, "--window"); } catch { } Close(); };
             pageProgress.Visible = false;
         }
         void BuildUninstallPage()
@@ -1086,6 +1150,7 @@ namespace JadeCursorSetup
             tAuto.SetCheckedSilent(true);
             tGuard.SetCheckedSilent(true);
             tStart.SetCheckedSilent(true);
+            tShortcut.SetCheckedSilent(true);
             ShowPage(pageInstall, "安装选项 — " + Program.Pack.Name + " v" + Program.Pack.Version,
                 "选择光标大小与" + Program.TrayAppName + "选项 · 只写入当前用户设置，无需管理员权限");
             pageInstall.Invalidate();
@@ -1117,16 +1182,17 @@ namespace JadeCursorSetup
             if (busy) return;
             busy = true;
             int px = slider.Pixels;
-            bool auto = tAuto.Checked, guard = tGuard.Checked, start = tStart.Checked;
+            bool auto = tAuto.Checked, guard = tGuard.Checked, start = tStart.Checked, sc = tShortcut.Checked;
             log.Clear();
             ShowPage(pageProgress, "正在安装…", "请稍候，请勿关闭窗口");
             btnFinish.Enabled = false;
+            if (btnOpen != null) btnOpen.Visible = false;
             var th = new Thread(delegate()
             {
                 bool ok = false;
-                try { ok = Program.DoInstall(px, auto, guard, start, AppendLog); }
+                try { ok = Program.DoInstall(px, auto, guard, start, sc, AppendLog); }
                 catch (Exception ex) { AppendLog("!发生异常：" + ex.Message); }
-                FinishOp(ok, ok ? "安装完成" : "安装失败，详见上方输出");
+                FinishOp(ok, ok ? "安装完成" : "安装失败，详见上方输出", true);
             });
             th.IsBackground = true;
             th.Start();
@@ -1138,12 +1204,13 @@ namespace JadeCursorSetup
             log.Clear();
             ShowPage(pageProgress, "正在卸载…", "正在还原光标方案并清理全部主题与文件");
             btnFinish.Enabled = false;
+            if (btnOpen != null) btnOpen.Visible = false;
             var th = new Thread(delegate()
             {
                 bool ok = false;
                 try { ok = Program.DoUninstall(AppendLog); }
                 catch (Exception ex) { AppendLog("!发生异常：" + ex.Message); }
-                FinishOp(ok, ok ? "卸载完成" : "卸载出现问题，详见上方输出");
+                FinishOp(ok, ok ? "卸载完成" : "卸载出现问题，详见上方输出", false);
             });
             th.IsBackground = true;
             th.Start();
@@ -1157,17 +1224,18 @@ namespace JadeCursorSetup
             }
             log.Append(s);
         }
-        void FinishOp(bool ok, string msg)
+        void FinishOp(bool ok, string msg, bool isInstall)
         {
             if (InvokeRequired)
             {
-                try { BeginInvoke((Action<bool, string>)FinishOp, ok, msg); } catch { }
+                try { BeginInvoke((Action<bool, string, bool>)FinishOp, ok, msg, isInstall); } catch { }
                 return;
             }
             busy = false;
             titleText = msg;
-            subText = ok ? "可以关闭窗口或点击完成返回状态页" : "请查看输出中的原因";
+            subText = ok ? "可以关闭窗口，或点击下方按钮" : "请查看输出中的原因";
             btnFinish.Enabled = true;
+            if (btnOpen != null) btnOpen.Visible = ok && isInstall;
             Invalidate();
             try { File.AppendAllText(Path.Combine(Program.AppDir, "setup-log.txt"), "\r\n==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + " ====\r\n", new UTF8Encoding(false)); } catch { }
         }

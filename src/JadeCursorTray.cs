@@ -222,7 +222,17 @@ namespace JadeCursor
                 tray = new NotifyIcon();
                 tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 tray.Text = AppName;
-                tray.MouseClick += delegate(object s, MouseEventArgs e) { TrayUi.ToggleFlyout(); };
+                tray.MouseClick += delegate(object s, MouseEventArgs e)
+                {
+                    if (e.Button == MouseButtons.Right) return;   // right click opens the context menu
+                    if (e.Clicks > 1) return;                      // double click opens the main window
+                    TrayUi.ToggleFlyout();
+                };
+                tray.MouseDoubleClick += delegate(object s, MouseEventArgs e)
+                {
+                    if (e.Button == MouseButtons.Left) TrayUi.ShowMain();
+                };
+                tray.ContextMenuStrip = BuildTrayMenu();
                 tray.Visible = true;
                 TrayWheelHook.Attach(tray, delegate(int delta) { StepSize(delta > 0 ? 1 : -1); });
                 msgWin = new MsgWindow();
@@ -522,6 +532,26 @@ namespace JadeCursor
                 if (d < bestD) { bestD = d; best = i; }
             }
             return best;
+        }
+        // v4.1.0: right-click tray menu (the visible entry points: main window / theme store / update / exit)
+        static ContextMenuStrip BuildTrayMenu()
+        {
+            var m = new ContextMenuStrip();
+            var miOpen = new ToolStripMenuItem("打开光标管家");
+            miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
+            miOpen.Click += delegate { TrayUi.ShowMain(); };
+            var miStore = new ToolStripMenuItem("主题库…");
+            miStore.Click += delegate { TrayUi.ShowMain(); ThemeStoreForm.ShowStore(); };
+            var miUpd = new ToolStripMenuItem("检查更新");
+            miUpd.Click += delegate { Net.CheckForUpdates(true); };
+            var miExit = new ToolStripMenuItem("退出光标管家");
+            miExit.Click += delegate { UiExit(); };
+            m.Items.Add(miOpen);
+            m.Items.Add(miStore);
+            m.Items.Add(miUpd);
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(miExit);
+            return m;
         }
         public static void UpdateTooltipPublic() { UpdateTooltip(); }
         static void UpdateTooltip()
