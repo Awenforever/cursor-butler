@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.3.1 (2026-12-21)
+- **守护升级：17 角色位图指纹校验**。`CursorLive.CheckAll` 对 17 个 OCR 槽位逐一比对「live 槽位位图指纹（WxH + 像素 MD5）」与「按 DPI 桶目标尺寸从主题文件 LoadImage 的期望指纹」；`StateOk` / `EnsureLive` 改为全角色校验，任一不符（含「同尺寸错内容」）→ `SetSystemCursor` 全量重套。修复 v4.3.0 只查 Arrow 尺寸的盲区（实测故障注入：Hand 槽换成箭头位图副本 → v4.3.1 守护 1–2 秒内检测并修复）。
+- **`--self-check` 与主窗口「自检」按钮**：逐角色输出 `[ok]/[MISMATCH] Role (id) live=… expect=… file=…` 与 `result=17/17`；CLI 退出码 0/1/2；主窗口新增「自检」按钮弹出同一报告。
+- 版本号 4.3.0 → 4.3.1；三套主题包（国风玉兔 v8.8 / 写实 v1.6 / 贴纸 v1.1）随 v4.3.1 重打包（版本号不变，仅替换内嵌 exe 与 SHA256SUMS，themes.json 的 size/sha 同步）。
+
 ## v4.3.0 (2026-12-21)
 - **Win11 指针尺寸/方案回归兜底**：Windows 11 自 KB5120998 起的已知回归会让 `SystemParametersInfo(SPI_SETCURSORSIZE)` 返回成功但实际不生效、方案重载也可能停留 32px 名义图层（valentines 26H2 26300 实测）。v4.3.0 在安装（`--install`）、大小切换（滑块 / 托盘滚轮 / `--set`）、自动守护（`StateOk`）里新增**实时校验**（比对系统光标槽位位图尺寸；DPR 桶：<150% ×1、150–199% ×1.5、200–299% ×2、300–399% ×3、≥400% ×4）；未生效时改用 `LoadImage(目标尺寸) + SetSystemCursor` 逐角色兜底（`.cur`/`.ani` 均适用），守护每秒巡检、发现被系统重置会自动恢复；卸载还原时同样兜底恢复原方案。
 - **界面手形光标跟随主题**：自绘控件的手形光标由 WinForms 自带的经典手形位图（`Cursors.Hand`，是嵌入资源、不随光标方案变化）改为 `LoadCursor(NULL, IDC_HAND)` —— 跟随当前光标方案（用国风玉兔/写实/贴纸时显示各自的手形）。

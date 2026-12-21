@@ -21,7 +21,7 @@ namespace JadeCursor
     //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
     public static class Net
     {
-        public const string SoftwareVersion = "4.3.0";
+        public const string SoftwareVersion = "4.3.1";
         // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
         public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
         public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";

@@ -199,6 +199,20 @@ namespace JadeCursor
                 }
                 catch (Exception ex) { CliLogLine("check-update ERR " + ex.Message); Environment.Exit(2); }
             }
+            if (args.Any(delegate(string a) { return a == "--self-check"; }))
+            {
+                try
+                {
+                    string[] scp = CfgSchemePaths();
+                    int swant = GetCfgInt("DesiredSize", 0);
+                    CliLogLine("self-check begin: theme=" + (GetCfgStr("SchemeName") ?? "-") + " desired=" + swant + " target=" + CursorLive.TargetPx(swant) + " dpiBucket=" + CursorLive.DpiBucket.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture));
+                    CursorLive.CheckResult scres = CursorLive.CheckAll(scp, swant);
+                    foreach (string ln in scres.Lines) CliLogLine("  " + ln);
+                    CliLogLine("self-check result=" + scres.Matched + "/" + CursorLive.RoleOrder.Length + (scres.AllOk ? " ok" : " FAIL"));
+                    Environment.Exit(scres.AllOk ? 0 : 1);
+                }
+                catch (Exception ex) { CliLogLine("self-check ERR " + ex.Message); Environment.Exit(2); }
+            }
             if (args.Any(delegate(string a) { return a == "--theme-list"; }))
             {
                 try
@@ -817,7 +831,13 @@ namespace JadeCursor
                 if (ReadSchemeSource() != GetCfgInt("SchemeSource", 1)) return false;
                 if (!PathsEqual(ReadRoles(), sp)) return false;
             }
-            try { if (!CursorLive.LiveMatches(want)) return false; } catch { }
+            try
+            {
+                string[] spc = CfgSchemePaths();
+                if (spc != null) { if (!CursorLive.CheckAll(spc, want).AllOk) return false; }
+                else if (!CursorLive.LiveMatches(want)) return false;
+            }
+            catch { }
             return true;
         }
 
@@ -1055,6 +1075,26 @@ namespace JadeCursor
         }
         public static bool UiCanRestore() { return File.Exists(BackupPath); }
         public static void UiRestore() { RestoreOriginal(); TrayUi.NotifyChanged(); }
+        public static string SelfCheckReport()
+        {
+            StringBuilder sb = new StringBuilder();
+            string[] scp = CfgSchemePaths();
+            int want = GetCfgInt("DesiredSize", 0);
+            int target = want > 0 ? CursorLive.TargetPx(want) : 0;
+            sb.AppendLine("方案：" + (GetCfgStr("SchemeName") ?? "-") + " · 设定 " + want + " px → 目标 " + target + " px（DPI 桶 ×" + CursorLive.DpiBucket.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + "）");
+            if (scp == null) { sb.AppendLine("未找到主题路径配置（尚未安装主题？）。"); return sb.ToString(); }
+            CursorLive.CheckResult r = CursorLive.CheckAll(scp, want);
+            foreach (var st in r.Roles)
+                sb.AppendLine((st.Ok ? "✔ " : "✘ ") + st.Role + "  " + st.Live + (st.Ok ? "" : "  ≠ " + (st.Expect ?? "(无文件)")));
+            sb.AppendLine("结果：" + r.Matched + "/" + CursorLive.RoleOrder.Length + (r.AllOk ? " 全部正常" : " 有不一致（守护会自动修复；若刚被系统重置请稍后重试）"));
+            return sb.ToString();
+        }
+        public static void UiSelfCheck()
+        {
+            string report;
+            try { report = SelfCheckReport(); } catch (Exception ex) { report = "自检失败：" + ex.Message; }
+            MessageBox.Show(report, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
         public static string UiSetupExe() { return FindSetupExe(); }
         public static void UiOpenSetup()
         {

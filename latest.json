@@ -1,8 +1,8 @@
 {
-  "version": "4.3.0",
-  "notes": "v4.3.0：修复 Windows 11 光标回归（KB5120998 之后指针大小/方案重载不生效）——安装、切换、守护会实时校验系统光标槽位，未生效时自动用 SetSystemCursor 按目标尺寸兜底应用并持续看护；界面手形光标（链接选择）改为跟随当前光标主题；主题库更新（国风玉兔 v8.8 / 写实 v1.6 / 贴纸 v1.1：小尺寸 32/48px 清晰度修复）。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.0/JadeCursorSetup.exe",
-  "setup_sha256": "8eb6e3d13bf0dfacba70886e8140b944b61e64fc51a4f4958b5222a3a1832218",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.0/JadeCursorTray.exe",
-  "tray_sha256": "5d4719f02add562f877357e93857283f46f0df9c478786c1bb5f22c5092539d8"
+  "version": "4.3.1",
+  "notes": "v4.3.1：守护升级为 17 个系统光标槽位的位图指纹校验（尺寸 + 像素，不再只查 Arrow）；任一角色被系统重置即自动用 SetSystemCursor 全量修复；新增 --self-check 命令行与主窗口「自检」按钮（逐角色 17/17 报告）；三套主题包随 v4.3.1 重打包（版本号不变，内嵌新 exe）。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.1/JadeCursorSetup.exe",
+  "setup_sha256": "e97422b1460470aee29c620d75f16569080601e085ca7af1dd97b8498a0f0b9b",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.1/JadeCursorTray.exe",
+  "tray_sha256": "83d082413865e82c4ca8841c0b23d8e12dcd18b5ed1c69a0b0a4e1ace2aee143"
 }

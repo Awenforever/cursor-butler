@@ -660,12 +660,14 @@ namespace JadeUi
     // KB5120998 cursor regression SystemParametersInfo(SPI_SETCURSORSIZE) returns TRUE but nothing
     // changes and the scheme->slot reload keeps the nominal 32 px layer; reloading each role with
     // LoadImage(target) + SetSystemCursor applies the size for the current session.
+    // v4.3.1: every role is verified by bitmap fingerprint (size + pixels), not just Arrow's size.
     public static class CursorLive
     {
         public static readonly string[] RoleOrder = { "Arrow", "Help", "AppStarting", "Wait", "Crosshair", "IBeam", "NWPen", "No", "SizeNS", "SizeWE", "SizeNWSE", "SizeNESW", "SizeAll", "UpArrow", "Hand", "Pin", "Person" };
         static readonly uint[] OcrIds = { 32512, 32651, 32650, 32514, 32515, 32513, 32631, 32648, 32645, 32644, 32642, 32643, 32646, 32516, 32649, 32671, 32672 };
         [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool fIcon; public int xHotspot; public int yHotspot; public IntPtr hbmMask; public IntPtr hbmColor; }
         [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int bmType; public int bmWidth; public int bmHeight; public int bmWidthBytes; public ushort bmPlanes; public ushort bmBitsPixel; public IntPtr bmBits; }
+        [StructLayout(LayoutKind.Sequential)] struct BITMAPINFOHEADER { public uint biSize; public int biWidth; public int biHeight; public ushort biPlanes; public ushort biBitCount; public uint biCompression; public uint biSizeImage; public int biXPelsPerMeter; public int biYPelsPerMeter; public uint biClrUsed; public uint biClrImportant; }
         [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
         [DllImport("user32.dll", SetLastError = true)] static extern bool SetSystemCursor(IntPtr hcur, uint id);
@@ -674,8 +676,12 @@ namespace JadeUi
         [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO pii);
         [DllImport("gdi32.dll")] static extern int GetObjectW(IntPtr h, int c, out BITMAP bmp);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER bi, uint usage);
         [DllImport("user32.dll")] static extern uint GetDpiForSystem();
         static double? bucket;
+        static readonly Dictionary<string, string> expectCache = new Dictionary<string, string>();
 
         public static double DpiBucket
         {
@@ -691,6 +697,103 @@ namespace JadeUi
         }
         public static int TargetPx(int basePx) { return (int)Math.Round(basePx * DpiBucket); }
 
+        // "WxH:md5" for colour cursors, "mono WxH" for mask-only cursors.
+        public static string Fingerprint(IntPtr hCursor)
+        {
+            if (hCursor == IntPtr.Zero) return "null";
+            ICONINFO ii;
+            if (!GetIconInfo(hCursor, out ii)) return "infoErr";
+            try
+            {
+                if (ii.hbmColor != IntPtr.Zero)
+                {
+                    BITMAP b = new BITMAP();
+                    if (GetObjectW(ii.hbmColor, Marshal.SizeOf(typeof(BITMAP)), out b) == 0) return "objErr";
+                    int w = b.bmWidth, h = b.bmHeight;
+                    BITMAPINFOHEADER bi = new BITMAPINFOHEADER();
+                    bi.biSize = 40; bi.biWidth = w; bi.biHeight = -h; bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = 0;
+                    byte[] buf = new byte[w * h * 4];
+                    IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+                    int got = GetDIBits(dc, ii.hbmColor, 0, (uint)h, buf, ref bi, 0);
+                    DeleteDC(dc);
+                    if (got == 0) return "dibErr";
+                    using (var md5 = System.Security.Cryptography.MD5.Create())
+                    {
+                        byte[] hsh = md5.ComputeHash(buf);
+                        return w + "x" + h + ":" + BitConverter.ToString(hsh).Replace("-", "").Substring(0, 10);
+                    }
+                }
+                if (ii.hbmMask != IntPtr.Zero)
+                {
+                    BITMAP bm = new BITMAP();
+                    if (GetObjectW(ii.hbmMask, Marshal.SizeOf(typeof(BITMAP)), out bm) != 0) return "mono " + bm.bmWidth + "x" + (bm.bmHeight / 2);
+                }
+                return "empty";
+            }
+            catch { return "err"; }
+            finally
+            {
+                if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+            }
+        }
+
+        public static string ExpectedFingerprint(string path, int targetPx)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            string key;
+            try { key = path + "|" + targetPx + "|" + File.GetLastWriteTimeUtc(path).Ticks; } catch { return null; }
+            lock (expectCache)
+            {
+                string v;
+                if (expectCache.TryGetValue(key, out v)) return v;
+            }
+            IntPtr h = LoadImageW(IntPtr.Zero, path, 2, targetPx, targetPx, 0x10);
+            if (h == IntPtr.Zero) return null;
+            string fp = Fingerprint(h);
+            DestroyCursor(h);
+            lock (expectCache) expectCache[key] = fp;
+            return fp;
+        }
+
+        public static string LiveFingerprint(int index)
+        {
+            try { return Fingerprint(LoadCursor(IntPtr.Zero, new IntPtr((long)OcrIds[index]))); }
+            catch { return "err"; }
+        }
+
+        public class RoleStatus { public string Role; public uint Id; public string File; public string Live; public string Expect; public bool Ok; }
+        public class CheckResult
+        {
+            public int Matched;
+            public bool AllOk;
+            public List<RoleStatus> Roles = new List<RoleStatus>();
+            public List<string> Lines = new List<string>();
+        }
+
+        // v4.3.1: verify all 17 system cursor slots against the installed theme files (size + pixels).
+        public static CheckResult CheckAll(string[] paths, int basePx)
+        {
+            CheckResult res = new CheckResult();
+            int target = TargetPx(basePx);
+            for (int i = 0; i < RoleOrder.Length; i++)
+            {
+                RoleStatus st = new RoleStatus();
+                st.Role = RoleOrder[i];
+                st.Id = OcrIds[i];
+                st.File = (paths != null && i < paths.Length) ? paths[i] : null;
+                st.Live = LiveFingerprint(i);
+                st.Expect = ExpectedFingerprint(st.File, target);
+                st.Ok = st.Expect != null && string.Equals(st.Live, st.Expect, StringComparison.OrdinalIgnoreCase);
+                if (st.Ok) res.Matched++;
+                res.Roles.Add(st);
+                res.Lines.Add((st.Ok ? "[ok] " : "[MISMATCH] ") + st.Role + " (" + st.Id + ") live=" + st.Live + " expect=" + (st.Expect ?? "(no file)") + (st.File != null ? " file=" + Path.GetFileName(st.File) : ""));
+            }
+            res.AllOk = res.Matched == RoleOrder.Length;
+            return res;
+        }
+
+        // Legacy size-only check for Arrow (used when no role paths are known yet).
         public static int ArrowLiveSize()
         {
             try
@@ -775,10 +878,10 @@ namespace JadeUi
         public static bool EnsureLive(string[] paths, int basePx, out bool usedFallback)
         {
             usedFallback = false;
-            if (LiveMatches(basePx)) return true;
-            if (paths == null || paths.Length == 0) return false;
+            if (paths == null || paths.Length == 0) return LiveMatches(basePx);
+            if (CheckAll(paths, basePx).AllOk) return true;
             usedFallback = ApplyViaSetSystemCursor(paths, basePx) > 0;
-            return LiveMatches(basePx);
+            return CheckAll(paths, basePx).AllOk;
         }
     }
 }

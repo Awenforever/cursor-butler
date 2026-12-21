@@ -386,7 +386,7 @@ namespace JadeCursor
     {
         GlassSlider slider;
         GlassToggle guard, autostart;
-        GlassButton btnSetup, btnRestore, btnThemes, btnUpdates;
+        GlassButton btnSetup, btnRestore, btnThemes, btnUpdates, btnSelf;
         SchemeList list;
         readonly int DW = 900, DH = 680;
         float xMin, yMin, xClose, yClose;
@@ -470,6 +470,13 @@ namespace JadeCursor
             btnUpdates.Bounds = Ui.Ri(DW - 112, 314, 96, 26);
             btnUpdates.Click += delegate { Net.CheckForUpdates(true); };
             Controls.Add(btnUpdates);
+
+            btnSelf = new GlassButton();
+            btnSelf.Kind = GlassButton.Kinds.Ghost;
+            btnSelf.Text = "自检";
+            btnSelf.Bounds = Ui.Ri(DW - 320, 314, 96, 26);
+            btnSelf.Click += delegate { Program.UiSelfCheck(); };
+            Controls.Add(btnSelf);
 
             toastTimer = new Timer();
             toastTimer.Interval = 120;
