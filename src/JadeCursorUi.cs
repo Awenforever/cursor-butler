@@ -25,10 +25,11 @@ namespace JadeCursor
     {
         public List<SchemeEntry> Items = new List<SchemeEntry>();
         public string[] CurrentRoles;
-        public event Action<SchemeEntry> SchemeChosen;
+        public event Action<SchemeEntry> ApplyRequested;
         public event Action<SchemeEntry> RemoveRequested;
+        public event Action<SchemeEntry> DetailRequested;
         int scroll; int hover = -1;
-        bool removeHot;
+        int hoverKind = 0;
         readonly Dictionary<string, Bitmap> previews = new Dictionary<string, Bitmap>();
         const float CardW = 264f, CardH = 96f, Gap = 12f;
 
@@ -46,7 +47,7 @@ namespace JadeCursor
             CurrentRoles = currentRoles;
             scroll = 0;
             hover = -1;
-            removeHot = false;
+            hoverKind = 0;
             Invalidate();
         }
         int Cols { get { float w = Width / Ui.S; int c = (int)Math.Floor((w + Gap) / (CardW + Gap)); return Math.Max(1, c); } }
@@ -68,12 +69,27 @@ namespace JadeCursor
             y = (i / cols) * (CardH + Gap) - scroll;
             return true;
         }
-        bool InRemoveZone(int i, int px, int py)
+        // v4.4.0: explicit buttons on each card — [应用] (non-current) and [移除] (themes). Rest of the card = full-forms preview.
+        public struct CardBtn { public string Label; public int Kind; public float X, Y, W, H; }
+        List<CardBtn> CardButtons(int i)
         {
-            if (i < 0 || i >= Items.Count || !Items[i].IsTheme) return false;
-            float x, y; CardXY(i, out x, out y);
-            float dx = px / Ui.S, dy = py / Ui.S;
-            return dx >= x + CardW - 52 && dx <= x + CardW - 6 && dy >= y + 48 && dy <= y + 72;
+            var res = new List<CardBtn>();
+            if (i < 0 || i >= Items.Count) return res;
+            var e = Items[i];
+            bool cur = IsCurrent(e);
+            float w = 46f, h = 24f, y = 46f, gap = 4f;
+            float x = CardW - 6f - w;
+            if (!cur) { res.Add(new CardBtn { Label = "应用", Kind = 1, X = x, Y = y, W = w, H = h }); x -= (w + gap); }
+            if (e.IsTheme) { res.Add(new CardBtn { Label = "移除", Kind = 2, X = x, Y = y, W = w, H = h }); }
+            return res;
+        }
+        int HitCardBtn(int i, int px, int py)
+        {
+            if (i < 0) return 0;
+            float dx = px / Ui.S, dy = py / Ui.S + scroll;
+            foreach (var b in CardButtons(i))
+                if (dx >= b.X && dx <= b.X + b.W && dy >= b.Y && dy <= b.Y + b.H) return b.Kind;
+            return 0;
         }
         int IndexAt(int px, int py)
         {
@@ -87,13 +103,13 @@ namespace JadeCursor
             return i < Items.Count ? i : -1;
         }
         protected override void OnMouseEnter(EventArgs e) { Focus(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = -1; removeHot = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverKind = 0; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
             int i = IndexAt(e.X, e.Y);
-            bool hot = InRemoveZone(i, e.X, e.Y);
-            if (i != hover || hot != removeHot) { hover = i; removeHot = hot; Invalidate(); }
+            int kind = HitCardBtn(i, e.X, e.Y);
+            if (i != hover || kind != hoverKind) { hover = i; hoverKind = kind; Invalidate(); }
         }
         protected override void OnMouseWheel(MouseEventArgs e)
         {
@@ -101,7 +117,7 @@ namespace JadeCursor
             float max = Math.Max(0f, ContentH - ViewH);
             scroll = (int)Math.Max(0, Math.Min(max, scroll + (e.Delta > 0 ? -50 : 50)));
             hover = -1;
-            removeHot = false;
+            hoverKind = 0;
             Invalidate();
         }
         protected override void OnMouseUp(MouseEventArgs e)
@@ -110,12 +126,18 @@ namespace JadeCursor
             if (e.Button != MouseButtons.Left) return;
             int i = IndexAt(e.X, e.Y);
             if (i < 0 || i >= Items.Count) return;
-            if (InRemoveZone(i, e.X, e.Y))
+            int kind = HitCardBtn(i, e.X, e.Y);
+            if (kind == 1)
             {
-                if (RemoveRequested != null) RemoveRequested(Items[i]);
+                if (!IsCurrent(Items[i]) && ApplyRequested != null) ApplyRequested(Items[i]);
                 return;
             }
-            if (!IsCurrent(Items[i]) && SchemeChosen != null) SchemeChosen(Items[i]);
+            if (kind == 2)
+            {
+                if (Items[i].IsTheme && RemoveRequested != null) RemoveRequested(Items[i]);
+                return;
+            }
+            if (DetailRequested != null) DetailRequested(Items[i]);
         }
         Bitmap PreviewFor(SchemeEntry e)
         {
@@ -158,29 +180,35 @@ namespace JadeCursor
                 }
                 else Ui.Text(g, "?", Ui.F(16f, true), Ui.TextLo, box, StringAlignment.Center);
                 // name (up to 2 lines)
-                Ui.Text(g, item.Name, Ui.F(9.4f, cur), cur ? Color.White : Ui.TextHi, Ui.R(x + 74, y + 11, CardW - 84, 38), StringAlignment.Near, StringAlignment.Near, true);
+                Ui.Text(g, item.Name, Ui.F(9.4f, cur), cur ? Color.White : Ui.TextHi, Ui.R(x + 74, y + 9, CardW - 84, 36), StringAlignment.Near, StringAlignment.Near, true);
                 // tags
+                var btns = CardButtons(i);
+                float btnZoneX = CardW;
+                if (btns.Count > 0) btnZoneX = btns[btns.Count - 1].X;
                 float tx = x + 74, ty = y + 52;
                 if (cur) { Ui.Chip(g, "使用中", Ui.F(8f, true), Ui.P(tx), Ui.P(ty), Color.FromArgb(230, 52, 211, 153), Ui.AccentText); tx += Ui.Measure(g, "使用中", Ui.F(8f, true)).Width / Ui.S + 16; }
                 if (item.IsTheme)
                 {
-                    Ui.Chip(g, "主题", Ui.F(8f, true), Ui.P(tx), Ui.P(ty), Color.FromArgb(70, 251, 191, 36), Color.FromArgb(253, 230, 138)); tx += Ui.Measure(g, "主题", Ui.F(8f, true)).Width / Ui.S + 16;
-                    if (!string.IsNullOrEmpty(item.Version))
-                    {
+                    if (tx + 30 < btnZoneX - 8) { Ui.Chip(g, "主题", Ui.F(8f, true), Ui.P(tx), Ui.P(ty), Color.FromArgb(70, 251, 191, 36), Color.FromArgb(253, 230, 138)); tx += Ui.Measure(g, "主题", Ui.F(8f, true)).Width / Ui.S + 16; }
+                    if (!string.IsNullOrEmpty(item.Version) && tx + 30 < btnZoneX - 4)
                         Ui.Text(g, "v" + item.Version, Ui.F(8f, false), Ui.TextLo, Ui.R(tx, ty + 1, 48, 18), StringAlignment.Near);
-                    }
                 }
                 else Ui.Chip(g, item.Hklm ? "系统" : "用户", Ui.F(8f, false), Ui.P(tx), Ui.P(ty), Color.FromArgb(46, 255, 255, 255), Ui.TextMid);
-                // hover actions
-                if (hov)
+                // explicit action buttons (always visible): 应用 / 移除
+                foreach (var b in btns)
                 {
-                    if (item.IsTheme)
+                    var br = Ui.R(x + b.X, y + b.Y, b.W, b.H);
+                    bool bh = hov && hoverKind == b.Kind;
+                    if (b.Kind == 1)
                     {
-                        var rr = Ui.R(x + CardW - 52, y + 48, 46, 24);
-                        if (removeHot) Ui.FillRound(g, rr, Color.FromArgb(170, 248, 113, 113), Ui.P(9));
-                        Ui.Text(g, "移除", Ui.F(8.5f, removeHot), removeHot ? Color.White : Color.FromArgb(225, 150, 150, 160), rr, StringAlignment.Center);
+                        Ui.FillRound(g, br, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(46, 52, 211, 153), Ui.P(9));
+                        Ui.Text(g, b.Label, Ui.F(8.2f, bh), bh ? Ui.AccentText : Color.FromArgb(200, 167, 243, 208), br, StringAlignment.Center);
                     }
-                    else if (!cur) Ui.Text(g, "点击切换", Ui.F(8f, false), Ui.Accent, Ui.R(x + 74, y + 73, CardW - 84, 16), StringAlignment.Near);
+                    else
+                    {
+                        if (bh) Ui.FillRound(g, br, Color.FromArgb(170, 248, 113, 113), Ui.P(9));
+                        Ui.Text(g, b.Label, Ui.F(8.2f, bh), bh ? Color.White : Color.FromArgb(215, 150, 150, 160), br, StringAlignment.Center);
+                    }
                 }
             }
             if (max > 0.5f)
@@ -189,6 +217,131 @@ namespace JadeCursor
                 float sbY = Ui.P(4) + (Height - Ui.P(8) - sbH) * (scroll / max);
                 Ui.FillRound(g, new RectangleF(Width - Ui.P(5), sbY, Ui.P(4), sbH), Color.FromArgb(110, 255, 255, 255), Ui.P(2));
             }
+        }
+    }
+
+    // v4.4.0: Full-forms preview / theme detail window (opened by clicking the non-button area of a theme card).
+    public class ThemeDetailForm : GlassForm
+    {
+        static ThemeDetailForm current;
+        readonly int DW = 680, DH = 566;
+        static readonly string[] Codes = { "Arrow", "Help", "AppStarting", "Wait", "Crosshair", "IBeam", "NWPen", "No", "SizeNS", "SizeWE", "SizeNWSE", "SizeNESW", "SizeAll", "UpArrow", "Hand", "Pin", "Person" };
+        static readonly string[] Names = { "正常选择", "帮助选择", "后台运行", "忙碌状态", "精确选择", "文本选择", "手写", "不可用", "垂直调整", "水平调整", "对角调整一", "对角调整二", "移动", "候选选择", "链接选择", "位置选择", "人员选择" };
+        string title = "", ver = "", meta = "", summary = "", footer = "";
+        List<Bitmap> bmps = new List<Bitmap>();
+        bool hasPreview = false;
+        float xClose = 634, yClose = 16;
+        int hoverClose = 0;
+
+        public static void ShowScheme(SchemeEntry en)
+        {
+            if (en == null) return;
+            bool cur = false;
+            try { cur = Program.UiSchemeActive(en.Paths); } catch { }
+            string note;
+            if (en.IsTheme) note = "主题" + (string.IsNullOrEmpty(en.Version) ? "" : " · v" + en.Version) + (cur ? " · 使用中" : "");
+            else note = (en.Hklm ? "系统方案" : "用户方案") + (cur ? " · 使用中" : "");
+            ShowDetail(en.Name, "", note, en.Paths, "");
+        }
+        public static void ShowStoreTheme(Net.StoreTheme e, string[] paths, string instVer, bool active)
+        {
+            if (e == null) return;
+            string note = (instVer != null ? ("已装 v" + instVer + (active ? " · 使用中" : "")) : "未安装") + " · " + (e.Size / 1048576.0).ToString("0.0") + " MB";
+            ShowDetail(e.Name, e.Version, note, (instVer != null && paths != null && paths.Length >= 17) ? paths : null, e.Summary);
+        }
+        public static void ShowDetail(string name, string version, string note, string[] paths, string summary)
+        {
+            if (current != null && !current.IsDisposed) { try { current.Close(); current.Dispose(); } catch { } }
+            current = new ThemeDetailForm(name, version, note, summary, paths);
+            current.Show();
+            current.Activate();
+            current.BringToFront();
+        }
+
+        ThemeDetailForm(string name, string version, string note, string summary, string[] paths)
+        {
+            Text = Program.AppName + " · 主题详情";
+            corner = 20;
+            ClientSize = new Size(Ui.Pi(DW), Ui.Pi(DH));
+            MinimumSize = ClientSize; MaximumSize = ClientSize;
+            title = name ?? "";
+            ver = string.IsNullOrEmpty(version) ? "" : ("v" + version);
+            meta = note ?? "";
+            this.summary = summary ?? "";
+            if (paths != null && paths.Length >= 17)
+            {
+                hasPreview = true;
+                for (int i = 0; i < 17; i++)
+                {
+                    Bitmap b = null;
+                    try { if (!string.IsNullOrEmpty(paths[i]) && File.Exists(paths[i])) b = Ui.LoadCursorBitmap(paths[i], 72); } catch { }
+                    bmps.Add(b);
+                }
+                footer = "17 形态实拍预览（来自已安装光标文件）";
+            }
+            else
+            {
+                footer = "未安装：安装后即可查看 17 形态实拍预览（安装/更新/应用/移除均为热操作，不重启管家）";
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            PaintGlass(e.Graphics);
+            var g = e.Graphics;
+            Ui.Text(g, title, Ui.F(14f, true), Color.White, Ui.R(24, 14, DW - 100, 30), StringAlignment.Near);
+            float x = 24, y = 48;
+            if (ver.Length > 0)
+            {
+                Ui.Chip(g, ver, Ui.F(8f, true), Ui.P(x), Ui.P(y), Color.FromArgb(70, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                x += Ui.Measure(g, ver, Ui.F(8f, true)).Width / Ui.S + 12;
+            }
+            if (meta.Length > 0) Ui.Text(g, meta, Ui.F(8.5f, false), Ui.TextMid, Ui.R(x, y + 1, DW - x - 60, 20), StringAlignment.Near);
+            if (summary.Length > 0) Ui.Text(g, summary, Ui.F(8.5f, false), Ui.TextMid, Ui.R(24, 74, DW - 48, 34), StringAlignment.Near, StringAlignment.Near, true);
+            float gy = 112;
+            if (hasPreview)
+            {
+                int cols = 6; float cw = (DW - 48) / (float)cols, ch = 118;
+                for (int i = 0; i < 17; i++)
+                {
+                    float cx = 24 + (i % cols) * cw, cy = gy + (i / cols) * ch;
+                    var box = Ui.R(cx + (cw - 84) / 2, cy, 84, 84);
+                    Ui.FillRound(g, box, Color.FromArgb(46, 8, 12, 22), Ui.P(12));
+                    if (bmps[i] != null) g.DrawImage(bmps[i], Ui.R(cx + (cw - 72) / 2, cy + 6, 72, 72));
+                    else Ui.Text(g, "—", Ui.F(12f, false), Ui.TextLo, box, StringAlignment.Center);
+                    Ui.Text(g, Names[i], Ui.F(8.5f, true), Ui.TextHi, Ui.R(cx, cy + 86, cw, 16), StringAlignment.Center);
+                    Ui.Text(g, Codes[i], Ui.F(7f, false), Ui.TextLo, Ui.R(cx, cy + 100, cw, 14), StringAlignment.Center);
+                }
+            }
+            else
+            {
+                var box = Ui.R(24, gy + 24, DW - 48, 236);
+                Ui.Glass(g, box, Ui.P(16), 16, false, false);
+                Ui.Text(g, "这套主题还没安装，暂时没有本地光标文件可预览。", Ui.F(10f, true), Ui.TextHi, Ui.R(24, gy + 112, DW - 48, 26), StringAlignment.Center);
+                Ui.Text(g, "在主题库点击「安装」后，这里会显示 17 个形态的实拍预览。", Ui.F(8.5f, false), Ui.TextMid, Ui.R(24, gy + 144, DW - 48, 22), StringAlignment.Center);
+            }
+            Ui.Text(g, footer, Ui.F(8f, false), Ui.TextLo, Ui.R(24, DH - 36, DW - 80, 20), StringAlignment.Near);
+            var cr = Ui.R(xClose, yClose, 26, 26);
+            if (hoverClose == 1) Ui.FillRound(g, cr, Color.FromArgb(200, 239, 68, 68), Ui.P(13));
+            using (var pen = new Pen(hoverClose == 1 ? Color.White : Ui.TextMid, Math.Max(1.4f, 1.5f * Ui.S)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                float ccx = cr.X + cr.Width / 2f, ccy = cr.Y + cr.Height / 2f, k = Ui.P(5);
+                g.DrawLine(pen, ccx - k, ccy - k, ccx + k, ccy + k);
+                g.DrawLine(pen, ccx - k, ccy + k, ccx + k, ccy - k);
+            }
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int nh = (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) ? 1 : 0;
+            if (nh != hoverClose) { hoverClose = nh; Invalidate(); }
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) { Close(); return; }
+            if (e.Y < Ui.P(50)) BeginDrag();
         }
     }
 
@@ -412,11 +565,15 @@ namespace JadeCursor
 
             list = new SchemeList();
             list.Bounds = Ui.Ri(20, 352, DW - 40, 228);
-            list.SchemeChosen += delegate(SchemeEntry en)
+            list.ApplyRequested += delegate(SchemeEntry en)
             {
                 Program.UiSelectScheme(en);
                 RefreshState();
-                ShowToast("已切换：" + Program.UiSchemeLabel() + " · " + Program.UiPx() + " px");
+                ShowToast("已应用：" + Program.UiSchemeLabel() + " · " + Program.UiPx() + " px（热切换，无需重启）");
+            };
+            list.DetailRequested += delegate(SchemeEntry en)
+            {
+                ThemeDetailForm.ShowScheme(en);
             };
             list.RemoveRequested += delegate(SchemeEntry en)
             {

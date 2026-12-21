@@ -21,7 +21,7 @@ namespace JadeCursor
     //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
     public static class Net
     {
-        public const string SoftwareVersion = "4.3.1";
+        public const string SoftwareVersion = "4.4.0";
         // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
         public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
         public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
@@ -290,14 +290,13 @@ namespace JadeCursor
             return null;
         }
 
-        // Download + verify + extract -> launch the package's own JadeCursorSetup.exe --install --quiet (detached).
-        // The calling tray must exit right afterwards (Environment.Exit / UiExit): Setup kills leftover JadeCursorTray
-        // processes, replaces %LOCALAPPDATA%\JadeCursor\*.exe, applies the theme and starts a fresh tray.
+        // v4.4.0: hot install/update. Download + verify + extract -> package's JadeCursorSetup.exe --install --noapply
+        // (copies files + registers the theme only; the tray stays alive and the active scheme is NOT switched).
+        // If the theme is the currently active one, reload it in-process (hot) after install.
         public static bool InstallTheme(StoreTheme e, int sizePx, out string message)
         {
             message = "";
             string work = Path.Combine(Path.GetTempPath(), "JadeCursorThemeInstall_" + e.Id);
-            bool started = false;
             try
             {
                 try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { }
@@ -313,17 +312,21 @@ namespace JadeCursor
                 string setup = Path.Combine(dir, "JadeCursorSetup.exe");
                 if (!File.Exists(setup)) { message = "压缩包里没找到 JadeCursorSetup.exe"; return false; }
                 string ilog = Path.Combine(Program.AppDir, "theme-install.log");
-                var psi = new ProcessStartInfo { FileName = setup, Arguments = "--install --size " + sizePx + " --quiet --logfile \"" + ilog + "\"", WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
-                Process.Start(psi);
-                started = true;
-                message = "已开始安装 " + e.Name + " v" + e.Version + "（光标管家将重启）";
+                var psi = new ProcessStartInfo { FileName = setup, Arguments = "--install --size " + sizePx + " --noapply --quiet --logfile \"" + ilog + "\"", WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
+                using (var p = Process.Start(psi))
+                {
+                    if (!p.WaitForExit(180000)) { try { p.Kill(); } catch { } message = "安装超时（详见 theme-install.log）"; return false; }
+                    if (p.ExitCode != 0) { message = "安装失败（Setup 退出码 " + p.ExitCode + "，详见 theme-install.log）"; return false; }
+                }
+                bool wasActive = false;
+                try { wasActive = Program.UiIsStoreThemeActive(e); } catch { }
+                if (wasActive) { try { Program.UiReapplyActive(); } catch { } }
+                try { Program.UiNotify(); } catch { }
+                message = (wasActive ? "已更新并热重载 " : "已安装 ") + e.Name + " v" + e.Version + (wasActive ? "（未切换方案、未重启）" : "（点击「应用」即可切换）");
                 return true;
             }
             catch (Exception ex) { message = ex.Message; return false; }
-            finally
-            {
-                if (!started) { try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { } }
-            }
+            finally { try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { } }
         }
     }
 
@@ -335,9 +338,10 @@ namespace JadeCursor
         List<Net.StoreTheme> items = new List<Net.StoreTheme>();
         string status = "正在连接主题库…";
         bool loading = true, busy = false;
-        int hover = -1, hoverBtn = -1, hoverClose = -1;
+        int hover = -1;
+        int hoverBtnAction = -1, hoverBtnRow = -1;
+        int hoverClose = -1;
         float xClose, yClose;
-        readonly string busyId = null;
 
         public static void ShowStore()
         {
@@ -361,7 +365,7 @@ namespace JadeCursor
         public void Reload()
         {
             if (busy) return;
-            loading = true; status = "正在连接主题库…"; items = new List<Net.StoreTheme>(); hover = -1; hoverBtn = -1;
+            loading = true; status = "正在连接主题库…"; items = new List<Net.StoreTheme>(); hover = -1; hoverBtnAction = -1; hoverBtnRow = -1;
             Invalidate();
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -371,7 +375,7 @@ namespace JadeCursor
                 {
                     loading = false;
                     if (err != null) { status = "加载失败：" + err; items = new List<Net.StoreTheme>(); }
-                    else { items = got ?? new List<Net.StoreTheme>(); status = "共 " + items.Count + " 套主题 · 点击右侧按钮一键安装（自动下载并校验）"; }
+                    else { items = got ?? new List<Net.StoreTheme>(); status = "共 " + items.Count + " 套主题 · 点击卡片查看全形态预览 · 右侧按钮：安装 / 更新 / 应用 / 移除（全部热操作，不重启）"; }
                     Invalidate();
                 });
             });
@@ -380,7 +384,7 @@ namespace JadeCursor
         void Install(Net.StoreTheme e)
         {
             if (busy || loading) return;
-            busy = true; status = "正在安装 " + e.Name + " v" + e.Version + " …（下载 → 校验 → 安装）";
+            busy = true; status = "正在安装/更新 " + e.Name + " v" + e.Version + " …（下载 → 校验 → 热安装；不切换当前方案、不重启）";
             Invalidate();
             int px = Program.UiPx();
             ThreadPool.QueueUserWorkItem(delegate
@@ -391,19 +395,69 @@ namespace JadeCursor
                     busy = false;
                     status = (ok ? "✔ " : "✘ ") + msg;
                     Invalidate();
-                    if (ok)
-                    {
-                        var exitTimer = new System.Windows.Forms.Timer();
-                        exitTimer.Interval = 700;
-                        exitTimer.Tick += delegate { exitTimer.Stop(); Program.UiExit(); };
-                        exitTimer.Start();
-                    }
                 });
             });
         }
 
+        void ApplyTheme(Net.StoreTheme e)
+        {
+            if (busy) return;
+            bool ok = Program.UiApplyStoreTheme(e);
+            status = ok ? ("✔ 已应用：" + e.Name + "（热切换，无需重启）") : ("✘ 应用失败：" + e.Name + "（未安装？）");
+            Invalidate();
+        }
+
+        void RemoveTheme(Net.StoreTheme e)
+        {
+            if (busy) return;
+            string msg = "移除主题「" + e.Name + "」？\n将删除该主题的已安装文件与方案登记。" + (Program.UiIsStoreThemeActive(e) ? "\n它正在使用中：移除后会还原为安装前的光标方案。" : "");
+            if (MessageBox.Show(this, msg, Program.AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            bool ok = Program.UiRemoveStoreTheme(e);
+            status = ok ? ("✔ 已移除：" + e.Name) : ("✘ 移除失败：" + e.Name);
+            Invalidate();
+        }
+
+        void OpenDetail(Net.StoreTheme e)
+        {
+            string inst = Net.InstalledVersion(e);
+            string[] paths = null;
+            if (inst != null)
+            {
+                try
+                {
+                    var t = Program.FindInstalledForStore(e.Id, e.Name);
+                    if (t != null) paths = Program.UiSchemePathsByName(t.SchemeName, false);
+                }
+                catch { }
+            }
+            bool active = false;
+            try { active = Program.UiIsStoreThemeActive(e); } catch { }
+            ThemeDetailForm.ShowStoreTheme(e, paths, inst, active);
+        }
+
         RectangleF RowRect(int i) { return Ui.R(24, 112 + i * 84, DW - 48, 74); }
-        RectangleF BtnRect(int i) { var r = RowRect(i); return new RectangleF(r.X + r.Width - 108, r.Y + 22, 92, 30); }
+
+        public class RowBtn { public string Label; public int Action; public int Style; public RectangleF Rect; }  // Action 0=install/update 1=apply 2=remove; Style 0 primary 1 ghost 2 danger
+        List<RowBtn> ButtonsFor(int i)
+        {
+            var res = new List<RowBtn>();
+            if (i < 0 || i >= items.Count) return res;
+            var t = items[i];
+            string inst = Net.InstalledVersion(t);
+            bool installed = inst != null;
+            bool hasNew = installed && Net.CompareVersion(t.Version, inst) > 0;
+            bool active = installed && Program.UiIsStoreThemeActive(t);
+            float right = DW - 24 - 12, y = 112 + i * 84 + 24, w = 58, h = 28, gap = 8;
+            float x = right;
+            if (!installed) { x -= w; res.Add(new RowBtn { Label = "安装", Action = 0, Style = 0, Rect = Ui.R(x, y, w, h) }); }
+            else
+            {
+                if (hasNew) { x -= w; res.Add(new RowBtn { Label = "更新", Action = 0, Style = 0, Rect = Ui.R(x, y, w, h) }); x -= gap; }
+                if (!active) { x -= w; res.Add(new RowBtn { Label = "应用", Action = 1, Style = hasNew ? 1 : 0, Rect = Ui.R(x, y, w, h) }); x -= gap; }
+                x -= w; res.Add(new RowBtn { Label = "移除", Action = 2, Style = 2, Rect = Ui.R(x, y, w, h) });
+            }
+            return res;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -412,7 +466,7 @@ namespace JadeCursor
             var ic = TrayUiState.AppIcon();
             if (ic != null) g.DrawImage(ic, Ui.R(24, 16, 24, 24));
             Ui.Text(g, "主题库", Ui.F(14f, true), Color.White, Ui.R(56, 12, 200, 32), StringAlignment.Near);
-            Ui.Text(g, "在线获取更多鼠标光标主题 · 安装后会自动出现在「光标方案与主题」里", Ui.F(8.5f, false), Ui.TextLo, Ui.R(56, 42, 520, 18), StringAlignment.Near);
+            Ui.Text(g, "点击卡片查看全形态预览 / 详情；右侧按钮完成 安装 · 更新 · 应用 · 移除（热操作，不重启管家）", Ui.F(8f, false), Ui.TextLo, Ui.R(56, 42, 620, 18), StringAlignment.Near);
 
             xClose = DW - 46; yClose = 16;
             var cr = Ui.R(xClose, yClose, 26, 26);
@@ -424,7 +478,7 @@ namespace JadeCursor
                 g.DrawLine(pen, cx - k, cy + k, cx + k, cy - k);
             }
 
-            Ui.Text(g, status, Ui.F(8.5f, false), busy ? Ui.Amber : Ui.TextMid, Ui.R(24, 68, DW - 48, 20), StringAlignment.Near);
+            Ui.Text(g, status, Ui.F(8.2f, false), busy ? Ui.Amber : Ui.TextMid, Ui.R(24, 68, DW - 48, 20), StringAlignment.Near);
 
             if (loading)
             {
@@ -440,28 +494,34 @@ namespace JadeCursor
                 var r = RowRect(i);
                 bool hov = (hover == i);
                 Ui.Glass(g, r, Ui.P(14), 16, hov, false);
-                // name + version chip
-                Ui.Text(g, t.Name, Ui.F(10.5f, true), Color.White, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 10, 340, 22), StringAlignment.Near);
+                Ui.Text(g, t.Name, Ui.F(10.5f, true), Color.White, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 8, 340, 22), StringAlignment.Near);
                 string inst = Net.InstalledVersion(t);
                 bool hasNew = inst != null && Net.CompareVersion(t.Version, inst) > 0;
                 bool installed = inst != null;
-                if (installed) Ui.Chip(g, installed && !hasNew ? ("已装 v" + inst) : ("已装 v" + inst + " · 可更新"), Ui.F(7.5f, false), Ui.P(r.X / Ui.S + 16 + Ui.Measure(g, t.Name, Ui.F(10.5f, true)).Width / Ui.S + 10), Ui.P(r.Y / Ui.S + 13), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
-                // summary
-                Ui.Text(g, t.Summary, Ui.F(8.5f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 36, r.Width / Ui.S - 140, 18), StringAlignment.Near);
-                Ui.Text(g, "v" + t.Version + " · " + (t.Size / 1048576.0).ToString("0.0") + " MB", Ui.F(8f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 54, r.Width / Ui.S - 140, 16), StringAlignment.Near);
-                // action button
-                var b = BtnRect(i);
-                string label = busy && busyId == null ? "…" : (!installed ? "安装" : (hasNew ? "更新" : "已安装"));
-                bool enabled = !busy && (!installed || hasNew);
-                if (enabled)
+                bool active = installed && Program.UiIsStoreThemeActive(t);
+                float chipX = r.X / Ui.S + 16 + Ui.Measure(g, t.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
+                if (installed) Ui.Chip(g, active ? ("使用中 · v" + inst) : (installed && !hasNew ? ("已装 v" + inst) : ("已装 v" + inst + " · 可更新")), Ui.F(7.5f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                Ui.Text(g, t.Summary, Ui.F(8.2f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 33, r.Width / Ui.S - 220, 18), StringAlignment.Near);
+                Ui.Text(g, "v" + t.Version + " · " + (t.Size / 1048576.0).ToString("0.0") + " MB", Ui.F(8f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 52, r.Width / Ui.S - 220, 16), StringAlignment.Near);
+                foreach (var b in ButtonsFor(i))
                 {
-                    Ui.FillRound(g, b, hoverBtn == i ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), Ui.P(11));
-                    Ui.Text(g, label, Ui.F(9f, true), Ui.AccentText, b, StringAlignment.Center);
-                }
-                else
-                {
-                    Ui.StrokeRound(g, b, Color.FromArgb(70, 255, 255, 255), Ui.P(11), Math.Max(1f, Ui.S));
-                    Ui.Text(g, label, Ui.F(9f, false), Ui.TextLo, b, StringAlignment.Center);
+                    bool bh = (hoverBtnRow == i && hoverBtnAction == b.Action);
+                    if (b.Style == 0)
+                    {
+                        Ui.FillRound(g, b.Rect, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), Ui.P(10));
+                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Ui.AccentText, b.Rect, StringAlignment.Center);
+                    }
+                    else if (b.Style == 2)
+                    {
+                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(170, 248, 113, 113), Ui.P(10));
+                        Ui.Text(g, b.Label, Ui.F(8.6f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
+                    }
+                    else
+                    {
+                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(40, 255, 255, 255), Ui.P(10));
+                        Ui.StrokeRound(g, b.Rect, Color.FromArgb(90, 255, 255, 255), Ui.P(10), Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Color.FromArgb(235, 240, 246, 250), b.Rect, StringAlignment.Center);
+                    }
                 }
             }
         }
@@ -469,16 +529,19 @@ namespace JadeCursor
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            int nh = -1, nb = -1, nc = -1;
+            int nh = -1, na = -1, nr = -1, nc = -1;
             if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) nc = 1;
             for (int i = 0; i < items.Count; i++)
             {
-                if (RowRect(i).Contains(e.Location)) nh = i;
-                if (BtnRect(i).Contains(e.Location)) nb = i;
+                if (!RowRect(i).Contains(e.Location)) continue;
+                nh = i;
+                foreach (var b in ButtonsFor(i))
+                    if (b.Rect.Contains(e.Location)) { na = b.Action; nr = i; break; }
+                break;
             }
-            if (nh != hover || nb != hoverBtn || nc != hoverClose) { hover = nh; hoverBtn = nb; hoverClose = nc; Invalidate(); }
+            if (nh != hover || na != hoverBtnAction || nr != hoverBtnRow || nc != hoverClose) { hover = nh; hoverBtnAction = na; hoverBtnRow = nr; hoverClose = nc; Invalidate(); }
         }
-        protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverBtn = -1; hoverClose = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverBtnAction = -1; hoverBtnRow = -1; hoverClose = -1; Invalidate(); base.OnMouseLeave(e); }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -488,7 +551,18 @@ namespace JadeCursor
             if (e.Y < Ui.P(60)) { BeginDrag(); return; }
             for (int i = 0; i < items.Count; i++)
             {
-                if (BtnRect(i).Contains(e.Location)) { Install(items[i]); return; }
+                if (!RowRect(i).Contains(e.Location)) continue;
+                foreach (var b in ButtonsFor(i))
+                {
+                    if (!b.Rect.Contains(e.Location)) continue;
+                    if (busy || loading) return;
+                    if (b.Action == 0) Install(items[i]);
+                    else if (b.Action == 1) ApplyTheme(items[i]);
+                    else if (b.Action == 2) RemoveTheme(items[i]);
+                    return;
+                }
+                OpenDetail(items[i]);
+                return;
             }
         }
     }

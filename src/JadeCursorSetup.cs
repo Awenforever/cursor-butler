@@ -49,7 +49,7 @@ namespace JadeCursorSetup
         public const string RunName = "JadeCursor";
         public const string TrayAppName = "光标管家";
         public const string WizardTitle = "光标管家 · 主题安装向导";
-        public const string SoftwareVersion = "4.3.1";
+        public const string SoftwareVersion = "4.4.0";
         public const string ShortcutName = "光标管家";
         public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk"); } }
         public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName + ".lnk"); } }
@@ -107,7 +107,8 @@ namespace JadeCursorSetup
                 bool guard = ParseIntArg(args, "--guard", 1) != 0;
                 bool start = ParseIntArg(args, "--start", 1) != 0;
                 bool shortcuts = ParseIntArg(args, "--shortcuts", 1) != 0;
-                bool ok2 = DoInstall(px, autostart, guard, start, shortcuts, CliLog);
+                bool apply = !Has(args, "--noapply");
+                bool ok2 = DoInstall(px, autostart, guard, start, shortcuts, CliLog, apply);
                 Environment.Exit(ok2 ? 0 : 1);
             }
 
@@ -681,9 +682,9 @@ namespace JadeCursorSetup
         }
 
         // ---------- install ----------
-        public static bool DoInstall(int px, bool autostart, bool guard, bool startTray, bool shortcuts, Action<string> log)
+        public static bool DoInstall(int px, bool autostart, bool guard, bool startTray, bool shortcuts, Action<string> log, bool apply = true)
         {
-            log("== 开始安装 ==");
+            log(apply ? "== 开始安装 ==" : "== 开始安装（热安装 · 不切换当前方案、不重启管家） ==");
             if (Pack == null) { log("!当前目录缺少 theme.json：不是有效的主题包，无法安装。"); return false; }
             string label;
             if (!SizeLabels.TryGetValue(px, out label)) { log("!不支持的尺寸：" + px + " px"); return false; }
@@ -696,20 +697,23 @@ namespace JadeCursorSetup
 
             // 1) original backup first (before we touch anything)
             if (!EnsureOriginalBackup(log)) return false;
-            MigrateLegacy(log);
+            if (apply) MigrateLegacy(log);
 
-            // 2) deploy manager exes
-            bool wasRunning = TrayRunning();
-            KillTray();
-            if (wasRunning) Thread.Sleep(400);
-            try
+            // 2) deploy manager exes (only when applying; hot install leaves the running manager untouched)
+            if (apply)
             {
-                string traySrc = PackTraySource();
-                if (!SamePath(traySrc, TrayExePath)) File.Copy(traySrc, TrayExePath, true);
-                if (!SamePath(Application.ExecutablePath, SetupExePath)) File.Copy(Application.ExecutablePath, SetupExePath, true);
+                bool wasRunning = TrayRunning();
+                KillTray();
+                if (wasRunning) Thread.Sleep(400);
+                try
+                {
+                    string traySrc = PackTraySource();
+                    if (!SamePath(traySrc, TrayExePath)) File.Copy(traySrc, TrayExePath, true);
+                    if (!SamePath(Application.ExecutablePath, SetupExePath)) File.Copy(Application.ExecutablePath, SetupExePath, true);
+                }
+                catch (Exception ex) { log("!复制程序文件失败：" + ex.Message); return false; }
+                log("已部署 " + TrayAppName + " 到 " + AppDir);
             }
-            catch (Exception ex) { log("!复制程序文件失败：" + ex.Message); return false; }
-            log("已部署 " + TrayAppName + " 到 " + AppDir);
 
             // 3) copy theme role files
             string ir = PackInstallRoot();
@@ -726,37 +730,45 @@ namespace JadeCursorSetup
             catch (Exception ex) { log("!复制主题文件失败：" + ex.Message); return false; }
             log("已复制主题文件到 " + ir + "（17/17）");
 
-            // 4) register theme + apply scheme
+            // 4) register theme (+ apply scheme when apply==true; hot install only registers)
             string[] paths = new string[RoleOrder.Length];
             for (int i = 0; i < RoleOrder.Length; i++) paths[i] = Path.Combine(ir, Pack.RoleFile(RoleOrder[i]));
             try
             {
                 RegisterTheme(new ThemeRec { Slug = Pack.Slug, Name = Pack.SchemeName, Version = Pack.Version, Root = ir, SchemeName = Pack.SchemeName, InstalledAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm") });
-                using (var ck = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors"))
+                if (apply)
                 {
-                    for (int i = 0; i < RoleOrder.Length; i++) ck.SetValue(RoleOrder[i], paths[i], RegistryValueKind.String);
-                    ck.SetValue("Scheme Source", 1, RegistryValueKind.DWord);
-                    ck.SetValue("CursorBaseSize", px, RegistryValueKind.DWord);
+                    using (var ck = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors"))
+                    {
+                        for (int i = 0; i < RoleOrder.Length; i++) ck.SetValue(RoleOrder[i], paths[i], RegistryValueKind.String);
+                        ck.SetValue("Scheme Source", 1, RegistryValueKind.DWord);
+                        ck.SetValue("CursorBaseSize", px, RegistryValueKind.DWord);
+                        using (var sk = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors\Schemes"))
+                            sk.SetValue(Pack.SchemeName, string.Join(",", paths), RegistryValueKind.ExpandString);
+                    }
+                    using (var ak = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Accessibility"))
+                        ak.SetValue("CursorSize", (px - 32) / 16 + 1, RegistryValueKind.DWord);
+                    Native.Spi(0x2029, (IntPtr)px, 3);
+                    Native.Spi(0x57, IntPtr.Zero, 0);
+                    try
+                    {
+                        bool fb;
+                        if (CursorLive.EnsureLive(paths, px, out fb) && fb)
+                            log("系统未即时应用指针尺寸（Windows 11 光标回归），已用 SetSystemCursor 兜底应用 " + CursorLive.TargetPx(px) + " px");
+                    }
+                    catch { }
+                }
+                else
+                {
                     using (var sk = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors\Schemes"))
                         sk.SetValue(Pack.SchemeName, string.Join(",", paths), RegistryValueKind.ExpandString);
                 }
-                using (var ak = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Accessibility"))
-                    ak.SetValue("CursorSize", (px - 32) / 16 + 1, RegistryValueKind.DWord);
-                Native.Spi(0x2029, (IntPtr)px, 3);
-                Native.Spi(0x57, IntPtr.Zero, 0);
-                try
-                {
-                    bool fb;
-                    if (CursorLive.EnsureLive(paths, px, out fb) && fb)
-                        log("系统未即时应用指针尺寸（Windows 11 光标回归），已用 SetSystemCursor 兜底应用 " + CursorLive.TargetPx(px) + " px");
-                }
-                catch { }
             }
             catch (Exception ex) { log("!写入光标设置失败：" + ex.Message); return false; }
-            log("已应用主题方案：" + Pack.SchemeName + " @ " + px + " px");
+            log(apply ? ("已应用主题方案：" + Pack.SchemeName + " @ " + px + " px") : ("已注册主题方案：" + Pack.SchemeName + "（未应用，当前方案保持不变）"));
 
-            // 5) manager config
-            try
+            // 5) manager config (active selection — skipped for hot install)
+            if (apply) try
             {
                 using (var ck = Registry.CurrentUser.CreateSubKey(CfgKey))
                 {
@@ -773,8 +785,8 @@ namespace JadeCursorSetup
             }
             catch (Exception ex) { log("!写入守护配置失败：" + ex.Message); return false; }
 
-            // 6) autostart (single value for the manager)
-            try
+            // 6) autostart (single value for the manager — only when applying)
+            if (apply) try
             {
                 using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
                 {
@@ -788,15 +800,15 @@ namespace JadeCursorSetup
                 }
             }
             catch { }
-            log("登录自启：" + (autostart ? "开" : "关") + "；自动守护：" + (guard ? "开" : "关"));
+            if (apply) log("登录自启：" + (autostart ? "开" : "关") + "；自动守护：" + (guard ? "开" : "关"));
 
             // 7) single uninstall entry for the manager (+ all themes)
             WriteUninstallEntry();
 
             // 8) desktop + Start Menu shortcuts: the visible UI entry for everyone
-            if (shortcuts) CreateShortcuts(log);
+            if (apply && shortcuts) CreateShortcuts(log);
 
-            if (startTray)
+            if (apply && startTray)
             {
                 try
                 {
@@ -805,7 +817,8 @@ namespace JadeCursorSetup
                 }
                 catch (Exception ex) { log("!启动 " + TrayAppName + " 失败：" + ex.Message); }
             }
-            log("安装完成：" + Pack.Name + " v" + Pack.Version + " · " + px + " px（已安装主题数：" + ListThemes().Count + "）");
+            if (apply) log("安装完成：" + Pack.Name + " v" + Pack.Version + " · " + px + " px（已安装主题数：" + ListThemes().Count + "）");
+            else log("安装完成（未应用）：" + Pack.Name + " v" + Pack.Version + "（已安装主题数：" + ListThemes().Count + "）");
             return true;
         }
         // ---------- shortcuts (v4.1.0: visible UI entry — desktop + Start Menu) ----------

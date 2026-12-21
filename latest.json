@@ -1,8 +1,8 @@
 {
-  "version": "4.3.1",
-  "notes": "v4.3.1：守护升级为 17 个系统光标槽位的位图指纹校验（尺寸 + 像素，不再只查 Arrow）；任一角色被系统重置即自动用 SetSystemCursor 全量修复；新增 --self-check 命令行与主窗口「自检」按钮（逐角色 17/17 报告）；三套主题包随 v4.3.1 重打包（版本号不变，内嵌新 exe）。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.1/JadeCursorSetup.exe",
-  "setup_sha256": "e97422b1460470aee29c620d75f16569080601e085ca7af1dd97b8498a0f0b9b",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.1/JadeCursorTray.exe",
-  "tray_sha256": "83d082413865e82c4ca8841c0b23d8e12dcd18b5ed1c69a0b0a4e1ace2aee143"
+  "version": "4.4.0",
+  "notes": "v4.4.0：交互重做 + 热载。主题库 / 主窗口的每个主题都有明确按钮（安装 / 更新 / 应用 / 移除），全部热操作：「更新」只更新文件不再切换当前方案、不再退出重启管家；应用 / 移除即时生效（热切换）。点击主题卡片 / 列表行其他区域打开「主题详情 · 全形态预览」（已装主题实时渲染 17 形态实拍）。新增 Setup `--noapply` 热安装模式、`--store` 命令行。三套主题包随 v4.4.0 重打包（版本号不变）。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.4.0/JadeCursorSetup.exe",
+  "setup_sha256": "bace4e704457c0f040ac401dd6448a7d89bd0cd8449c7ae82cb2b56fbf9cfc3c",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.4.0/JadeCursorTray.exe",
+  "tray_sha256": "e8993072ccf1598cfb085581a3ef27447de6e26252447613995c956cdb4a0718"
 }

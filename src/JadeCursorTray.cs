@@ -91,6 +91,7 @@ namespace JadeCursor
         public const int WM_APP_SHOW = 0x8000 + 6;
         public const int WM_APP_FLYOUT = 0x8000 + 7;
         public const int WM_APP_REFRESH = 0x8000 + 8;
+        public const int WM_APP_STORE = 0x8000 + 9;
         const int WTS_CONSOLE_CONNECT = 0x1;
         const int WTS_REMOTE_CONNECT = 0x3;
         const int WTS_SESSION_LOGON = 0x5;
@@ -138,6 +139,9 @@ namespace JadeCursor
                     break;
                 case WM_APP_FLYOUT:
                     TrayUi.ToggleFlyout();
+                    break;
+                case WM_APP_STORE:
+                    ThemeStoreForm.ShowStore();
                     break;
                 case WM_APP_REFRESH:
                     Program.ApplyDesired();   // re-apply in the interactive session so CLI switches refresh the live cursor
@@ -235,6 +239,11 @@ namespace JadeCursor
             {
                 IntPtr hw = FindMsgWindow();
                 if (hw != IntPtr.Zero) { Native.PostMessage(hw, MsgWindow.WM_APP_FLYOUT, IntPtr.Zero, IntPtr.Zero); return; }
+            }
+            if (args.Any(delegate(string a) { return a == "--store"; }))
+            {
+                IntPtr hw = FindMsgWindow();
+                if (hw != IntPtr.Zero) { Native.PostMessage(hw, MsgWindow.WM_APP_STORE, IntPtr.Zero, IntPtr.Zero); return; }
             }
 
             bool isNew;
@@ -359,7 +368,7 @@ namespace JadeCursor
         {
             try { File.AppendAllText(Path.Combine(AppDir, "tray-cli.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + "\r\n"); } catch { }
         }
-        // `--theme-install <id|name>`: fetch themes.json -> download zip -> sha256 -> setup --install (headless).
+        // `--theme-install <id|name>`: fetch themes.json -> download zip -> sha256 -> setup --install --noapply (hot, no switch, no restart).
         static bool CliInstallTheme(string key)
         {
             try
@@ -373,7 +382,6 @@ namespace JadeCursor
                 int px = ReadBaseSize(); if (Array.IndexOf(Sizes, px) < 0) px = 96;
                 string msg; bool ok = Net.InstallTheme(hit, px, out msg);
                 CliLogLine((ok ? "OK " : "FAIL ") + msg);
-                // ok: Setup took over (detached) and will restart the tray; this process exits cleanly right away.
                 return ok;
             }
             catch (Exception ex) { CliLogLine("ERR " + ex.Message); return false; }
@@ -1074,6 +1082,53 @@ namespace JadeCursor
             return ok;
         }
         public static bool UiCanRestore() { return File.Exists(BackupPath); }
+        // ---------- v4.4.0: store / detail / hot-reload helpers ----------
+        public static UiTheme FindInstalledForStore(string id, string name)
+        {
+            foreach (var t in UiInstalledThemes())
+            {
+                bool hit = ((id ?? "").Length > 0 && t.Slug.IndexOf(id, StringComparison.OrdinalIgnoreCase) >= 0)
+                    || string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.SchemeName, name, StringComparison.OrdinalIgnoreCase);
+                if (hit) return t;
+            }
+            return null;
+        }
+        public static string[] UiSchemePathsByName(string name, bool hklm)
+        {
+            string raw = null;
+            using (var k = SchemesKey(hklm)) { if (k != null) raw = k.GetValue(name) as string; }
+            return SchemePathsFromRaw(raw);
+        }
+        public static bool UiSchemeActive(string[] paths) { return PathsEqual(ReadRoles(), paths); }
+        public static bool UiIsStoreThemeActive(Net.StoreTheme e)
+        {
+            var t = FindInstalledForStore(e.Id, e.Name);
+            if (t == null) return false;
+            var p = UiSchemePathsByName(t.SchemeName, false);
+            return p != null && PathsEqual(ReadRoles(), p);
+        }
+        public static bool UiApplyStoreTheme(Net.StoreTheme e)
+        {
+            var t = FindInstalledForStore(e.Id, e.Name);
+            if (t == null) return false;
+            bool ok = ApplySchemeByName(t.SchemeName, false, true);
+            TrayUi.NotifyChanged();
+            return ok;
+        }
+        public static bool UiRemoveStoreTheme(Net.StoreTheme e)
+        {
+            var t = FindInstalledForStore(e.Id, e.Name);
+            if (t == null) return false;
+            bool ok = RemoveTheme(t.Slug);
+            TrayUi.NotifyChanged();
+            return ok;
+        }
+        public static void UiReapplyActive()
+        {
+            try { ApplyDesired(); } catch { }
+            TrayUi.NotifyChanged();
+        }
         public static void UiRestore() { RestoreOriginal(); TrayUi.NotifyChanged(); }
         public static string SelfCheckReport()
         {
