@@ -198,6 +198,17 @@ namespace JadeCursor
                 }
                 catch (Exception ex) { CliLogLine("check-update ERR " + ex.Message); Environment.Exit(2); }
             }
+            if (args.Any(delegate(string a) { return a == "--theme-list"; }))
+            {
+                try
+                {
+                    var list = Net.FetchThemeStore();
+                    CliLogLine("theme-list count=" + list.Count);
+                    foreach (var t in list) CliLogLine("  " + t.Id + " | " + t.Name + " | v" + t.Version + " | " + t.Size + " B");
+                    Environment.Exit(0);
+                }
+                catch (Exception ex) { CliLogLine("theme-list ERR " + ex.Message); Environment.Exit(2); }
+            }
             string argThemeInstall = GetArgValue(args, "--theme-install");
             if (argThemeInstall != null) { bool ok = CliInstallTheme(argThemeInstall); Environment.Exit(ok ? 0 : 1); }
             if (args.Any(delegate(string a) { return a == "--window"; }))
@@ -224,15 +235,13 @@ namespace JadeCursor
                 tray.Text = AppName;
                 tray.MouseClick += delegate(object s, MouseEventArgs e)
                 {
-                    if (e.Button == MouseButtons.Right) return;   // right click opens the context menu
-                    if (e.Clicks > 1) return;                      // double click opens the main window
-                    TrayUi.ToggleFlyout();
+                    if (e.Clicks > 1) return;   // double click opens the main window
+                    TrayUi.ToggleFlyout();      // left or right click: the glass flyout (打开主窗口 / 主题库… / 检查更新 / 退出)
                 };
                 tray.MouseDoubleClick += delegate(object s, MouseEventArgs e)
                 {
                     if (e.Button == MouseButtons.Left) TrayUi.ShowMain();
                 };
-                tray.ContextMenuStrip = BuildTrayMenu();
                 tray.Visible = true;
                 TrayWheelHook.Attach(tray, delegate(int delta) { StepSize(delta > 0 ? 1 : -1); });
                 msgWin = new MsgWindow();
@@ -532,26 +541,6 @@ namespace JadeCursor
                 if (d < bestD) { bestD = d; best = i; }
             }
             return best;
-        }
-        // v4.1.0: right-click tray menu (the visible entry points: main window / theme store / update / exit)
-        static ContextMenuStrip BuildTrayMenu()
-        {
-            var m = new ContextMenuStrip();
-            var miOpen = new ToolStripMenuItem("打开光标管家");
-            miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
-            miOpen.Click += delegate { TrayUi.ShowMain(); };
-            var miStore = new ToolStripMenuItem("主题库…");
-            miStore.Click += delegate { TrayUi.ShowMain(); ThemeStoreForm.ShowStore(); };
-            var miUpd = new ToolStripMenuItem("检查更新");
-            miUpd.Click += delegate { Net.CheckForUpdates(true); };
-            var miExit = new ToolStripMenuItem("退出光标管家");
-            miExit.Click += delegate { UiExit(); };
-            m.Items.Add(miOpen);
-            m.Items.Add(miStore);
-            m.Items.Add(miUpd);
-            m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(miExit);
-            return m;
         }
         public static void UpdateTooltipPublic() { UpdateTooltip(); }
         static void UpdateTooltip()

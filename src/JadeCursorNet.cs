@@ -21,12 +21,17 @@ namespace JadeCursor
     //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
     public static class Net
     {
-        public const string SoftwareVersion = "4.1.0";
+        public const string SoftwareVersion = "4.2.0";
         // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
         public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
         public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
         public const string ThemesUrl = "https://github.com/Awenforever/cursor-themes/releases/download/library/themes.json";
         public const string ThemesUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-themes/main/themes.json";
+        // v4.2.0: tailnet mirror on the NAS (same idea as the Tailscale subscription sub-server):
+        // any device on the tailnet reaches it in ~15 ms even when GitHub is slow or blocked.
+        public const string MirrorBase = "http://ugreen-nas.taila121a7.ts.net:18082";
+        public const string UpdateUrlMirror = MirrorBase + "/cursor-butler/latest.json";
+        public const string ThemesUrlMirror = MirrorBase + "/cursor-themes/themes.json";
         public const string UserAgent = "CursorButler/" + SoftwareVersion;
 
         public static Control UiInvoker = null;
@@ -62,9 +67,39 @@ namespace JadeCursor
                 return sr.ReadToEnd();
         }
 
-        public static void Download(string url, string destPath, int timeoutMs)
+        // v4.2.0: query several mirrors at once (GitHub release / raw / NAS tailnet); the first success wins.
+        static string FetchFirst(string what, string[] urls, int timeoutMs)
         {
-            EnsureTls();
+            int n = urls.Length;
+            var results = new string[n];
+            var errors = new Exception[n];
+            var got = new ManualResetEvent(false);
+            int pending = n;
+            for (int i = 0; i < n; i++)
+            {
+                int idx = i;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string body = null; Exception err = null;
+                    for (int t = 0; t < 2 && body == null; t++)
+                    {
+                        try { body = HttpGet(urls[idx] + "?t=" + DateTime.UtcNow.Ticks, timeoutMs); }
+                        catch (Exception ex) { err = ex; }
+                    }
+                    results[idx] = body; errors[idx] = err;
+                    if (body != null) got.Set();
+                    if (Interlocked.Decrement(ref pending) == 0) got.Set();
+                });
+            }
+            got.WaitOne(timeoutMs * 2 + 3000);
+            for (int i = 0; i < n; i++) if (results[i] != null) return results[i];
+            Exception last = null;
+            for (int i = n - 1; i >= 0; i--) if (errors[i] != null) { last = errors[i]; break; }
+            throw new Exception((last != null ? last.Message : "无响应") + "（已尝试 GitHub 与 NAS 镜像）");
+        }
+
+        public static void Download(string url, string destPath, int timeoutMs)
+        {            EnsureTls();
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.UserAgent = UserAgent;
             req.Timeout = timeoutMs;
@@ -126,17 +161,7 @@ namespace JadeCursor
 
         public static UpdateInfo FetchLatest()
         {
-            string json = null; Exception last = null;
-            foreach (string url in new[] { UpdateUrl, UpdateUrlFallback })
-            {
-                for (int t = 0; t < 2 && json == null; t++)
-                {
-                    try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 15000); }
-                    catch (Exception ex) { last = ex; }
-                }
-                if (json != null) break;
-            }
-            if (json == null) throw (last ?? new Exception("无法连接更新服务"));
+            string json = FetchFirst("更新服务", new[] { UpdateUrl, UpdateUrlFallback, UpdateUrlMirror }, 15000);
             var u = new UpdateInfo
             {
                 Version = JStr(json, "version"),
@@ -219,17 +244,7 @@ namespace JadeCursor
 
         public static List<StoreTheme> FetchThemeStore()
         {
-            string json = null; Exception last = null;
-            foreach (string url in new[] { ThemesUrl, ThemesUrlFallback })
-            {
-                for (int t = 0; t < 2 && json == null; t++)
-                {
-                    try { json = HttpGet(url + "?t=" + DateTime.UtcNow.Ticks, 15000); }
-                    catch (Exception ex) { last = ex; }
-                }
-                if (json != null) break;
-            }
-            if (json == null) throw (last ?? new Exception("无法连接主题库"));
+            string json = FetchFirst("主题库", new[] { ThemesUrl, ThemesUrlFallback, ThemesUrlMirror }, 15000);
             var res = new List<StoreTheme>();
             int start = json.IndexOf("\"themes\"", StringComparison.Ordinal);
             if (start < 0) return res;

@@ -225,12 +225,12 @@ namespace JadeCursor
     {
         GlassSlider slider;
         GlassToggle guard;
-        GlassButton btnMain, btnExit;
+        GlassButton btnMain, btnExit, btnStore, btnCheck;
         readonly List<GlassButton> chipBtns = new List<GlassButton>();
         int chipsH = 0;
         float xClose = 0, yClose = 0;
         bool hoverClose;
-        readonly int DW = 340, BaseDH = 206;
+        readonly int DW = 340, BaseDH = 244;
 
         public FlyoutForm()
         {
@@ -266,6 +266,21 @@ namespace JadeCursor
             btnExit.Click += delegate { Program.UiExit(); };
             Controls.Add(btnExit);
 
+            // v4.2.0: theme store + update check right inside the glass panel (no native menu)
+            btnStore = new GlassButton();
+            btnStore.Kind = GlassButton.Kinds.Ghost;
+            btnStore.Text = "主题库…";
+            btnStore.Bounds = Ui.Ri(16, 196, 150, 30);
+            btnStore.Click += delegate { Hide(); ThemeStoreForm.ShowStore(); };
+            Controls.Add(btnStore);
+
+            btnCheck = new GlassButton();
+            btnCheck.Kind = GlassButton.Kinds.Ghost;
+            btnCheck.Text = "检查更新";
+            btnCheck.Bounds = Ui.Ri(174, 196, 150, 30);
+            btnCheck.Click += delegate { Hide(); Net.CheckForUpdates(true); };
+            Controls.Add(btnCheck);
+
             Deactivate += delegate { if (Visible) Hide(); };
             RefreshState();
         }
@@ -291,6 +306,8 @@ namespace JadeCursor
             btnMain.Bounds = Ui.Ri(16, 156 + chipsH, 118, 34);
             guard.Bounds = Ui.Ri(206, 158 + chipsH, 122, 30);
             btnExit.Bounds = Ui.Ri(144, 160 + chipsH, 56, 26);
+            btnStore.Bounds = Ui.Ri(16, 196 + chipsH, 150, 30);
+            btnCheck.Bounds = Ui.Ri(174, 196 + chipsH, 150, 30);
             string cur = Program.UiSchemeLabel();
             int x = 16, n = 0;
             foreach (var t in themes)

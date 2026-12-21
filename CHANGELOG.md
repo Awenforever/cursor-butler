@@ -1,8 +1,14 @@
 # Changelog
 
+## v4.2.0 (2026-12-21)
+- **右键托盘改回液态玻璃快捷面板**（去掉 v4.1.0 的原生 ContextMenuStrip）：左键 / 右键单击都是同一个玻璃面板，面板新增「**主题库…**」「**检查更新**」两个入口（连同 已装主题 chips / 大小滑块 / 自动守护 / 打开主窗口 / 退出）；**双击托盘**仍直接打开主窗口。
+- **主题库 / 检查更新 多线路并发**：GitHub Release 资产、raw.githubusercontent、**NAS tailnet 镜像**（`http://ugreen-nas.taila121a7.ts.net:18082/cursor-themes/themes.json` 与 `/cursor-butler/latest.json`，与 Tailscale 订阅后端同思路，tailnet-only）三个源同时请求、先成功者胜（镜像的 themes.json / latest.json 中 zip 与 exe 的 URL 已改写到镜像自身，GitHub 慢或不通时整条链路都走 NAS）；失败信息注明「已尝试 GitHub 与 NAS 镜像」。
+- 新增 CLI `--theme-list`：拉取主题库并写入 `tray-cli.log`（诊断用）。
+- 版本号 4.1.0 → 4.2.0。
+
 ## v4.1.0 (2026-12-21)
 - 新增 **桌面 / 开始菜单快捷方式（UI 入口）**：安装时自动创建「光标管家」→ `JadeCursorTray.exe --window`（打开主窗口）；`--selfupdate` 自升级时同样补齐（缺则建）；卸载时移除。命令行新增 `--shortcuts 0|1`（默认 1），向导「安装选项」页新增同名开关。
-- **托盘交互更完整**：右键托盘图标 → 原生菜单（**打开光标管家** / 主题库… / 检查更新 / 退出光标管家）；双击托盘图标直接打开主窗口；左键单击仍弹出快捷面板。
+- **托盘交互更完整**：右键托盘图标 → 原生菜单（**打开光标管家** / 主题库… / 检查更新 / 退出光标管家）；双击托盘图标直接打开主窗口；左键单击仍弹出快捷面板。（v4.2.0 已把原生菜单换回玻璃面板）
 - **装完就能看到界面**：安装完成自动启动 `JadeCursorTray.exe --tray --apply --window`（托盘 + 主窗口）；向导完成页新增主按钮「打开光标管家」（安装成功时显示），「完成」改为次级按钮。
 - 安装向导文案更新（说明会创建快捷方式）。
 - 版本号 4.0.0 → 4.1.0（`JadeCursorSetup.cs` / `JadeCursorNet.cs` `SoftwareVersion`；`latest.json` 同步）。
