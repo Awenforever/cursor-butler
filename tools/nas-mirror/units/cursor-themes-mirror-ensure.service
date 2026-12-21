@@ -1,0 +1,6 @@
+[Unit]
+Description=Cursor Butler themes mirror keepalive (idempotent)
+
+[Service]
+Type=oneshot
+ExecStart=/home/vive/WorkSpace/projects/cursor-themes-mirror/ensure.sh

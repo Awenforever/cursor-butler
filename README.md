@@ -47,7 +47,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File src\build.ps1
 # 产物：src\dist\JadeCursorTray.exe、src\dist\JadeCursorSetup.exe
 ```
 
-发布：把两个 exe 作为 GitHub Release `vX.Y.Z` 的资产上传 → 提交更新后的 `latest.json`（version/notes/两个 sha256）→ 主题包用新 exe 重打包（见 cursor-themes 各主题）。
+发布：把两个 exe 作为 GitHub Release `vX.Y.Z` 的资产上传 → 提交更新后的 `latest.json`（version/notes/两个 sha256）→ 主题包用新 exe 重打包（见 cursor-themes 各主题）→ NAS tailnet 镜像自动跟进（`cursor-themes-mirror-sync.timer` 每 15 分钟从 GitHub Release 同步到 `static/` 并改写下载 URL，也可在 NAS 上手动 `systemctl --user start cursor-themes-mirror-sync.service`；脚本与部署单元见 [`tools/nas-mirror/`](tools/nas-mirror/README.md)）。
 
 ## 相关仓库
 

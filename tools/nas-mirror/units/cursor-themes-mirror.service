@@ -1,0 +1,11 @@
+[Unit]
+Description=Cursor Butler themes mirror (static cursor-themes + cursor-butler) on 127.0.0.1:18090
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/vive/WorkSpace/projects/cursor-themes-mirror/serve_themes.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run cursor-themes-mirror keepalive every minute and shortly after boot
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=60
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

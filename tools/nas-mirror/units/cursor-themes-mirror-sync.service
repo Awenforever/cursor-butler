@@ -1,0 +1,9 @@
+[Unit]
+Description=Cursor Butler / cursor-themes NAS mirror sync (GitHub releases -> static/)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/vive/WorkSpace/projects/cursor-themes-mirror/sync.py
+TimeoutStartSec=600
