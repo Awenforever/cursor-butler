@@ -576,7 +576,7 @@ namespace JadeCursor
         }
         static void Msg(string text)
         {
-            MessageBox.Show(text, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            GlassDialog.Info(text);
         }
         static void Balloon(string text, bool urgent)
         {
@@ -1136,19 +1136,19 @@ namespace JadeCursor
             string[] scp = CfgSchemePaths();
             int want = GetCfgInt("DesiredSize", 0);
             int target = want > 0 ? CursorLive.TargetPx(want) : 0;
-            sb.AppendLine("方案：" + (GetCfgStr("SchemeName") ?? "-") + " · 设定 " + want + " px → 目标 " + target + " px（DPI 桶 ×" + CursorLive.DpiBucket.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + "）");
-            if (scp == null) { sb.AppendLine("未找到主题路径配置（尚未安装主题？）。"); return sb.ToString(); }
+            sb.AppendLine("方案：" + (GetCfgStr("SchemeName") ?? "-") + " · " + want + " → " + target + " px");
+            if (scp == null) { sb.AppendLine("未安装主题"); return sb.ToString(); }
             CursorLive.CheckResult r = CursorLive.CheckAll(scp, want);
             foreach (var st in r.Roles)
                 sb.AppendLine((st.Ok ? "✔ " : "✘ ") + st.Role + "  " + st.Live + (st.Ok ? "" : "  ≠ " + (st.Expect ?? "(无文件)")));
-            sb.AppendLine("结果：" + r.Matched + "/" + CursorLive.RoleOrder.Length + (r.AllOk ? " 全部正常" : " 有不一致（守护会自动修复；若刚被系统重置请稍后重试）"));
+            sb.AppendLine(r.AllOk ? ("全部正常（" + r.Matched + "/" + CursorLive.RoleOrder.Length + "）") : ("异常 " + (CursorLive.RoleOrder.Length - r.Matched) + " 项：守护将自动修复"));
             return sb.ToString();
         }
         public static void UiSelfCheck()
         {
             string report;
             try { report = SelfCheckReport(); } catch (Exception ex) { report = "自检失败：" + ex.Message; }
-            MessageBox.Show(report, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            GlassDialog.Info(report);
         }
         public static string UiSetupExe() { return FindSetupExe(); }
         public static void UiOpenSetup()

@@ -1,6 +1,6 @@
 # 光标管家 · Cursor Butler
 
-Windows 11 鼠标光标主题管理器（v4.4.0）· C# / .NET Framework 4.8 · `csc.exe` 直编、零第三方依赖 · 液态玻璃自绘 UI
+Windows 11 鼠标光标主题管理器（v4.5.0）· C# / .NET Framework 4.8 · `csc.exe` 直编、零第三方依赖 · 液态玻璃自绘 UI
 
 - **JadeCursorTray.exe**（光标管家 · 托盘 + 主窗口）：多主题管理 / 一键切换 / 15 档大小 / 自动守护 / **自升级** / **主题库**
 - **JadeCursorSetup.exe**（通用安装向导）：读取主题包里的 `theme.json`，安装 / 更新 / 卸载任意主题包，可与已装主题共存；装完自动建桌面 + 开始菜单快捷方式「光标管家」
@@ -13,6 +13,7 @@ Windows 11 鼠标光标主题管理器（v4.4.0）· C# / .NET Framework 4.8 · 
 - 左键 / 右键单击托盘图标 → 液态玻璃快捷面板：当前方案、px、已装主题 chips 一键切换、15 档滑块、自动守护开关、**主题库… / 检查更新**、打开主窗口 / 退出；托盘图标滚轮 ±1 档。**双击托盘图标**直接打开主窗口。
 - 主窗口：当前方案卡片（真实 `.cur` 预览）、15 档滑块、光标方案与主题卡片网格（已装主题 + 系统方案，点击即切、主题可移除）、自动守护 / 登录自启开关、还原安装前方案、安装 / 卸载向导入口。
 - **守护**：锁屏解锁 / 睡眠唤醒 / 显示变更 / 系统重置 → 立即重套所选方案与大小 + 1.2s/3s 复核 + 每秒守护。
+- **统一玻璃弹窗 + 文案精简（v4.5.0）**：全部系统弹窗换为 `GlassDialog`；UI 去掉冗长解释文案。
 - **热载与显式操作（v4.4.0）**：主题库 / 方案卡片上每个主题有明确按钮（安装 / 更新 / 应用 / 移除），全部热操作不重启管家；「更新」不再切换当前方案；点卡片其余区域打开「主题详情 · 全形态预览」（17 形态实拍）。
 - **Win11 光标回归兜底 + 主题手形（v4.3.0）**：`SystemParametersInfo(SPI_SETCURSORSIZE)` 被 Windows 11 回归吞掉时（KB5120998 起），实时校验系统光标槽位并自动用 `SetSystemCursor` 按目标尺寸重载全部 17 角色（守护每秒巡检、自动恢复）；界面手形光标改为 `LoadCursor(IDC_HAND)` 跟随当前光标方案。
 - **自升级（v4.0.0）**：启动 ~6s 后自动检查（之后每 24h）+ 主窗口「检查更新」按钮。读 [`latest.json`](https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json)（Release 资产，主通道；raw 兜底；**v4.2.0 起并发 NAS tailnet 镜像**）（`version / notes / setup_url / setup_sha256 / tray_url / tray_sha256`）→ 有新版本弹窗询问 → 一键升级：下载新 exe（sha256 校验）→ `JadeCursorSetup.exe --selfupdate --quiet`（等托盘退出 → 备份旧 exe 为 `.bak` → 替换 → 重启托盘；顺带补齐桌面/开始菜单快捷方式）。

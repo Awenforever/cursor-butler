@@ -631,6 +631,79 @@ namespace JadeUi
             }
         }
     }
+    // v4.5.0: uniform liquid-glass dialog used everywhere instead of the native MessageBox.
+    public class GlassDialog : GlassForm
+    {
+        string title = "", message = "";
+        GlassButton btnOk, btnCancel;
+        int DW = 420, DH = 200;
+
+        static bool ShowCore(IWin32Window owner, string title, string message, string okText, string cancelText)
+        {
+            using (var d = new GlassDialog())
+            {
+                d.title = string.IsNullOrEmpty(title) ? "光标管家" : title;
+                d.message = message ?? "";
+                d.Text = d.title;
+                d.Build(okText ?? "确定", cancelText);
+                d.StartPosition = owner != null ? FormStartPosition.CenterParent : FormStartPosition.CenterScreen;
+                return owner != null ? d.ShowDialog(owner) == DialogResult.OK : d.ShowDialog() == DialogResult.OK;
+            }
+        }
+        public static void Info(string message) { ShowCore(null, null, message, "确定", null); }
+        public static void Info(IWin32Window owner, string title, string message) { ShowCore(owner, title, message, "确定", null); }
+        public static bool Confirm(IWin32Window owner, string message, string okText = "确定", string cancelText = "取消") { return ShowCore(owner, null, message, okText, cancelText); }
+
+        void Build(string okText, string cancelText)
+        {
+            corner = 18;
+            float textH;
+            using (var bmp = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(bmp))
+            {
+                textH = g.MeasureString(message, Ui.F(9.5f, false), DW - 44).Height;
+            }
+            DH = 52 + (int)Math.Ceiling(textH) + 14 + 58;
+            if (DH < 150) DH = 150;
+            ClientSize = new Size(Ui.Pi(DW), Ui.Pi(DH));
+            MinimumSize = ClientSize; MaximumSize = ClientSize;
+            btnOk = new GlassButton();
+            btnOk.Kind = GlassButton.Kinds.Primary;
+            btnOk.Text = okText;
+            btnOk.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+            Controls.Add(btnOk);
+            if (cancelText != null)
+            {
+                btnCancel = new GlassButton();
+                btnCancel.Kind = GlassButton.Kinds.Ghost;
+                btnCancel.Text = cancelText;
+                btnCancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+                Controls.Add(btnCancel);
+            }
+            int bw = 92, bh = 32, gap = 10, y = DH - bh - 16;
+            btnOk.Bounds = Ui.Ri(DW - 20 - bw, y, bw, bh);
+            if (btnCancel != null) btnCancel.Bounds = Ui.Ri(DW - 20 - bw - gap - bw, y, bw, bh);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            PaintGlass(e.Graphics);
+            var g = e.Graphics;
+            Ui.Text(g, title, Ui.F(12.5f, true), Color.White, Ui.R(22, 16, DW - 60, 26), StringAlignment.Near);
+            Ui.Text(g, message, Ui.F(9.5f, false), Ui.TextHi, Ui.R(22, 52, DW - 44, DH - 52 - 56), StringAlignment.Near, StringAlignment.Near, true);
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && e.Y < Ui.P(46)) BeginDrag();
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape) { DialogResult = btnCancel != null ? DialogResult.Cancel : DialogResult.OK; Close(); }
+            else if (e.KeyCode == Keys.Enter) { DialogResult = DialogResult.OK; Close(); }
+        }
+    }
+
     // Scheme-aware hand cursor: WinForms' stock Cursors.Hand is an embedded legacy hand bitmap and
     // does NOT follow the user's cursor scheme; LoadCursor(NULL, IDC_HAND) does.
     public static class CursorThemed

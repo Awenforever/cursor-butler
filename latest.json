@@ -1,8 +1,8 @@
 {
-  "version": "4.4.0",
-  "notes": "v4.4.0：交互重做 + 热载。主题库 / 主窗口的每个主题都有明确按钮（安装 / 更新 / 应用 / 移除），全部热操作：「更新」只更新文件不再切换当前方案、不再退出重启管家；应用 / 移除即时生效（热切换）。点击主题卡片 / 列表行其他区域打开「主题详情 · 全形态预览」（已装主题实时渲染 17 形态实拍）。新增 Setup `--noapply` 热安装模式、`--store` 命令行。三套主题包随 v4.4.0 重打包（版本号不变）。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.4.0/JadeCursorSetup.exe",
-  "setup_sha256": "bde1d6bcc7031cd3f6bbdf19e5ba3ee1aa0a32b5ffc56f328c72566dc0952883",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.4.0/JadeCursorTray.exe",
-  "tray_sha256": "62cc168f67a6da2f41993485671aebba80af35509459a7833cb84c366b252cde"
+  "version": "4.5.0",
+  "notes": "v4.5.0：界面风格统一 + 文案精简。全部系统弹窗（自检、更新提示、升级确认、移除确认、错误提示、安装向导提示）替换为液态玻璃对话框 GlassDialog，不再出现原生 MessageBox；管家 UI 解释性文案精简（主窗口/主题库/详情窗去掉冗长说明与提示，只保留必要状态与标签）；三套主题包随 v4.5.0 重打包（版本号不变）。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.0/JadeCursorSetup.exe",
+  "setup_sha256": "1ec85a29e51c612cb6b0f64787e1ea196eb4f6eeff09c319ecee9851feaed042",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.0/JadeCursorTray.exe",
+  "tray_sha256": "3d2a03fb481c3a4d2ca97228ddf17c537d19906d8bf3cd0ec7682a5ca4cdc0f1"
 }

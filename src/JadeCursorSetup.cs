@@ -49,7 +49,7 @@ namespace JadeCursorSetup
         public const string RunName = "JadeCursor";
         public const string TrayAppName = "光标管家";
         public const string WizardTitle = "光标管家 · 主题安装向导";
-        public const string SoftwareVersion = "4.4.0";
+        public const string SoftwareVersion = "4.5.0";
         public const string ShortcutName = "光标管家";
         public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk"); } }
         public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName + ".lnk"); } }
@@ -1170,7 +1170,7 @@ namespace JadeCursorSetup
         {
             if (Program.Pack == null || !Program.PackageLooksComplete())
             {
-                MessageBox.Show(this, "当前目录不是可安装的主题包（缺少 theme.json 或角色文件）。\n请从主题包（如 jade-bunny-cursor-windows-vX.Y.zip）的解压目录运行本安装向导。", Program.WizardTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                GlassDialog.Info(this, Program.WizardTitle, "当前目录不是可安装的主题包。\n请从主题包解压目录运行安装向导。");
                 return;
             }
             int cur = Program.RegInt(@"Control Panel\Cursors", "CursorBaseSize", 96);

@@ -277,11 +277,11 @@ namespace JadeCursor
                     try { if (!string.IsNullOrEmpty(paths[i]) && File.Exists(paths[i])) b = Ui.LoadCursorBitmap(paths[i], 72); } catch { }
                     bmps.Add(b);
                 }
-                footer = "17 形态实拍预览（来自已安装光标文件）";
+                footer = "17 形态预览";
             }
             else
             {
-                footer = "未安装：安装后即可查看 17 形态实拍预览（安装/更新/应用/移除均为热操作，不重启管家）";
+                footer = "";
             }
         }
 
@@ -317,10 +317,9 @@ namespace JadeCursor
             {
                 var box = Ui.R(24, gy + 24, DW - 48, 236);
                 Ui.Glass(g, box, Ui.P(16), 16, false, false);
-                Ui.Text(g, "这套主题还没安装，暂时没有本地光标文件可预览。", Ui.F(10f, true), Ui.TextHi, Ui.R(24, gy + 112, DW - 48, 26), StringAlignment.Center);
-                Ui.Text(g, "在主题库点击「安装」后，这里会显示 17 个形态的实拍预览。", Ui.F(8.5f, false), Ui.TextMid, Ui.R(24, gy + 144, DW - 48, 22), StringAlignment.Center);
+                Ui.Text(g, "安装后可查看 17 形态预览", Ui.F(9.5f, true), Ui.TextMid, Ui.R(24, gy + 124, DW - 48, 24), StringAlignment.Center);
             }
-            Ui.Text(g, footer, Ui.F(8f, false), Ui.TextLo, Ui.R(24, DH - 36, DW - 80, 20), StringAlignment.Near);
+            if (footer.Length > 0) Ui.Text(g, footer, Ui.F(8f, false), Ui.TextLo, Ui.R(24, DH - 36, DW - 80, 20), StringAlignment.Near);
             var cr = Ui.R(xClose, yClose, 26, 26);
             if (hoverClose == 1) Ui.FillRound(g, cr, Color.FromArgb(200, 239, 68, 68), Ui.P(13));
             using (var pen = new Pen(hoverClose == 1 ? Color.White : Ui.TextMid, Math.Max(1.4f, 1.5f * Ui.S)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -569,7 +568,7 @@ namespace JadeCursor
             {
                 Program.UiSelectScheme(en);
                 RefreshState();
-                ShowToast("已应用：" + Program.UiSchemeLabel() + " · " + Program.UiPx() + " px（热切换，无需重启）");
+                ShowToast("已应用：" + Program.UiSchemeLabel() + " · " + Program.UiPx() + " px");
             };
             list.DetailRequested += delegate(SchemeEntry en)
             {
@@ -578,18 +577,18 @@ namespace JadeCursor
             list.RemoveRequested += delegate(SchemeEntry en)
             {
                 bool cur = string.Equals(en.Name, Program.UiSchemeLabel(), StringComparison.OrdinalIgnoreCase);
-                string msg = "移除主题「" + en.Name + "」？\n将删除该主题的已安装文件与方案登记。" + (cur ? "\n它正在使用中：移除后会还原为安装前的光标方案。" : "");
-                if (MessageBox.Show(this, msg, Program.AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                string msg = "移除「" + en.Name + "」？" + (cur ? "\n使用中：移除后还原原方案" : "");
+                if (!GlassDialog.Confirm(this, msg)) return;
                 if (Program.UiRemoveTheme(en.Slug))
                 {
                     RefreshState();
-                    ShowToast("已移除主题：" + en.Name);
+                    ShowToast("已移除：" + en.Name);
                 }
             };
             Controls.Add(list);
 
             guard = new GlassToggle();
-            guard.Text = "自动守护（解锁 / 重置后自动恢复）";
+            guard.Text = "自动守护";
             guard.Bounds = Ui.Ri(30, DH - 92, 300, 30);
             guard.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiSetGuard(guard.Checked); Program.UiNotify(); } };
             Controls.Add(guard);
@@ -678,7 +677,6 @@ namespace JadeCursor
             var ic = TrayUiState.AppIcon();
             if (ic != null) g.DrawImage(ic, Ui.R(24, 18, 26, 26));
             Ui.Text(g, Program.AppName, Ui.F(14f, true), Color.White, Ui.R(58, 14, 300, 34), StringAlignment.Near);
-            Ui.Text(g, "鼠标光标 · 多主题与大小管理", Ui.F(8.5f, false), Ui.TextLo, Ui.R(59, 44, 320, 18), StringAlignment.Near);
 
             // window buttons
             xMin = DW - 76; yMin = 20; xClose = DW - 44; yClose = 20;
@@ -708,7 +706,7 @@ namespace JadeCursor
             Ui.Text(g, Program.UiSchemeLabel(), Ui.F(15f, true), Color.White, Ui.R(156, 106, 340, 32), StringAlignment.Near);
             bool sys = Program.UiSchemeSystem();
             Ui.Chip(g, sys ? "系统方案" : "用户方案", Ui.F(8f, false), Ui.P(156), Ui.P(146), sys ? Color.FromArgb(60, 56, 189, 248) : Color.FromArgb(56, 52, 211, 153), sys ? Color.FromArgb(186, 230, 253) : Color.FromArgb(167, 243, 208));
-            string st = Program.UiGuard ? ("自动守护中 · 锁屏解锁 / 唤醒 / 系统重置后自动恢复") : "自动守护已关闭（大小与方案变更后不会自动恢复）";
+            string st = Program.UiGuard ? "自动守护中" : "自动守护已关闭";
             Ui.Text(g, st, Ui.F(8.5f, false), Program.UiGuard ? Ui.TextMid : Color.FromArgb(253, 186, 116), Ui.R(236, 145, 380, 20), StringAlignment.Near);
             int px = Program.UiPx();
             string big = px + " px";
@@ -718,21 +716,18 @@ namespace JadeCursor
             string lvl = null;
             if (px == 32) lvl = "原始 · 系统标准"; else if (px == 64) lvl = "小"; else if (px == 96) lvl = "中"; else if (px == 128) lvl = "大"; else lvl = "第 " + (GlassSlider.IndexOfPixels(px) + 1) + " 档";
             Ui.Text(g, lvl, Ui.F(9.5f, false), Ui.TextMid, Ui.R(DW - 218, 136, 180, 20), StringAlignment.Far);
-            Ui.Text(g, "15 档原生图层 · 清晰不缩放", Ui.F(8f, false), Ui.TextLo, Ui.R(DW - 258, 158, 220, 18), StringAlignment.Far);
 
             // size section
             Ui.Text(g, "光标大小", Ui.F(10f, true), Ui.TextHi, Ui.R(30, 216, 100, 22), StringAlignment.Near);
-            Ui.Text(g, "拖动滑块即时生效（15 档）；在托盘图标上滚动滚轮也可 ±1 档", Ui.F(8f, false), Ui.TextLo, Ui.R(104, 219, 500, 18), StringAlignment.Near);
 
             // schemes header
             Ui.Text(g, "光标方案与主题", Ui.F(11f, true), Color.White, Ui.R(24, 318, 140, 24), StringAlignment.Near);
             int n = list.Items.Count, nt = 0;
             foreach (var it in list.Items) if (it.IsTheme) nt++;
-            string cap = "共 " + n + " 个（含 " + nt + " 套已装主题）· 点击卡片查看全形态预览；点「应用」热切换、「移除」卸载";
+            string cap = "共 " + n + " 个";
             Ui.Text(g, cap, Ui.F(8.5f, false), Ui.TextLo, Ui.R(138, 322, 620, 18), StringAlignment.Near);
 
             // footer hint
-            Ui.Text(g, "提示：左右键点击托盘图标弹出快捷面板（可直接点主题名切换）；托盘图标滚轮可快速调大小", Ui.F(8f, false), Ui.TextLo, Ui.R(30, DH - 40, 700, 18), StringAlignment.Near);
 
             // toast
             if (toastText != null)

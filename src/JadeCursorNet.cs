@@ -21,7 +21,7 @@ namespace JadeCursor
     //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
     public static class Net
     {
-        public const string SoftwareVersion = "4.4.0";
+        public const string SoftwareVersion = "4.5.0";
         // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
         public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
         public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
@@ -189,16 +189,16 @@ namespace JadeCursor
                     Interlocked.Exchange(ref updateChecking, 0);
                     if (err != null)
                     {
-                        if (manual) MessageBox.Show("检查更新失败：\n" + err + "\n\n（请检查网络连接后重试）", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        if (manual) GlassDialog.Info("检查更新失败\n" + err);
                         return;
                     }
                     if (CompareVersion(u.Version, SoftwareVersion) <= 0)
                     {
-                        if (manual) MessageBox.Show("当前已是最新版本 v" + SoftwareVersion + "。", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        if (manual) GlassDialog.Info("已是最新版本 v" + SoftwareVersion + "。");
                         return;
                     }
-                    string msg = "发现新版本 v" + u.Version + "（当前 v" + SoftwareVersion + "）\n\n" + (u.Notes ?? "") + "\n\n是否一键升级？（自动下载并替换，不用手动操作）";
-                    if (MessageBox.Show(msg, Program.AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                    string msg = "发现新版本 v" + u.Version + "（当前 v" + SoftwareVersion + "）\n\n" + (u.Notes ?? "");
+                    if (!GlassDialog.Confirm(null, msg, "升级", "暂不")) return;
                     DoUpgrade(u);
                 });
             });
@@ -225,13 +225,13 @@ namespace JadeCursor
                         {
                             Process.Start(new ProcessStartInfo { FileName = setup, Arguments = "--selfupdate --quiet", WorkingDirectory = dir, UseShellExecute = false });
                         }
-                        catch (Exception ex) { MessageBox.Show("启动升级失败：" + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                        catch (Exception ex) { GlassDialog.Info("启动升级失败\n" + ex.Message); return; }
                         Program.UiExit();
                     });
                 }
                 catch (Exception ex) { err = ex.Message; }
                 if (err != null)
-                    Post(delegate { MessageBox.Show("升级失败：\n" + err, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); });
+                    Post(delegate { GlassDialog.Info("升级失败\n" + err); });
             });
         }
 
@@ -322,7 +322,7 @@ namespace JadeCursor
                 try { wasActive = Program.UiIsStoreThemeActive(e); } catch { }
                 if (wasActive) { try { Program.UiReapplyActive(); } catch { } }
                 try { Program.UiNotify(); } catch { }
-                message = (wasActive ? "已更新并热重载 " : "已安装 ") + e.Name + " v" + e.Version + (wasActive ? "（未切换方案、未重启）" : "（点击「应用」即可切换）");
+                message = (wasActive ? "已更新 " : "已安装 ") + e.Name + " v" + e.Version;
                 return true;
             }
             catch (Exception ex) { message = ex.Message; return false; }
@@ -375,7 +375,7 @@ namespace JadeCursor
                 {
                     loading = false;
                     if (err != null) { status = "加载失败：" + err; items = new List<Net.StoreTheme>(); }
-                    else { items = got ?? new List<Net.StoreTheme>(); status = "共 " + items.Count + " 套主题 · 点击卡片查看全形态预览 · 右侧按钮：安装 / 更新 / 应用 / 移除（全部热操作，不重启）"; }
+                    else { items = got ?? new List<Net.StoreTheme>(); status = "共 " + items.Count + " 套主题"; }
                     Invalidate();
                 });
             });
@@ -384,7 +384,7 @@ namespace JadeCursor
         void Install(Net.StoreTheme e)
         {
             if (busy || loading) return;
-            busy = true; status = "正在安装/更新 " + e.Name + " v" + e.Version + " …（下载 → 校验 → 热安装；不切换当前方案、不重启）";
+            busy = true; status = "正在安装 " + e.Name + " v" + e.Version + " …";
             Invalidate();
             int px = Program.UiPx();
             ThreadPool.QueueUserWorkItem(delegate
@@ -403,15 +403,15 @@ namespace JadeCursor
         {
             if (busy) return;
             bool ok = Program.UiApplyStoreTheme(e);
-            status = ok ? ("✔ 已应用：" + e.Name + "（热切换，无需重启）") : ("✘ 应用失败：" + e.Name + "（未安装？）");
+            status = ok ? ("✔ 已应用：" + e.Name) : ("✘ 应用失败：" + e.Name);
             Invalidate();
         }
 
         void RemoveTheme(Net.StoreTheme e)
         {
             if (busy) return;
-            string msg = "移除主题「" + e.Name + "」？\n将删除该主题的已安装文件与方案登记。" + (Program.UiIsStoreThemeActive(e) ? "\n它正在使用中：移除后会还原为安装前的光标方案。" : "");
-            if (MessageBox.Show(this, msg, Program.AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            string msg = "移除「" + e.Name + "」？" + (Program.UiIsStoreThemeActive(e) ? "\n使用中：移除后还原原方案" : "");
+            if (!GlassDialog.Confirm(this, msg)) return;
             bool ok = Program.UiRemoveStoreTheme(e);
             status = ok ? ("✔ 已移除：" + e.Name) : ("✘ 移除失败：" + e.Name);
             Invalidate();
@@ -466,7 +466,6 @@ namespace JadeCursor
             var ic = TrayUiState.AppIcon();
             if (ic != null) g.DrawImage(ic, Ui.R(24, 16, 24, 24));
             Ui.Text(g, "主题库", Ui.F(14f, true), Color.White, Ui.R(56, 12, 200, 32), StringAlignment.Near);
-            Ui.Text(g, "点击卡片查看全形态预览 / 详情；右侧按钮完成 安装 · 更新 · 应用 · 移除（热操作，不重启管家）", Ui.F(8f, false), Ui.TextLo, Ui.R(56, 42, 620, 18), StringAlignment.Near);
 
             xClose = DW - 46; yClose = 16;
             var cr = Ui.R(xClose, yClose, 26, 26);
