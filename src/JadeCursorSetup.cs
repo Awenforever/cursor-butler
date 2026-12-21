@@ -673,7 +673,7 @@ namespace JadeCursorSetup
                 }
                 try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true)) { if (k != null) k.SetValue("DisplayVersion", SoftwareVersion, RegistryValueKind.String); } } catch { }
                 try { using (var k = Registry.CurrentUser.CreateSubKey(CfgKey)) k.SetValue("InstalledVersion", SoftwareVersion, RegistryValueKind.String); } catch { }
-                try { Process.Start(new ProcessStartInfo { FileName = TrayExePath, Arguments = "--tray --apply", UseShellExecute = false }); } catch (Exception ex) { log("!启动托盘失败：" + ex.Message); }
+                try { Process.Start(new ProcessStartInfo { FileName = TrayExePath, Arguments = "--tray --apply", WorkingDirectory = AppDir, UseShellExecute = false }); } catch (Exception ex) { log("!启动托盘失败：" + ex.Message); }
                 CreateShortcuts(log); // v4.1.0: make sure the desktop / Start Menu entry exists after self-update
                 log("自升级完成：" + SoftwareVersion);
                 return true;
@@ -812,7 +812,7 @@ namespace JadeCursorSetup
             {
                 try
                 {
-                    Process.Start(TrayExePath, "--tray --apply --window");
+                    Process.Start(new ProcessStartInfo { FileName = TrayExePath, Arguments = "--tray --apply --window", WorkingDirectory = AppDir, UseShellExecute = false });
                     log("已启动 " + TrayAppName);
                 }
                 catch (Exception ex) { log("!启动 " + TrayAppName + " 失败：" + ex.Message); }

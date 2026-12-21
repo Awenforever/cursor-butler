@@ -2,7 +2,7 @@
   "version": "4.4.0",
   "notes": "v4.4.0：交互重做 + 热载。主题库 / 主窗口的每个主题都有明确按钮（安装 / 更新 / 应用 / 移除），全部热操作：「更新」只更新文件不再切换当前方案、不再退出重启管家；应用 / 移除即时生效（热切换）。点击主题卡片 / 列表行其他区域打开「主题详情 · 全形态预览」（已装主题实时渲染 17 形态实拍）。新增 Setup `--noapply` 热安装模式、`--store` 命令行。三套主题包随 v4.4.0 重打包（版本号不变）。",
   "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.4.0/JadeCursorSetup.exe",
-  "setup_sha256": "4356003bd182111aa9ad612e85c4bfff2424ff8c4c50548107a03a05738e39d7",
+  "setup_sha256": "bde1d6bcc7031cd3f6bbdf19e5ba3ee1aa0a32b5ffc56f328c72566dc0952883",
   "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.4.0/JadeCursorTray.exe",
-  "tray_sha256": "0286584d20b20b2cff64f8d1f0ad30c8b5e2c459e2ae23b14957738bcc629634"
+  "tray_sha256": "62cc168f67a6da2f41993485671aebba80af35509459a7833cb84c366b252cde"
 }
