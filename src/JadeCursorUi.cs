@@ -728,7 +728,7 @@ namespace JadeCursor
             Ui.Text(g, "光标方案与主题", Ui.F(11f, true), Color.White, Ui.R(24, 318, 140, 24), StringAlignment.Near);
             int n = list.Items.Count, nt = 0;
             foreach (var it in list.Items) if (it.IsTheme) nt++;
-            string cap = "共 " + n + " 个（含 " + nt + " 套已装主题）· 点击卡片即切换；主题卡片悬停可「移除」";
+            string cap = "共 " + n + " 个（含 " + nt + " 套已装主题）· 点击卡片查看全形态预览；点「应用」热切换、「移除」卸载";
             Ui.Text(g, cap, Ui.F(8.5f, false), Ui.TextLo, Ui.R(138, 322, 620, 18), StringAlignment.Near);
 
             // footer hint
