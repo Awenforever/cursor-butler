@@ -37,7 +37,7 @@ namespace JadeCursor
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Color.FromArgb(13, 18, 30);
             TabStop = false;
-            Cursor = Cursors.Hand;
+            Cursor = CursorThemed.Hand;
         }
         protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
         public void SetItems(List<SchemeEntry> items, string[] currentRoles)
@@ -371,7 +371,7 @@ namespace JadeCursor
         {
             base.OnMouseMove(e);
             bool h = e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 22) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 22);
-            if (h != hoverClose) { hoverClose = h; Cursor = h ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            if (h != hoverClose) { hoverClose = h; Cursor = h ? CursorThemed.Hand : Cursors.Default; Invalidate(); }
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {

@@ -1,8 +1,8 @@
 {
-  "version": "4.2.0",
-  "notes": "v4.2.0：右键托盘改回液态玻璃快捷面板（并新增「主题库…」「检查更新」入口，双击托盘仍直达主窗口）；主题库 / 检查更新改为多线路并发（GitHub Release · raw · NAS tailnet 镜像），GitHub 慢或不通时自动走 tailnet 镜像；新增 --theme-list 诊断命令。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.2.0/JadeCursorSetup.exe",
-  "setup_sha256": "d477b0278242d7f5f9742c9d2f6c469dd51e8d77f3c6d5a890ae53cfcb928677",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.2.0/JadeCursorTray.exe",
-  "tray_sha256": "4e36cdd1433f8ab28d06c554b3973c8d14023bdf809ace4a8c51807b258e20b7"
+  "version": "4.3.0",
+  "notes": "v4.3.0：修复 Windows 11 光标回归（KB5120998 之后指针大小/方案重载不生效）——安装、切换、守护会实时校验系统光标槽位，未生效时自动用 SetSystemCursor 按目标尺寸兜底应用并持续看护；界面手形光标（链接选择）改为跟随当前光标主题；主题库更新（国风玉兔 v8.8 / 写实 v1.6 / 贴纸 v1.1：小尺寸 32/48px 清晰度修复）。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.0/JadeCursorSetup.exe",
+  "setup_sha256": "8eb6e3d13bf0dfacba70886e8140b944b61e64fc51a4f4958b5222a3a1832218",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.3.0/JadeCursorTray.exe",
+  "tray_sha256": "5d4719f02add562f877357e93857283f46f0df9c478786c1bb5f22c5092539d8"
 }

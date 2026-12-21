@@ -165,6 +165,7 @@ namespace JadeCursor
         const string CfgKey = @"Software\JadeCursor";
         const string MsgWndCaption = "JadeCursorTrayMsgWnd";
         const int GuardIntervalMs = 1000;
+        static DateTime guardRetryAt = DateTime.MinValue;
         const string LegacyRootPrefix = "MousePointerTheme-";
 
         static NotifyIcon tray;
@@ -778,6 +779,14 @@ namespace JadeCursor
                 }
                 Native.SystemParametersInfo(Native.SPI_SETCURSORSIZE, 0, (IntPtr)px, 3);
                 Native.SystemParametersInfo(Native.SPI_SETCURSORS, 0, IntPtr.Zero, 0);
+                try
+                {
+                    string[] sp = CfgSchemePaths();
+                    if (sp == null) sp = ReadRoles();
+                    bool fb;
+                    CursorLive.EnsureLive(sp, px, out fb);
+                }
+                catch { }
                 SetCfg("DesiredSize", px);
                 UpdateTooltip();
                 return true;
@@ -808,6 +817,7 @@ namespace JadeCursor
                 if (ReadSchemeSource() != GetCfgInt("SchemeSource", 1)) return false;
                 if (!PathsEqual(ReadRoles(), sp)) return false;
             }
+            try { if (!CursorLive.LiveMatches(want)) return false; } catch { }
             return true;
         }
 
@@ -968,16 +978,24 @@ namespace JadeCursor
                 if (!StateOk())
                 {
                     ApplyDesired();
-                    Balloon("已自动恢复光标 " + want + " px" + (pendingReason != null ? "（" + pendingReason + "）" : ""), true);
-                    TrayUi.NotifyChanged();
+                    if (StateOk())
+                    {
+                        Balloon("已自动恢复光标 " + want + " px" + (pendingReason != null ? "（" + pendingReason + "）" : ""), true);
+                        TrayUi.NotifyChanged();
+                    }
                 }
                 return;
             }
             if (!StateOk())
             {
+                if (now < guardRetryAt) return;
+                guardRetryAt = now.AddSeconds(4);
                 ApplyDesired();
-                Balloon("已自动恢复光标 " + want + " px", true);
-                TrayUi.NotifyChanged();
+                if (StateOk())
+                {
+                    Balloon("已自动恢复光标 " + want + " px", true);
+                    TrayUi.NotifyChanged();
+                }
             }
         }
 

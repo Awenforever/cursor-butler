@@ -49,7 +49,7 @@ namespace JadeCursorSetup
         public const string RunName = "JadeCursor";
         public const string TrayAppName = "光标管家";
         public const string WizardTitle = "光标管家 · 主题安装向导";
-        public const string SoftwareVersion = "4.2.0";
+        public const string SoftwareVersion = "4.3.0";
         public const string ShortcutName = "光标管家";
         public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk"); } }
         public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName + ".lnk"); } }
@@ -423,6 +423,14 @@ namespace JadeCursorSetup
                         ak.SetValue("CursorSize", int.Parse(cs), RegistryValueKind.DWord);
                 }
                 if (!Native.Spi(0x57, IntPtr.Zero, 0x03)) Native.Spi(0x57, IntPtr.Zero, 0x00);
+                try
+                {
+                    string obs;
+                    int ob = 32;
+                    if (b.TryGetValue("CursorBaseSize", out obs)) int.TryParse(obs, out ob);
+                    CursorLive.ApplyFromRegistry(ob);
+                }
+                catch { }
                 log("已还原安装前的光标方案与大小");
                 return true;
             }
@@ -736,6 +744,13 @@ namespace JadeCursorSetup
                     ak.SetValue("CursorSize", (px - 32) / 16 + 1, RegistryValueKind.DWord);
                 Native.Spi(0x2029, (IntPtr)px, 3);
                 Native.Spi(0x57, IntPtr.Zero, 0);
+                try
+                {
+                    bool fb;
+                    if (CursorLive.EnsureLive(paths, px, out fb) && fb)
+                        log("系统未即时应用指针尺寸（Windows 11 光标回归），已用 SetSystemCursor 兜底应用 " + CursorLive.TargetPx(px) + " px");
+                }
+                catch { }
             }
             catch (Exception ex) { log("!写入光标设置失败：" + ex.Message); return false; }
             log("已应用主题方案：" + Pack.SchemeName + " @ " + px + " px");

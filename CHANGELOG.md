@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.3.0 (2026-12-21)
+- **Win11 指针尺寸/方案回归兜底**：Windows 11 自 KB5120998 起的已知回归会让 `SystemParametersInfo(SPI_SETCURSORSIZE)` 返回成功但实际不生效、方案重载也可能停留 32px 名义图层（valentines 26H2 26300 实测）。v4.3.0 在安装（`--install`）、大小切换（滑块 / 托盘滚轮 / `--set`）、自动守护（`StateOk`）里新增**实时校验**（比对系统光标槽位位图尺寸；DPR 桶：<150% ×1、150–199% ×1.5、200–299% ×2、300–399% ×3、≥400% ×4）；未生效时改用 `LoadImage(目标尺寸) + SetSystemCursor` 逐角色兜底（`.cur`/`.ani` 均适用），守护每秒巡检、发现被系统重置会自动恢复；卸载还原时同样兜底恢复原方案。
+- **界面手形光标跟随主题**：自绘控件的手形光标由 WinForms 自带的经典手形位图（`Cursors.Hand`，是嵌入资源、不随光标方案变化）改为 `LoadCursor(NULL, IDC_HAND)` —— 跟随当前光标方案（用国风玉兔/写实/贴纸时显示各自的手形）。
+- 版本号 4.2.0 → 4.3.0（`JadeCursorSetup.cs` / `JadeCursorNet.cs` `SoftwareVersion`；`latest.json` 同步）；三套主题包（国风玉兔 v8.8 / 写实 v1.6 / 贴纸 v1.1）随 v4.3.0 重打包并同步小尺寸（32/48px）清晰度修复。
+
 ## v4.2.0 (2026-12-21)
 - **右键托盘改回液态玻璃快捷面板**（去掉 v4.1.0 的原生 ContextMenuStrip）：左键 / 右键单击都是同一个玻璃面板，面板新增「**主题库…**」「**检查更新**」两个入口（连同 已装主题 chips / 大小滑块 / 自动守护 / 打开主窗口 / 退出）；**双击托盘**仍直接打开主窗口。
 - **主题库 / 检查更新 多线路并发**：GitHub Release 资产、raw.githubusercontent、**NAS tailnet 镜像**（`http://ugreen-nas.taila121a7.ts.net:18082/cursor-themes/themes.json` 与 `/cursor-butler/latest.json`，与 Tailscale 订阅后端同思路，tailnet-only）三个源同时请求、先成功者胜（镜像的 themes.json / latest.json 中 zip 与 exe 的 URL 已改写到镜像自身，GitHub 慢或不通时整条链路都走 NAS）；失败信息注明「已尝试 GitHub 与 NAS 镜像」。

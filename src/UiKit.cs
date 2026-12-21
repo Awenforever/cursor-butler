@@ -277,7 +277,7 @@ namespace JadeUi
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Color.FromArgb(13, 18, 30);
-            Cursor = Cursors.Hand;
+            Cursor = CursorThemed.Hand;
             TabStop = false;
             AccessibleRole = AccessibleRole.PushButton;
         }
@@ -336,7 +336,7 @@ namespace JadeUi
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Color.FromArgb(13, 18, 30);
-            Cursor = Cursors.Hand;
+            Cursor = CursorThemed.Hand;
             TabStop = false;
             AccessibleRole = AccessibleRole.CheckButton;
             tm = new Timer();
@@ -419,7 +419,7 @@ namespace JadeUi
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Color.FromArgb(13, 18, 30);
-            Cursor = Cursors.Hand;
+            Cursor = CursorThemed.Hand;
             TabStop = false;
             AccessibleRole = AccessibleRole.Slider;
             AccessibleName = "光标大小";
@@ -629,6 +629,156 @@ namespace JadeUi
                 float sbY = Ui.P(6) + (Height - Ui.P(12) - sbH) * (1f - scroll / (float)max);
                 Ui.FillRound(g, new RectangleF(Width - Ui.P(7), sbY, Ui.P(3), sbH), Color.FromArgb(hover ? 120 : 70, 255, 255, 255), Ui.P(2));
             }
+        }
+    }
+    // Scheme-aware hand cursor: WinForms' stock Cursors.Hand is an embedded legacy hand bitmap and
+    // does NOT follow the user's cursor scheme; LoadCursor(NULL, IDC_HAND) does.
+    public static class CursorThemed
+    {
+        [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+        static Cursor hand;
+        public static Cursor Hand
+        {
+            get
+            {
+                if (hand == null)
+                {
+                    try
+                    {
+                        IntPtr h = LoadCursor(IntPtr.Zero, new IntPtr(32649));
+                        if (h != IntPtr.Zero) hand = new Cursor(h);
+                    }
+                    catch { }
+                    if (hand == null) hand = Cursors.Hand;
+                }
+                return hand;
+            }
+        }
+    }
+
+    // Live cursor verification + SetSystemCursor fallback. On Windows 11 builds affected by the
+    // KB5120998 cursor regression SystemParametersInfo(SPI_SETCURSORSIZE) returns TRUE but nothing
+    // changes and the scheme->slot reload keeps the nominal 32 px layer; reloading each role with
+    // LoadImage(target) + SetSystemCursor applies the size for the current session.
+    public static class CursorLive
+    {
+        public static readonly string[] RoleOrder = { "Arrow", "Help", "AppStarting", "Wait", "Crosshair", "IBeam", "NWPen", "No", "SizeNS", "SizeWE", "SizeNWSE", "SizeNESW", "SizeAll", "UpArrow", "Hand", "Pin", "Person" };
+        static readonly uint[] OcrIds = { 32512, 32651, 32650, 32514, 32515, 32513, 32631, 32648, 32645, 32644, 32642, 32643, 32646, 32516, 32649, 32671, 32672 };
+        [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool fIcon; public int xHotspot; public int yHotspot; public IntPtr hbmMask; public IntPtr hbmColor; }
+        [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int bmType; public int bmWidth; public int bmHeight; public int bmWidthBytes; public ushort bmPlanes; public ushort bmBitsPixel; public IntPtr bmBits; }
+        [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+        [DllImport("user32.dll", SetLastError = true)] static extern bool SetSystemCursor(IntPtr hcur, uint id);
+        [DllImport("user32.dll")] static extern bool DestroyCursor(IntPtr hcur);
+        [DllImport("user32.dll")] static extern IntPtr CopyImage(IntPtr hImage, uint type, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO pii);
+        [DllImport("gdi32.dll")] static extern int GetObjectW(IntPtr h, int c, out BITMAP bmp);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+        [DllImport("user32.dll")] static extern uint GetDpiForSystem();
+        static double? bucket;
+
+        public static double DpiBucket
+        {
+            get
+            {
+                if (bucket.HasValue) return bucket.Value;
+                double b = 1.0;
+                try { uint dpi = GetDpiForSystem(); if (dpi >= 384) b = 4.0; else if (dpi >= 288) b = 3.0; else if (dpi >= 192) b = 2.0; else if (dpi >= 144) b = 1.5; }
+                catch { b = 1.0; }
+                bucket = b;
+                return b;
+            }
+        }
+        public static int TargetPx(int basePx) { return (int)Math.Round(basePx * DpiBucket); }
+
+        public static int ArrowLiveSize()
+        {
+            try
+            {
+                IntPtr h = LoadCursor(IntPtr.Zero, new IntPtr(32512));
+                if (h == IntPtr.Zero) return 0;
+                ICONINFO ii;
+                if (!GetIconInfo(h, out ii)) return 0;
+                int w = 0;
+                if (ii.hbmColor != IntPtr.Zero)
+                {
+                    BITMAP b = new BITMAP();
+                    if (GetObjectW(ii.hbmColor, Marshal.SizeOf(typeof(BITMAP)), out b) != 0) w = b.bmWidth;
+                    DeleteObject(ii.hbmColor);
+                }
+                if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                return w;
+            }
+            catch { return 0; }
+        }
+        public static bool LiveMatches(int basePx) { int t = TargetPx(basePx); return t > 0 && ArrowLiveSize() == t; }
+
+        public static int ApplyViaSetSystemCursor(string[] paths, int basePx)
+        {
+            if (paths == null) return 0;
+            int target = Math.Max(1, TargetPx(basePx));
+            int ok = 0;
+            for (int i = 0; i < RoleOrder.Length && i < paths.Length; i++)
+            {
+                string p = paths[i];
+                if (string.IsNullOrEmpty(p) || !File.Exists(p)) continue;
+                try
+                {
+                    IntPtr h = LoadImageW(IntPtr.Zero, p, 2, target, target, 0x10);
+                    if (h == IntPtr.Zero) continue;
+                    if (SetSystemCursor(h, OcrIds[i])) ok++;
+                    else { try { DestroyCursor(h); } catch { } }
+                }
+                catch { }
+            }
+            return ok;
+        }
+
+        // Fallback for "registry scheme" not reloading (default / uninstall): re-read HKCU roles and
+        // reload them (stock system cursor for empty entries).
+        public static int ApplyFromRegistry(int basePx)
+        {
+            string[] paths = new string[RoleOrder.Length];
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Cursors"))
+                {
+                    if (k != null)
+                        for (int i = 0; i < RoleOrder.Length; i++)
+                            paths[i] = k.GetValue(RoleOrder[i]) as string;
+                }
+            }
+            catch { }
+            int target = Math.Max(1, TargetPx(basePx));
+            int ok = 0;
+            for (int i = 0; i < RoleOrder.Length; i++)
+            {
+                try
+                {
+                    string p = paths[i];
+                    IntPtr h = IntPtr.Zero;
+                    if (!string.IsNullOrEmpty(p) && File.Exists(p)) h = LoadImageW(IntPtr.Zero, p, 2, target, target, 0x10);
+                    else
+                    {
+                        IntPtr stock = LoadCursor(IntPtr.Zero, new IntPtr((long)OcrIds[i]));
+                        if (stock != IntPtr.Zero) h = CopyImage(stock, 2, 0, 0, 0);
+                    }
+                    if (h == IntPtr.Zero) continue;
+                    if (SetSystemCursor(h, OcrIds[i])) ok++;
+                    else { try { DestroyCursor(h); } catch { } }
+                }
+                catch { }
+            }
+            return ok;
+        }
+
+        public static bool EnsureLive(string[] paths, int basePx, out bool usedFallback)
+        {
+            usedFallback = false;
+            if (LiveMatches(basePx)) return true;
+            if (paths == null || paths.Length == 0) return false;
+            usedFallback = ApplyViaSetSystemCursor(paths, basePx) > 0;
+            return LiveMatches(basePx);
         }
     }
 }
