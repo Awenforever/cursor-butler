@@ -482,7 +482,8 @@ namespace JadeCursor
             if (a == null || b == null || a.Length != Roles.Length || b.Length != Roles.Length) return false;
             for (int i = 0; i < Roles.Length; i++)
             {
-                if (string.IsNullOrEmpty(a[i]) || string.IsNullOrEmpty(b[i])) return false;
+                bool ae = string.IsNullOrEmpty(a[i]), be = string.IsNullOrEmpty(b[i]);
+                if (ae || be) { if (ae != be) return false; continue; }
                 if (!string.Equals(a[i], b[i], StringComparison.OrdinalIgnoreCase)) return false;
             }
             return true;
@@ -775,7 +776,7 @@ namespace JadeCursor
         {
             using (var ck = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors"))
             {
-                for (int i = 0; i < Roles.Length; i++) ck.SetValue(Roles[i], paths[i], RegistryValueKind.String);
+                for (int i = 0; i < Roles.Length; i++) ck.SetValue(Roles[i], paths[i] ?? "", RegistryValueKind.String);
                 ck.SetValue("Scheme Source", src, RegistryValueKind.DWord);
             }
             if (src == 1 && !string.IsNullOrEmpty(name))
@@ -885,7 +886,7 @@ namespace JadeCursor
                 {
                     for (int i = 0; i < Roles.Length; i++)
                     {
-                        if (!string.IsNullOrEmpty(paths[i])) ck.SetValue(Roles[i], paths[i], RegistryValueKind.String);
+                        ck.SetValue(Roles[i], paths[i] ?? "", RegistryValueKind.String);
                     }
                     ck.SetValue("Scheme Source", src, RegistryValueKind.DWord);
                 }

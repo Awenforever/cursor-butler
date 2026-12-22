@@ -1,8 +1,8 @@
 {
-  "version": "4.5.1",
-  "notes": "v4.5.1：修复方案/主题卡片的「应用」「移除」按钮命中坐标错误——此前仅第一张卡片的按钮有效，其余卡片点按钮或悬停都落入「打开详情预览」。现在所有卡片的 应用/移除 均可正常点击与悬停高亮。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.1/JadeCursorSetup.exe",
-  "setup_sha256": "32a742939c73e16aabc3e1bced31efe6a1bc593d74405923dae84d87e4bc55d0",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.1/JadeCursorTray.exe",
-  "tray_sha256": "bcf3cfec240ae18894ee5dc214dd401ecfd877f8b75d8247cd8556e4615db73a"
+  "version": "4.5.2",
+  "notes": "v4.5.2：修复方案/主题卡片「应用」「移除」按钮命中坐标错误（此前仅第一张卡片的按钮有效）；修复系统方案（Windows Aero 等）留空角色未回退系统默认、卡片不显示「使用中」的问题。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.2/JadeCursorSetup.exe",
+  "setup_sha256": "8808b00740d0821a1a75c82649ed5d46d70c7c13454027904585b61b0619b5ff",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.2/JadeCursorTray.exe",
+  "tray_sha256": "f2f9b316d9561f5c03be826d632969573bfe6ea22ee777636fd4de63ace4b7ca"
 }

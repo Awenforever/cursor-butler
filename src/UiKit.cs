@@ -753,6 +753,7 @@ namespace JadeUi
         [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
         [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER bi, uint usage);
         [DllImport("user32.dll")] static extern uint GetDpiForSystem();
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);
         static double? bucket;
         static readonly Dictionary<string, string> expectCache = new Dictionary<string, string>();
 
@@ -845,6 +846,8 @@ namespace JadeUi
         }
 
         // v4.3.1: verify all 17 system cursor slots against the installed theme files (size + pixels).
+        // v4.5.2: an empty path means the scheme leaves that role unset (stock system cursor, e.g. Windows Aero
+        //         leaves Crosshair/IBeam empty) - treated as OK and reset to the stock cursor on apply.
         public static CheckResult CheckAll(string[] paths, int basePx)
         {
             CheckResult res = new CheckResult();
@@ -856,11 +859,21 @@ namespace JadeUi
                 st.Id = OcrIds[i];
                 st.File = (paths != null && i < paths.Length) ? paths[i] : null;
                 st.Live = LiveFingerprint(i);
-                st.Expect = ExpectedFingerprint(st.File, target);
-                st.Ok = st.Expect != null && string.Equals(st.Live, st.Expect, StringComparison.OrdinalIgnoreCase);
+                if (string.IsNullOrEmpty(st.File))
+                {
+                    st.Expect = null;
+                    st.Ok = true;
+                }
+                else
+                {
+                    st.Expect = ExpectedFingerprint(st.File, target);
+                    st.Ok = st.Expect != null && string.Equals(st.Live, st.Expect, StringComparison.OrdinalIgnoreCase);
+                }
                 if (st.Ok) res.Matched++;
                 res.Roles.Add(st);
-                res.Lines.Add((st.Ok ? "[ok] " : "[MISMATCH] ") + st.Role + " (" + st.Id + ") live=" + st.Live + " expect=" + (st.Expect ?? "(no file)") + (st.File != null ? " file=" + Path.GetFileName(st.File) : ""));
+                res.Lines.Add(st.Ok
+                    ? "[ok] " + st.Role + " (" + st.Id + ") live=" + st.Live + " expect=" + (st.Expect ?? "(系统默认)")
+                    : "[MISMATCH] " + st.Role + " (" + st.Id + ") live=" + st.Live + " expect=" + (st.Expect ?? "(no file)") + (st.File != null ? " file=" + Path.GetFileName(st.File) : ""));
             }
             res.AllOk = res.Matched == RoleOrder.Length;
             return res;
@@ -948,10 +961,49 @@ namespace JadeUi
             return ok;
         }
 
+        // Stock (scheme-independent) cursor for a role: loaded straight from the user32 resource table.
+        static IntPtr StockCursor(uint id)
+        {
+            try
+            {
+                IntPtr hInst = GetModuleHandleW("user32.dll");
+                if (hInst != IntPtr.Zero)
+                {
+                    IntPtr h = LoadCursor(hInst, new IntPtr((long)id));
+                    if (h != IntPtr.Zero) return h;
+                }
+                return LoadCursor(IntPtr.Zero, new IntPtr((long)id));
+            }
+            catch { return IntPtr.Zero; }
+        }
+        // v4.5.2: roles left empty by a scheme (Windows Aero etc. leave Crosshair/IBeam unset) go back to the stock cursor.
+        public static int ApplyStockForEmpty(string[] paths)
+        {
+            if (paths == null) return 0;
+            int ok = 0;
+            for (int i = 0; i < RoleOrder.Length && i < paths.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(paths[i])) continue;
+                try
+                {
+                    IntPtr stock = StockCursor(OcrIds[i]);
+                    if (stock == IntPtr.Zero) continue;
+                    IntPtr h = CopyImage(stock, 2, 0, 0, 0);
+                    if (h == IntPtr.Zero) continue;
+                    if (SetSystemCursor(h, OcrIds[i])) ok++;
+                    else { try { DestroyCursor(h); } catch { } }
+                }
+                catch { }
+            }
+            return ok;
+        }
         public static bool EnsureLive(string[] paths, int basePx, out bool usedFallback)
         {
             usedFallback = false;
             if (paths == null || paths.Length == 0) return LiveMatches(basePx);
+            bool hasEmpty = false;
+            for (int i = 0; i < paths.Length; i++) if (string.IsNullOrEmpty(paths[i])) { hasEmpty = true; break; }
+            if (hasEmpty) ApplyStockForEmpty(paths);
             if (CheckAll(paths, basePx).AllOk) return true;
             usedFallback = ApplyViaSetSystemCursor(paths, basePx) > 0;
             return CheckAll(paths, basePx).AllOk;

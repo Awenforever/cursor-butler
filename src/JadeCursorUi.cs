@@ -58,7 +58,11 @@ namespace JadeCursor
         {
             if (CurrentRoles == null || e.Paths == null) return false;
             for (int i = 0; i < 17; i++)
+            {
+                bool a = string.IsNullOrEmpty(e.Paths[i]), b = string.IsNullOrEmpty(CurrentRoles[i]);
+                if (a || b) { if (a != b) return false; continue; }
                 if (!string.Equals(e.Paths[i], CurrentRoles[i], StringComparison.OrdinalIgnoreCase)) return false;
+            }
             return true;
         }
         // design-space card rect (x, y) for item i
