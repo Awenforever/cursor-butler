@@ -49,7 +49,7 @@ namespace JadeCursorSetup
         public const string RunName = "JadeCursor";
         public const string TrayAppName = "光标管家";
         public const string WizardTitle = "光标管家 · 主题安装向导";
-        public const string SoftwareVersion = "4.5.0";
+        public const string SoftwareVersion = "4.5.1";
         public const string ShortcutName = "光标管家";
         public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk"); } }
         public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName + ".lnk"); } }

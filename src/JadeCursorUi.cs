@@ -86,7 +86,9 @@ namespace JadeCursor
         int HitCardBtn(int i, int px, int py)
         {
             if (i < 0) return 0;
-            float dx = px / Ui.S, dy = py / Ui.S + scroll;
+            float cx, cy;
+            CardXY(i, out cx, out cy);
+            float dx = px / Ui.S - cx, dy = py / Ui.S - cy;
             foreach (var b in CardButtons(i))
                 if (dx >= b.X && dx <= b.X + b.W && dy >= b.Y && dy <= b.Y + b.H) return b.Kind;
             return 0;

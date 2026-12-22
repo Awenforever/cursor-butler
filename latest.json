@@ -1,8 +1,8 @@
 {
-  "version": "4.5.0",
-  "notes": "v4.5.0：界面风格统一 + 文案精简。全部系统弹窗（自检、更新提示、升级确认、移除确认、错误提示、安装向导提示）替换为液态玻璃对话框 GlassDialog，不再出现原生 MessageBox；管家 UI 解释性文案精简（主窗口/主题库/详情窗去掉冗长说明与提示，只保留必要状态与标签）；三套主题包随 v4.5.0 重打包（版本号不变）。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.0/JadeCursorSetup.exe",
-  "setup_sha256": "1ec85a29e51c612cb6b0f64787e1ea196eb4f6eeff09c319ecee9851feaed042",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.0/JadeCursorTray.exe",
-  "tray_sha256": "3d2a03fb481c3a4d2ca97228ddf17c537d19906d8bf3cd0ec7682a5ca4cdc0f1"
+  "version": "4.5.1",
+  "notes": "v4.5.1：修复方案/主题卡片的「应用」「移除」按钮命中坐标错误——此前仅第一张卡片的按钮有效，其余卡片点按钮或悬停都落入「打开详情预览」。现在所有卡片的 应用/移除 均可正常点击与悬停高亮。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.1/JadeCursorSetup.exe",
+  "setup_sha256": "32a742939c73e16aabc3e1bced31efe6a1bc593d74405923dae84d87e4bc55d0",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.5.1/JadeCursorTray.exe",
+  "tray_sha256": "bcf3cfec240ae18894ee5dc214dd401ecfd877f8b75d8247cd8556e4615db73a"
 }
