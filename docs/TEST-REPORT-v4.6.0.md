@@ -51,3 +51,11 @@
 
 ## 5. 未决门禁
 - **G3 版权**：`companion/js/engine.js` 与内嵌它的 `JadeCursorCompanion.exe` 源自 cat-cursor（@bitan_builds）。本机个人使用无碍；**公开发布（GitHub Release / 公开源码推送）前需用户拍板**：仅内测保留 / 获授权后发布 / 自绘替换。
+
+## 6. 发布状态（2026-12-26 02:30 +0800）
+- GitHub Release `v4.6.0` 已发布：https://github.com/Awenforever/cursor-butler/releases/tag/v4.6.0 （资产：JadeCursorTray.exe 208,384 B、JadeCursorSetup.exe 151,040 B、JadeCursorCompanion.exe 45,281,280 B、latest.json 1,168 B）；`main` @ `ea0c021`。
+- `cursor-themes` `main` @ `2e0dff1`：`companions.json`；library Release 资产已上传 `companions.json`。
+- NAS tailnet 镜像：更新 `sync.py` 并手动同步 → `latest.json` 4.6.0（`companion_url` 已改写镜像地址，`companion_sha256 f288b9be…`）、`JadeCursorCompanion.exe` 45,281,280 B、`companions.json`；valentines `--check-update` 经镜像返回 `latest=4.6.0 current=4.6.0 newer=False`。
+- valentines 最终态：v4.6.0 已安装（Tray pid 37932，Setup 151,040，Companion 45,281,280）；替身 Enabled=0（默认关闭）、设置 replace/100/auto、自检 17/17 ok；测试任务/cc-test 清理；ustc-wmw 未触碰。
+- CollabCenter：PROJECT `fd80b0b9`、LOG R9q、INDEX last_log 2026-12-26。
+- G3：用户 2026-12-26 拍板「直接公开发布 v4.6.0」（版权说明与致谢已写入 release notes/README/CHANGELOG）。
