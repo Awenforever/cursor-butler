@@ -19,6 +19,7 @@ LOG = "/home/vive/WorkSpace/runtime/cursor-themes-mirror/sync.log"
 MIRROR_BASE = "http://ugreen-nas.taila121a7.ts.net:18082"
 LATEST_URL = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json"
 THEMES_URL = "https://github.com/Awenforever/cursor-themes/releases/download/library/themes.json"
+COMPANIONS_URL = "https://github.com/Awenforever/cursor-themes/releases/download/library/companions.json"
 VERIFY_BASE = "http://127.0.0.1:18090"
 
 BUTLER_DIR = os.path.join(STATIC, "cursor-butler")
@@ -111,6 +112,11 @@ def sync_butler():
         if install_asset(doc[key], os.path.join(BUTLER_DIR, name), doc[sha_key], None, 120):
             changed.append(name)
         mirrored[key] = MIRROR_BASE + "/cursor-butler/" + name
+    if doc.get("companion_url"):
+        cname = basename(doc["companion_url"])
+        if install_asset(doc["companion_url"], os.path.join(BUTLER_DIR, cname), doc.get("companion_sha256", ""), None, 420):
+            changed.append(cname)
+        mirrored["companion_url"] = MIRROR_BASE + "/cursor-butler/" + cname
     want = (json.dumps(mirrored, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     lj = os.path.join(BUTLER_DIR, "latest.json")
     cur = open(lj, "rb").read() if os.path.isfile(lj) else b""
@@ -118,6 +124,8 @@ def sync_butler():
     if json_changed:
         atomic_write(lj, want)
     keep_exe = {basename(mirrored["setup_url"]), basename(mirrored["tray_url"])}
+    if mirrored.get("companion_url"):
+        keep_exe.add(basename(mirrored["companion_url"]))
     for fn in os.listdir(BUTLER_DIR):
         if fn.lower().endswith(".exe") and fn not in keep_exe:
             os.remove(os.path.join(BUTLER_DIR, fn))
@@ -149,6 +157,35 @@ def sync_themes():
     json_changed = cur != want
     if json_changed:
         atomic_write(tj, want)
+    # v4.6.0: companions.json (optional; missing upstream release asset is not fatal)
+    cn = 0
+    try:
+        rawc = fetch(COMPANIONS_URL, 30)
+        docc = json.loads(rawc.decode("utf-8"))
+        comps = docc.get("companions")
+        if isinstance(comps, list):
+            cn = len(comps)
+            mc = dict(docc)
+            mc["companions"] = []
+            for c in comps:
+                one = dict(c)
+                if c.get("zip"):
+                    zname = basename(c["zip"])
+                    keep.add(zname)
+                    if install_asset(c["zip"], os.path.join(DIST_DIR, zname), c.get("sha256", ""), c.get("size"), 300):
+                        changed.append(zname)
+                    one["zip"] = MIRROR_BASE + "/cursor-themes/dist/" + zname
+                if c.get("preview"):
+                    one["preview"] = MIRROR_BASE + "/cursor-themes/dist/" + basename(c["preview"])
+                mc["companions"].append(one)
+            wantc = (json.dumps(mc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            cj = os.path.join(THEMES_DIR, "companions.json")
+            curc = open(cj, "rb").read() if os.path.isfile(cj) else b""
+            if curc != wantc:
+                atomic_write(cj, wantc)
+                json_changed = True
+    except Exception as e:
+        log("companions.json sync skipped: %s: %s" % (type(e).__name__, e))
     os.makedirs(DIST_DIR, exist_ok=True)
     for fn in os.listdir(DIST_DIR):
         if fn.lower().endswith(".zip") and fn not in keep:
@@ -158,7 +195,10 @@ def sync_themes():
 
 
 def verify_local():
-    for rel in ("cursor-butler/latest.json", "cursor-themes/themes.json"):
+    rels = ["cursor-butler/latest.json", "cursor-themes/themes.json"]
+    if os.path.isfile(os.path.join(STATIC, "cursor-themes/companions.json")):
+        rels.append("cursor-themes/companions.json")
+    for rel in rels:
         with urllib.request.urlopen(VERIFY_BASE + "/" + rel, timeout=5) as r:
             body = r.read()
             if r.status != 200:

@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.6.0 (2026-12-26)
+- **光标替身（Companion）**：主窗口新增「鼠标主题 | 光标替身」分段标签；「光标替身」页提供替身列表（内置「猫光标」，单一生效，开关即切换）与精细设置（运行模式：替换光标/跟随光标；大小 50–200%；热点提示：关/自动/常开）及运行状态行；快捷面板新增「光标替身」开关；主题库顶部新增「鼠标主题 | 光标替身」分区（`companions.json` 三路并发）。
+- **迷你原版运行时（JadeCursorCompanion.exe，Rust 单文件）**：内嵌 V8 + tiny-skia 运行原版 cat-cursor 的 138 KB 引擎（CatRig/CatClips/CatController），交互 100% 由原版控制器驱动（追逐/拍击/翻滚/喵叫/拖动/摇晃/睡醒）；实测启动 ~0.15 s、63 fps、WS ~44 MB / 私有 ~28–37 MB（比 WebView2 原版省 ~1/10 内存与 ~2/3 CPU，单进程）。Canvas2D 子集光栅器与原版浏览器逐帧像素对比平均绝对差 0.26/255。命令流采用预分配 Float32Array（零逐帧分配）；sleep 状态隔帧重绘省 CPU。
+- **守护/自检/看门狗协作**：替身 replace 模式持有隐藏光标时（`CompanionHoldsCursor` / 状态文件 `holdsCursor`），守护、`OnSessionEvent`、`ApplySize`、`--self-check` 自动让位（`--self-check` 输出 companion 行并跳过 17 槽校验）；关闭或切换替身 → 替身优雅退出恢复 17 槽主题光标；托盘被强杀 → 替身 owner-pid 监控自动恢复光标并退出；替身崩溃 → 托盘检测并恢复主题光标（自动重启上限 3 次/分钟）；锁屏（LockApp/LogonUI + WTS 会话事件）/安全桌面/全屏前台 → 挂起并恢复光标，解锁/回桌面自动恢复；`--restore` 应急恢复。
+- **配置**：`HKCU\Software\JadeCursor\Companion`（Enabled / Active / Settings\<id>\{Mode,Scale,HotspotHint} / Companions\<id> 登记）；新增 CLI：`--companion-on/off/status/list/setting`。
+- **分发**：`latest.json` 新增可选 `companion_url/companion_sha256`（向后兼容旧字段）；`Net.DoUpgrade`、`Setup --selfupdate/--install/--uninstall` 支持部署/清理 `JadeCursorCompanion.exe`；`tools/nas-mirror/sync.py` 同步替身 exe 与 `companions.json`；`cursor-themes` 新增 `companions.json`（内置 cat-cursor 条目）。
+- 版权：替身引擎来自 cat-cursor（@bitan_builds），仅个人使用；公开分发前需授权或替换。
+
 ## v4.5.2 (2026-12-22)
 - **修复：系统方案「使用中」识别与默认角色回退**。Windows 系统方案（Windows Aero / Aero L / Magnified 等）的注册表串里部分角色为空（如 Aero 的 Crosshair/IBeam），表示该角色用系统默认光标。此前应用时跳过空角色 → 残留上一方案的光标、当前方案判等失败（卡片不显示「使用中」，守护反复判异常）。现在：写入全部 17 角色（空即 `""`）、空角色用 user32 原生资源 `SetSystemCursor` 重置为系统默认、指纹校验与路径判等把「空 == 空」视为相等（自检对空角色显示 `expect=(系统默认)`）。
 - 版本号 4.5.1 → 4.5.2；三套主题包（国风玉兔 v8.8 / 写实 v1.6 / 贴纸 v1.1）随 v4.5.2 重打包（版本号不变，内嵌新 exe）。

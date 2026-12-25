@@ -21,7 +21,7 @@ namespace JadeCursor
     //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
     public static class Net
     {
-        public const string SoftwareVersion = "4.5.2";
+        public const string SoftwareVersion = "4.6.0";
         // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
         public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
         public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
@@ -32,6 +32,9 @@ namespace JadeCursor
         public const string MirrorBase = "http://ugreen-nas.taila121a7.ts.net:18082";
         public const string UpdateUrlMirror = MirrorBase + "/cursor-butler/latest.json";
         public const string ThemesUrlMirror = MirrorBase + "/cursor-themes/themes.json";
+        public const string CompanionsUrl = "https://github.com/Awenforever/cursor-themes/releases/download/library/companions.json";
+        public const string CompanionsUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-themes/main/companions.json";
+        public const string CompanionsUrlMirror = MirrorBase + "/cursor-themes/companions.json";
         public const string UserAgent = "CursorButler/" + SoftwareVersion;
 
         public static Control UiInvoker = null;
@@ -157,6 +160,7 @@ namespace JadeCursor
         public class UpdateInfo
         {
             public string Version = "", Notes = "", SetupUrl = "", SetupSha = "", TrayUrl = "", TraySha = "";
+            public string CompanionUrl = "", CompanionSha = "";
         }
 
         public static UpdateInfo FetchLatest()
@@ -170,6 +174,8 @@ namespace JadeCursor
                 SetupSha = JStr(json, "setup_sha256"),
                 TrayUrl = JStr(json, "tray_url"),
                 TraySha = JStr(json, "tray_sha256"),
+                CompanionUrl = JStr(json, "companion_url"),
+                CompanionSha = JStr(json, "companion_sha256"),
             };
             if (string.IsNullOrEmpty(u.Version)) throw new Exception("latest.json 缺少 version 字段");
             return u;
@@ -219,6 +225,12 @@ namespace JadeCursor
                     Download(u.TrayUrl, tray, 120000);
                     if (!string.IsNullOrEmpty(u.SetupSha) && !Sha256Of(setup).Equals(u.SetupSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorSetup.exe 校验失败（sha256 不符）");
                     if (!string.IsNullOrEmpty(u.TraySha) && !Sha256Of(tray).Equals(u.TraySha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorTray.exe 校验失败（sha256 不符）");
+                    if (!string.IsNullOrEmpty(u.CompanionUrl))
+                    {
+                        string comp = Path.Combine(dir, "JadeCursorCompanion.exe");
+                        Download(u.CompanionUrl, comp, 420000);
+                        if (!string.IsNullOrEmpty(u.CompanionSha) && !Sha256Of(comp).Equals(u.CompanionSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorCompanion.exe 校验失败（sha256 不符）");
+                    }
                     Post(delegate
                     {
                         try
@@ -328,6 +340,125 @@ namespace JadeCursor
             catch (Exception ex) { message = ex.Message; return false; }
             finally { try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { } }
         }
+
+        // ---------- companion store (v4.6.0) ----------
+        public class StoreCompanion
+        {
+            public string Id = "", Name = "", Version = "", Summary = "", Sha256 = "", Zip = "", Preview = "", Engine = "";
+            public long Size = 0;
+        }
+
+        public static List<StoreCompanion> FetchCompanionStore()
+        {
+            string json = FetchFirst("替身库", new[] { CompanionsUrl, CompanionsUrlFallback, CompanionsUrlMirror }, 15000);
+            var res = new List<StoreCompanion>();
+            int start = json.IndexOf("\"companions\"", StringComparison.Ordinal);
+            if (start < 0) return res;
+            int lb = json.IndexOf('[', start), rb = json.IndexOf(']', lb);
+            if (lb < 0 || rb < 0) return res;
+            string body = json.Substring(lb, rb - lb + 1);
+            foreach (Match m in Regex.Matches(body, "\\{[^{}]*\\}"))
+            {
+                string o = m.Value;
+                var c = new StoreCompanion
+                {
+                    Id = JStr(o, "id"), Name = JStr(o, "name"), Version = JStr(o, "version"),
+                    Summary = JStr(o, "summary"), Sha256 = JStr(o, "sha256"), Zip = JStr(o, "zip"),
+                    Preview = JStr(o, "preview"), Engine = JStr(o, "engine"), Size = JNum(o, "size")
+                };
+                if (c.Id.Length == 0) continue;
+                res.Add(c);
+            }
+            return res;
+        }
+
+        public static string InstalledCompanionVersion(StoreCompanion e)
+        {
+            try
+            {
+                foreach (var c in Companion.List())
+                    if (string.Equals(c.Id, e.Id, StringComparison.OrdinalIgnoreCase)) return c.Version ?? "";
+            }
+            catch { }
+            return null;
+        }
+
+        static void SafeExtractZip(string zip, string dest, int maxFiles, long maxTotal)
+        {
+            string fullDest = Path.GetFullPath(dest);
+            if (!fullDest.EndsWith(Path.DirectorySeparatorChar.ToString())) fullDest += Path.DirectorySeparatorChar;
+            Directory.CreateDirectory(fullDest);
+            int files = 0; long total = 0;
+            using (var za = ZipFile.OpenRead(zip))
+            {
+                foreach (var en in za.Entries)
+                {
+                    string name = (en.FullName ?? "").Replace('\\', '/');
+                    if (name.Length == 0) continue;
+                    if (name.StartsWith("/") || name.Contains("..") || name.Contains(":")) throw new Exception("压缩包包含不安全的路径：" + name);
+                    string outPath = Path.GetFullPath(Path.Combine(fullDest, name.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!outPath.StartsWith(fullDest, StringComparison.OrdinalIgnoreCase)) throw new Exception("压缩包路径越界：" + name);
+                    if (name.EndsWith("/")) { Directory.CreateDirectory(outPath); continue; }
+                    files++; if (files > maxFiles) throw new Exception("压缩包文件数超限");
+                    total += en.Length; if (total > maxTotal) throw new Exception("压缩包体积超限");
+                    Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+                    en.ExtractToFile(outPath, true);
+                }
+            }
+        }
+
+        public static bool InstallCompanion(StoreCompanion e, out string message)
+        {
+            message = "";
+            string work = Path.Combine(Path.GetTempPath(), "JadeCursorCompanionInstall_" + e.Id);
+            try
+            {
+                if (e.Id.Length == 0 || e.Zip.Length == 0) { message = "缺少安装包地址"; return false; }
+                if (string.Equals(e.Id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase)) { message = "内置替身无需安装"; return false; }
+                try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { }
+                Directory.CreateDirectory(work);
+                string zip = Path.Combine(work, "companion.zip");
+                Download(e.Zip, zip, 900000);
+                if (!string.IsNullOrEmpty(e.Sha256) && !Sha256Of(zip).Equals(e.Sha256, StringComparison.OrdinalIgnoreCase)) { message = "安装包 sha256 校验失败"; return false; }
+                string ext = Path.Combine(work, "x");
+                SafeExtractZip(zip, ext, 2048, 256L * 1024 * 1024);
+                string manifest = null;
+                try { foreach (var f in Directory.GetFiles(ext, "companion.json", SearchOption.AllDirectories)) { manifest = f; break; } } catch { }
+                if (manifest == null) { message = "压缩包里没找到 companion.json"; return false; }
+                string mdir = Path.GetDirectoryName(manifest);
+                string mtext = File.ReadAllText(manifest, Encoding.UTF8);
+                string mid = JStr(mtext, "id"), mname = JStr(mtext, "name"), mver = JStr(mtext, "version"), msum = JStr(mtext, "summary"), meng = JStr(mtext, "engine");
+                if (!string.Equals(mid, e.Id, StringComparison.OrdinalIgnoreCase)) { message = "companion.json 的 id 与商店不一致"; return false; }
+                if (mname.Length == 0) mname = e.Name;
+                if (mver.Length == 0) mver = e.Version;
+                if (msum.Length == 0) msum = e.Summary;
+                if (meng.Length == 0) meng = e.Engine;
+                string lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string root = Path.Combine(lad, "JadeCursor", "Companions", e.Id);
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+                Directory.CreateDirectory(root);
+                foreach (var f in Directory.GetFiles(mdir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = f.Substring(mdir.Length).TrimStart('\\', '/');
+                    string dst = Path.Combine(root, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                    File.Copy(f, dst, true);
+                }
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\JadeCursor\Companions\" + e.Id))
+                {
+                    k.SetValue("Name", mname, Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("Version", mver, Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("Summary", msum, Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("Engine", meng.Length > 0 ? meng : "js-original", Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("Root", root, Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("Builtin", 0, Microsoft.Win32.RegistryValueKind.DWord);
+                }
+                message = "已安装 " + mname + " v" + mver;
+                return true;
+            }
+            catch (Exception ex) { message = ex.Message; return false; }
+            finally { try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { } }
+        }
     }
 
     // ======================= Online theme store window =======================
@@ -335,7 +466,10 @@ namespace JadeCursor
     {
         static ThemeStoreForm current;
         readonly int DW = 720, DH = 540;
+        int mode = 0; // 0 = themes, 1 = companions
+        GlassSegmented tabs;
         List<Net.StoreTheme> items = new List<Net.StoreTheme>();
+        List<Net.StoreCompanion> compItems = new List<Net.StoreCompanion>();
         string status = "正在连接主题库…";
         bool loading = true, busy = false;
         int hover = -1;
@@ -359,23 +493,42 @@ namespace JadeCursor
             corner = 20;
             ClientSize = new Size(Ui.Pi(DW), Ui.Pi(DH));
             MinimumSize = ClientSize; MaximumSize = ClientSize;
+            tabs = new GlassSegmented();
+            tabs.Items = new string[] { "鼠标主题", "光标替身" };
+            tabs.Bounds = Ui.Ri(140, 13, 200, 30);
+            tabs.SelectedChanged += delegate
+            {
+                int m = tabs.SelectedIndex;
+                if (m != mode)
+                {
+                    mode = m;
+                    Reload();
+                }
+            };
+            Controls.Add(tabs);
             Reload();
         }
 
         public void Reload()
         {
             if (busy) return;
-            loading = true; status = "正在连接主题库…"; items = new List<Net.StoreTheme>(); hover = -1; hoverBtnAction = -1; hoverBtnRow = -1;
+            int m = mode;
+            loading = true; hover = -1; hoverBtnAction = -1; hoverBtnRow = -1;
+            status = m == 0 ? "正在连接主题库…" : "正在连接替身库…";
+            if (m == 0) items = new List<Net.StoreTheme>(); else compItems = new List<Net.StoreCompanion>();
             Invalidate();
             ThreadPool.QueueUserWorkItem(delegate
             {
-                List<Net.StoreTheme> got = null; string err = null;
-                try { got = Net.FetchThemeStore(); } catch (Exception ex) { err = ex.Message; }
+                List<Net.StoreTheme> gotT = null; List<Net.StoreCompanion> gotC = null; string err = null;
+                try { if (m == 0) gotT = Net.FetchThemeStore(); else gotC = Net.FetchCompanionStore(); }
+                catch (Exception ex) { err = ex.Message; }
                 Net.Post(delegate
                 {
+                    if (mode != m) return;
                     loading = false;
-                    if (err != null) { status = "加载失败：" + err; items = new List<Net.StoreTheme>(); }
-                    else { items = got ?? new List<Net.StoreTheme>(); status = "共 " + items.Count + " 套主题"; }
+                    if (err != null) { status = "加载失败：" + err; if (m == 0) items = new List<Net.StoreTheme>(); else compItems = new List<Net.StoreCompanion>(); }
+                    else if (m == 0) { items = gotT ?? new List<Net.StoreTheme>(); status = "共 " + items.Count + " 套主题"; }
+                    else { compItems = gotC ?? new List<Net.StoreCompanion>(); status = "共 " + compItems.Count + " 个替身"; }
                     Invalidate();
                 });
             });
@@ -435,9 +588,44 @@ namespace JadeCursor
             ThemeDetailForm.ShowStoreTheme(e, paths, inst, active);
         }
 
+        void InstallCompanion(Net.StoreCompanion e)
+        {
+            if (busy || loading) return;
+            busy = true; status = "正在安装 " + e.Name + " v" + e.Version + " …";
+            Invalidate();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string msg; bool ok = Net.InstallCompanion(e, out msg);
+                Net.Post(delegate
+                {
+                    busy = false;
+                    status = (ok ? "✔ " : "✘ ") + msg;
+                    try { Program.NotifyCompanionChanged(); } catch { }
+                    Invalidate();
+                });
+            });
+        }
+
+        void RemoveCompanion(Net.StoreCompanion e)
+        {
+            if (busy) return;
+            if (!GlassDialog.Confirm(this, "移除「" + e.Name + "」？")) return;
+            bool ok = Program.UiCompanionRemove(e.Id);
+            status = ok ? ("✔ 已移除：" + e.Name) : ("✘ 移除失败：" + e.Name);
+            Invalidate();
+        }
+
+        void OpenCompanionDetail(Net.StoreCompanion e)
+        {
+            string info = e.Name + "  v" + e.Version + "\n\n" + (e.Summary ?? "") + "\n\n引擎：" + (e.Engine ?? "js-original");
+            if (e.Size > 0) info += "\n大小：" + (e.Size / 1048576.0).ToString("0.0") + " MB";
+            GlassDialog.Info(info);
+        }
+
         RectangleF RowRect(int i) { return Ui.R(24, 112 + i * 84, DW - 48, 74); }
 
-        public class RowBtn { public string Label; public int Action; public int Style; public RectangleF Rect; }  // Action 0=install/update 1=apply 2=remove; Style 0 primary 1 ghost 2 danger
+        public class RowBtn { public string Label; public int Action; public int Style; public RectangleF Rect; }
+
         List<RowBtn> ButtonsFor(int i)
         {
             var res = new List<RowBtn>();
@@ -459,13 +647,40 @@ namespace JadeCursor
             return res;
         }
 
+        CompanionEntry FindCompEntry(string id)
+        {
+            try { foreach (var c in Companion.List()) if (string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase)) return c; } catch { }
+            return null;
+        }
+
+        List<RowBtn> ButtonsForCompanion(int i)
+        {
+            var res = new List<RowBtn>();
+            if (i < 0 || i >= compItems.Count) return res;
+            var c = compItems[i];
+            var ent = FindCompEntry(c.Id);
+            bool builtin = (ent != null && ent.Builtin) || string.Equals(c.Id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
+            if (builtin) return res;
+            bool installed = ent != null;
+            bool hasNew = installed && Net.CompareVersion(c.Version, ent.Version ?? "") > 0;
+            float right = DW - 24 - 12, y = 112 + i * 84 + 24, w = 58, h = 28, gap = 8;
+            float x = right;
+            if (!installed) { x -= w; res.Add(new RowBtn { Label = "安装", Action = 0, Style = 0, Rect = Ui.R(x, y, w, h) }); }
+            else
+            {
+                if (hasNew) { x -= w; res.Add(new RowBtn { Label = "更新", Action = 0, Style = 0, Rect = Ui.R(x, y, w, h) }); x -= gap; }
+                x -= w; res.Add(new RowBtn { Label = "移除", Action = 2, Style = 2, Rect = Ui.R(x, y, w, h) });
+            }
+            return res;
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             PaintGlass(e.Graphics);
             var g = e.Graphics;
             var ic = TrayUiState.AppIcon();
             if (ic != null) g.DrawImage(ic, Ui.R(24, 16, 24, 24));
-            Ui.Text(g, "主题库", Ui.F(14f, true), Color.White, Ui.R(56, 12, 200, 32), StringAlignment.Near);
+            Ui.Text(g, "主题库", Ui.F(14f, true), Color.White, Ui.R(56, 12, 86, 32), StringAlignment.Near);
 
             xClose = DW - 46; yClose = 16;
             var cr = Ui.R(xClose, yClose, 26, 26);
@@ -478,14 +693,20 @@ namespace JadeCursor
             }
 
             Ui.Text(g, status, Ui.F(8.2f, false), busy ? Ui.Amber : Ui.TextMid, Ui.R(24, 68, DW - 48, 20), StringAlignment.Near);
+            if (mode == 0) PaintThemes(g); else PaintCompanions(g);
+        }
 
+        void PaintThemes(Graphics g)
+        {
             if (loading)
             {
                 Ui.Text(g, "正在加载主题列表…", Ui.F(10f, true), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
+                return;
             }
-            else if (items.Count == 0)
+            if (items.Count == 0)
             {
                 Ui.Text(g, "暂时没有可显示的主题（可点右上角 × 关闭后重试）", Ui.F(9f, false), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
+                return;
             }
             for (int i = 0; i < items.Count; i++)
             {
@@ -525,18 +746,85 @@ namespace JadeCursor
             }
         }
 
+        void PaintCompanions(Graphics g)
+        {
+            if (loading)
+            {
+                Ui.Text(g, "正在加载替身列表…", Ui.F(10f, true), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
+                return;
+            }
+            if (compItems.Count == 0)
+            {
+                Ui.Text(g, "暂时没有可显示的替身", Ui.F(9f, false), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
+                return;
+            }
+            for (int i = 0; i < compItems.Count; i++)
+            {
+                var c = compItems[i];
+                var r = RowRect(i);
+                bool hov = (hover == i);
+                Ui.Glass(g, r, Ui.P(14), 16, hov, false);
+                Ui.Text(g, c.Name, Ui.F(10.5f, true), Color.White, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 8, 340, 22), StringAlignment.Near);
+                var ent = FindCompEntry(c.Id);
+                bool builtin = (ent != null && ent.Builtin) || string.Equals(c.Id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
+                bool installed = ent != null;
+                bool hasNew = installed && Net.CompareVersion(c.Version, ent.Version ?? "") > 0;
+                float chipX = r.X / Ui.S + 16 + Ui.Measure(g, c.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
+                if (builtin)
+                    Ui.Chip(g, "内置", Ui.F(7.5f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                else if (installed)
+                    Ui.Chip(g, hasNew ? ("已装 v" + ent.Version + " · 可更新") : ("已装 v" + ent.Version), Ui.F(7.5f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                Ui.Text(g, c.Summary ?? "", Ui.F(8.2f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 33, r.Width / Ui.S - 220, 18), StringAlignment.Near);
+                Ui.Text(g, "v" + c.Version + (c.Size > 0 ? " · " + (c.Size / 1048576.0).ToString("0.0") + " MB" : ""), Ui.F(8f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 52, r.Width / Ui.S - 220, 16), StringAlignment.Near);
+                foreach (var b in ButtonsForCompanion(i))
+                {
+                    bool bh = (hoverBtnRow == i && hoverBtnAction == b.Action);
+                    if (b.Style == 0)
+                    {
+                        Ui.FillRound(g, b.Rect, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), Ui.P(10));
+                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Ui.AccentText, b.Rect, StringAlignment.Center);
+                    }
+                    else if (b.Style == 2)
+                    {
+                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(170, 248, 113, 113), Ui.P(10));
+                        Ui.Text(g, b.Label, Ui.F(8.6f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
+                    }
+                    else
+                    {
+                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(40, 255, 255, 255), Ui.P(10));
+                        Ui.StrokeRound(g, b.Rect, Color.FromArgb(90, 255, 255, 255), Ui.P(10), Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Color.FromArgb(235, 240, 246, 250), b.Rect, StringAlignment.Center);
+                    }
+                }
+            }
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
             int nh = -1, na = -1, nr = -1, nc = -1;
             if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) nc = 1;
-            for (int i = 0; i < items.Count; i++)
+            if (mode == 0)
             {
-                if (!RowRect(i).Contains(e.Location)) continue;
-                nh = i;
-                foreach (var b in ButtonsFor(i))
-                    if (b.Rect.Contains(e.Location)) { na = b.Action; nr = i; break; }
-                break;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (!RowRect(i).Contains(e.Location)) continue;
+                    nh = i;
+                    foreach (var b in ButtonsFor(i))
+                        if (b.Rect.Contains(e.Location)) { na = b.Action; nr = i; break; }
+                    break;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < compItems.Count; i++)
+                {
+                    if (!RowRect(i).Contains(e.Location)) continue;
+                    nh = i;
+                    foreach (var b in ButtonsForCompanion(i))
+                        if (b.Rect.Contains(e.Location)) { na = b.Action; nr = i; break; }
+                    break;
+                }
             }
             if (nh != hover || na != hoverBtnAction || nr != hoverBtnRow || nc != hoverClose) { hover = nh; hoverBtnAction = na; hoverBtnRow = nr; hoverClose = nc; Invalidate(); }
         }
@@ -548,20 +836,40 @@ namespace JadeCursor
             if (e.Button != MouseButtons.Left) return;
             if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) { Hide(); return; }
             if (e.Y < Ui.P(60)) { BeginDrag(); return; }
-            for (int i = 0; i < items.Count; i++)
+            if (mode == 0)
             {
-                if (!RowRect(i).Contains(e.Location)) continue;
-                foreach (var b in ButtonsFor(i))
+                for (int i = 0; i < items.Count; i++)
                 {
-                    if (!b.Rect.Contains(e.Location)) continue;
-                    if (busy || loading) return;
-                    if (b.Action == 0) Install(items[i]);
-                    else if (b.Action == 1) ApplyTheme(items[i]);
-                    else if (b.Action == 2) RemoveTheme(items[i]);
+                    if (!RowRect(i).Contains(e.Location)) continue;
+                    foreach (var b in ButtonsFor(i))
+                    {
+                        if (!b.Rect.Contains(e.Location)) continue;
+                        if (busy || loading) return;
+                        if (b.Action == 0) Install(items[i]);
+                        else if (b.Action == 1) ApplyTheme(items[i]);
+                        else if (b.Action == 2) RemoveTheme(items[i]);
+                        return;
+                    }
+                    OpenDetail(items[i]);
                     return;
                 }
-                OpenDetail(items[i]);
-                return;
+            }
+            else
+            {
+                for (int i = 0; i < compItems.Count; i++)
+                {
+                    if (!RowRect(i).Contains(e.Location)) continue;
+                    foreach (var b in ButtonsForCompanion(i))
+                    {
+                        if (!b.Rect.Contains(e.Location)) continue;
+                        if (busy || loading) return;
+                        if (b.Action == 0) InstallCompanion(compItems[i]);
+                        else if (b.Action == 2) RemoveCompanion(compItems[i]);
+                        return;
+                    }
+                    OpenCompanionDetail(compItems[i]);
+                    return;
+                }
             }
         }
     }

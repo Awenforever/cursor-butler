@@ -1,0 +1,557 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+using JadeUi;
+using Microsoft.Win32;
+
+namespace JadeCursor
+{
+    public class CompanionEntry
+    {
+        public string Id, Name, Version, Summary, Engine, Root;
+        public bool Builtin, Installed;
+    }
+
+    public class CompanionSettings
+    {
+        public string Mode = "replace";
+        public int Scale = 100;
+        public string Hint = "auto";
+    }
+
+    public class CompanionStatus
+    {
+        public bool Running;
+        public int Pid;
+        public string Mode = "", Hint = "", State = "";
+        public int Scale = 100;
+        public bool HoldsCursor, Suspended;
+        public double Fps = 0, WsMB = 0;
+        public long Frames = 0, UptimeMs = 0;
+        public DateTime Updated = DateTime.MinValue;
+
+        public static CompanionStatus Read(string path)
+        {
+            var st = new CompanionStatus();
+            try
+            {
+                if (!File.Exists(path)) return st;
+                st.Updated = File.GetLastWriteTimeUtc(path);
+                foreach (var raw in File.ReadAllLines(path))
+                {
+                    int eq = raw.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = raw.Substring(0, eq).Trim(), v = raw.Substring(eq + 1).Trim();
+                    switch (k)
+                    {
+                        case "pid": int.TryParse(v, out st.Pid); break;
+                        case "mode": st.Mode = v; break;
+                        case "hint": st.Hint = v; break;
+                        case "state": st.State = v; break;
+                        case "scale": int.TryParse(v, out st.Scale); break;
+                        case "holdsCursor": st.HoldsCursor = v == "1"; break;
+                        case "suspended": st.Suspended = v == "1"; break;
+                        case "fps": double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out st.Fps); break;
+                        case "wsMB": double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out st.WsMB); break;
+                        case "frames": long.TryParse(v, out st.Frames); break;
+                        case "uptimeMs": long.TryParse(v, out st.UptimeMs); break;
+                    }
+                }
+            }
+            catch { }
+            return st;
+        }
+    }
+
+    // Companion (光标替身) service: config, companion list, helper process supervision, guard cooperation.
+    public static class Companion
+    {
+        public const string BuiltinId = "cat-cursor";
+        public const string BuiltinName = "猫光标";
+        public const string BuiltinVersion = "1.0.0";
+        public const string BuiltinSummary = "从网页里跳出来的黑猫 · 原版引擎，追着你的鼠标玩";
+        static Process proc;
+        static string runningId;
+        static bool stopping;
+        static int crashCount;
+        static DateTime crashWindowStart = DateTime.MinValue;
+
+        static string CompReg { get { return @"Software\JadeCursor\Companion"; } }
+        public static string HelperExe { get { return Path.Combine(Program.AppDir, "JadeCursorCompanion.exe"); } }
+        public static string StatusFile { get { return Path.Combine(Program.AppDir, "companion-status.txt"); } }
+        public static string LogFile { get { return Path.Combine(Program.AppDir, "companion.log"); } }
+        public static string TrayLogFile { get { return Path.Combine(Program.AppDir, "companion-tray.log"); } }
+        public static bool HelperAvailable { get { return File.Exists(HelperExe); } }
+
+        static void Log(string s)
+        {
+            try { File.AppendAllText(TrayLogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff ") + s + "\r\n", new UTF8Encoding(false)); } catch { }
+        }
+
+        public static bool Enabled
+        {
+            get
+            {
+                try { using (var k = Registry.CurrentUser.OpenSubKey(CompReg)) { object v = k != null ? k.GetValue("Enabled") : null; return v != null && Convert.ToInt32(v) != 0; } }
+                catch { return false; }
+            }
+        }
+        public static void WriteEnabled(bool on)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(CompReg)) k.SetValue("Enabled", on ? 1 : 0, RegistryValueKind.DWord);
+        }
+        public static string ReadActiveRaw()
+        {
+            try { using (var k = Registry.CurrentUser.OpenSubKey(CompReg)) { return (k != null ? k.GetValue("Active") as string : null) ?? ""; } }
+            catch { return ""; }
+        }
+        public static string ActiveId { get { string a = ReadActiveRaw(); return a.Length > 0 ? a : BuiltinId; } }
+        public static void WriteActive(string id)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(CompReg)) k.SetValue("Active", id ?? "", RegistryValueKind.String);
+        }
+
+        public static CompanionSettings ReadSettings(string id)
+        {
+            var s = new CompanionSettings();
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(CompReg + @"\Settings\" + id))
+                {
+                    if (k != null)
+                    {
+                        string m = (k.GetValue("Mode") as string ?? "").ToLowerInvariant();
+                        if (m == "replace" || m == "follow") s.Mode = m;
+                        object sc = k.GetValue("Scale");
+                        if (sc != null) { int v = Convert.ToInt32(sc); if (v >= 50 && v <= 200) s.Scale = v; }
+                        string h = (k.GetValue("HotspotHint") as string ?? "").ToLowerInvariant();
+                        if (h == "off" || h == "auto" || h == "always") s.Hint = h;
+                    }
+                }
+            }
+            catch { }
+            return s;
+        }
+        public static void SaveSettings(string id, CompanionSettings s)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(CompReg + @"\Settings\" + id))
+            {
+                k.SetValue("Mode", s.Mode == "follow" ? "follow" : "replace", RegistryValueKind.String);
+                k.SetValue("Scale", Math.Max(50, Math.Min(200, s.Scale)), RegistryValueKind.DWord);
+                k.SetValue("HotspotHint", (s.Hint == "off" || s.Hint == "always") ? s.Hint : "auto", RegistryValueKind.String);
+            }
+        }
+
+        public static void EnsureBuiltinRegistered()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(@"Software\JadeCursor\Companions\" + BuiltinId))
+                {
+                    k.SetValue("Name", BuiltinName, RegistryValueKind.String);
+                    k.SetValue("Version", BuiltinVersion, RegistryValueKind.String);
+                    k.SetValue("Summary", BuiltinSummary, RegistryValueKind.String);
+                    k.SetValue("Engine", "js-original", RegistryValueKind.String);
+                    k.SetValue("Builtin", 1, RegistryValueKind.DWord);
+                }
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companions\" + BuiltinId))
+                {
+                    // keep builtin name/summary fresh, preserve version (may be updated by store)
+                    if (k != null)
+                    {
+                        try { k.SetValue("Name", BuiltinName, RegistryValueKind.String); k.SetValue("Summary", BuiltinSummary, RegistryValueKind.String); } catch { }
+                    }
+                }
+                using (var k = Registry.CurrentUser.OpenSubKey(CompReg + @"\Settings\" + BuiltinId))
+                {
+                    if (k == null) SaveSettings(BuiltinId, new CompanionSettings());
+                }
+            }
+            catch { }
+        }
+
+        public static List<CompanionEntry> List()
+        {
+            var res = new List<CompanionEntry>();
+            var builtin = new CompanionEntry { Id = BuiltinId, Name = BuiltinName, Version = BuiltinVersion, Summary = BuiltinSummary, Engine = "js-original", Builtin = true, Installed = true, Root = "" };
+            try
+            {
+                using (var bk = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companions\" + BuiltinId))
+                {
+                    if (bk != null)
+                    {
+                        string v = bk.GetValue("Version") as string;
+                        if (!string.IsNullOrEmpty(v)) builtin.Version = v;
+                        string nm = bk.GetValue("Name") as string;
+                        if (!string.IsNullOrEmpty(nm)) builtin.Name = nm;
+                        string sm = bk.GetValue("Summary") as string;
+                        if (!string.IsNullOrEmpty(sm)) builtin.Summary = sm;
+                    }
+                }
+            }
+            catch { }
+            res.Add(builtin);
+            try
+            {
+                using (var root = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companions"))
+                {
+                    if (root != null)
+                    {
+                        foreach (var id in root.GetSubKeyNames())
+                        {
+                            if (string.Equals(id, BuiltinId, StringComparison.OrdinalIgnoreCase)) continue;
+                            using (var k = root.OpenSubKey(id))
+                            {
+                                if (k == null) continue;
+                                res.Add(new CompanionEntry
+                                {
+                                    Id = id,
+                                    Name = (k.GetValue("Name") as string) ?? id,
+                                    Version = (k.GetValue("Version") as string) ?? "1.0.0",
+                                    Summary = (k.GetValue("Summary") as string) ?? "",
+                                    Engine = (k.GetValue("Engine") as string) ?? "js-original",
+                                    Builtin = false, Installed = true,
+                                    Root = (k.GetValue("Root") as string) ?? ""
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return res;
+        }
+
+        public static CompanionEntry Find(string id)
+        {
+            foreach (var e in List()) if (string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase)) return e;
+            return null;
+        }
+
+        public static bool IsRunning { get { try { return proc != null && !proc.HasExited; } catch { return false; } } }
+
+        public static CompanionStatus ReadStatus()
+        {
+            var st = CompanionStatus.Read(StatusFile);
+            try
+            {
+                bool alive = IsRunning;
+                bool fresh = st.Updated != DateTime.MinValue && (DateTime.UtcNow - st.Updated).TotalSeconds < 4.0;
+                if (!alive && st.Pid > 0 && fresh)
+                {
+                    try { var hp = Process.GetProcessById(st.Pid); alive = !hp.HasExited; } catch { }
+                }
+                st.Running = alive && fresh;
+            }
+            catch { }
+            return st;
+        }
+
+        // True while the helper is running in replace mode and (assumed to be) holding hidden cursors.
+        // GuardTick / OnSessionEvent / ApplySize skip cursor re-application while this is true.
+        public static bool HoldsCursor
+        {
+            get
+            {
+                try
+                {
+                    if (!Enabled) return false;
+                    string id = ActiveId;
+                    // Works across processes: prefer the helper's fresh status file; fall back to local process handle.
+                    var st = CompanionStatus.Read(StatusFile);
+                    bool fresh = st.Updated != DateTime.MinValue && (DateTime.UtcNow - st.Updated).TotalSeconds < 4.0;
+                    bool alive = IsRunning;
+                    if (!alive && st.Pid > 0)
+                    {
+                        try { var hp = Process.GetProcessById(st.Pid); alive = !hp.HasExited; } catch { }
+                    }
+                    if (!alive) return false;
+                    if (fresh && st.HoldsCursor) return true;
+                    if (!fresh && IsRunning)
+                    {
+                        if (string.Equals(id, BuiltinId, StringComparison.OrdinalIgnoreCase) || string.Equals(id, runningId, StringComparison.OrdinalIgnoreCase))
+                            return ReadSettings(runningId ?? id).Mode == "replace";
+                    }
+                    return false;
+                }
+                catch { return false; }
+            }
+        }
+
+        public static void Boot()
+        {
+            EnsureBuiltinRegistered();
+            try
+            {
+                if (Enabled) StartActive();
+            }
+            catch (Exception ex) { Log("boot err " + ex.Message); }
+        }
+
+        public static bool StartActive()
+        {
+            string id = ActiveId;
+            if (IsRunning)
+            {
+                if (string.Equals(runningId, id, StringComparison.OrdinalIgnoreCase)) return true;
+                StopHelper(true);
+            }
+            if (!HelperAvailable) { Log("helper missing: " + HelperExe); return false; }
+            try
+            {
+                try { if (File.Exists(StatusFile)) File.Delete(StatusFile); } catch { }
+                string args = "--reg-id " + id + " --watch-reg --owner-pid " + Process.GetCurrentProcess().Id + " --status \"" + StatusFile + "\" --log \"" + LogFile + "\"";
+                var psi = new ProcessStartInfo { FileName = HelperExe, Arguments = args, WorkingDirectory = Program.AppDir, UseShellExecute = false, CreateNoWindow = true };
+                stopping = false;
+                var p = Process.Start(psi);
+                if (p == null) return false;
+                proc = p;
+                runningId = id;
+                try
+                {
+                    p.EnableRaisingEvents = true;
+                    p.Exited += delegate { OnHelperExited(p); };
+                }
+                catch { }
+                Log("helper started id=" + id + " pid=" + p.Id);
+                return true;
+            }
+            catch (Exception ex) { Log("start err " + ex.Message); return false; }
+        }
+
+        public static void StopHelper(bool restoreCursors)
+        {
+            var p = proc;
+            proc = null;
+            runningId = null;
+            if (p == null) return;
+            stopping = true;
+            try
+            {
+                if (!p.WaitForExit(2200))
+                {
+                    try { p.Kill(); } catch { }
+                    try { p.WaitForExit(800); } catch { }
+                }
+            }
+            catch { }
+            stopping = false;
+            Log("helper stopped");
+            if (restoreCursors)
+            {
+                try { Program.ApplyDesired(); } catch { }
+            }
+        }
+
+        static void OnHelperExited(Process p)
+        {
+            if (proc != p) return;
+            bool byUs = stopping;
+            proc = null;
+            runningId = null;
+            if (byUs) return;
+            Net.Post(delegate
+            {
+                try
+                {
+                    Log("helper exited unexpectedly");
+                    if (Enabled)
+                    {
+                        try { Program.ApplyDesired(); } catch { }
+                        DateTime now = DateTime.UtcNow;
+                        if ((now - crashWindowStart).TotalSeconds > 60) { crashWindowStart = now; crashCount = 0; }
+                        crashCount++;
+                        if (crashCount <= 3)
+                        {
+                            var t = new System.Windows.Forms.Timer();
+                            t.Interval = 1200;
+                            t.Tick += delegate
+                            {
+                                t.Stop(); t.Dispose();
+                                if (Enabled && !IsRunning) StartActive();
+                                try { Program.NotifyCompanionChanged(); } catch { }
+                            };
+                            t.Start();
+                        }
+                    }
+                }
+                catch { }
+                try { Program.NotifyCompanionChanged(); } catch { }
+            });
+        }
+
+        // Enable/disable companion. When disabling, helper notices registry Enabled=0 and exits gracefully
+        // (restoring cursors itself); fallback kills + re-applies theme cursor.
+        public static void SetEnabled(bool on)
+        {
+            if (on)
+            {
+                WriteEnabled(true);
+                if (ReadActiveRaw().Length == 0) WriteActive(BuiltinId);
+                StartActive();
+            }
+            else
+            {
+                WriteEnabled(false);
+                if (IsRunning) StopHelper(true);
+            }
+        }
+
+        // Single-active switching: selecting a companion enables it and replaces any other running one.
+        public static void SetActive(string id)
+        {
+            if (id == null || id.Length == 0) id = BuiltinId;
+            WriteActive(id);
+            WriteEnabled(true);
+            if (IsRunning && string.Equals(runningId, id, StringComparison.OrdinalIgnoreCase)) return;
+            if (IsRunning) StopHelper(true);
+            StartActive();
+        }
+
+        public static bool Remove(string id)
+        {
+            if (string.IsNullOrEmpty(id) || string.Equals(id, BuiltinId, StringComparison.OrdinalIgnoreCase)) return false;
+            try
+            {
+                string rt = null;
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companions\" + id)) { if (k != null) rt = k.GetValue("Root") as string; }
+                if (IsRunning && string.Equals(runningId, id, StringComparison.OrdinalIgnoreCase)) { WriteEnabled(false); StopHelper(true); }
+                if (string.Equals(ActiveId, id, StringComparison.OrdinalIgnoreCase)) { WriteEnabled(false); WriteActive(""); }
+                try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\JadeCursor\Companions\" + id, false); } catch { }
+                try { Registry.CurrentUser.DeleteSubKeyTree(CompReg + @"\Settings\" + id, false); } catch { }
+                if (!string.IsNullOrEmpty(rt) && Directory.Exists(rt)) Directory.Delete(rt, true);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static string StatusLine()
+        {
+            if (!Enabled) return "已关闭";
+            if (!HelperAvailable) return "未找到引擎";
+            var st = ReadStatus();
+            if (!st.Running) return "未运行";
+            string s = "运行中";
+            if (st.Mode.Length > 0) s += " · " + (st.Mode == "replace" ? "替换光标" : "跟随光标");
+            if (st.State.Length > 0) s += " · " + st.State;
+            if (st.Suspended) s += " · 已挂起";
+            if (st.Fps > 0) s += " · " + st.Fps.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " fps";
+            if (st.WsMB > 0) s += " · " + st.WsMB.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+            return s;
+        }
+    }
+
+    // Companion list control for the MainForm companion tab (rows with badge, summary, single-active switch).
+    public class CompanionList : Control
+    {
+        public class Item
+        {
+            public CompanionEntry Entry;
+            public bool On;
+            public string StateText;
+        }
+        List<Item> items = new List<Item>();
+        public int SelectedIndex = 0;
+        int hover = -1, hoverKind = 0; // kind 1 = toggle
+        public event Action<int> ToggleRequested;
+        public event Action<int> SelectRequested;
+        const int RowH = 64, Gap = 10;
+
+        public CompanionList()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+            Cursor = CursorThemed.Hand;
+            TabStop = false;
+        }
+        public List<Item> ItemsSnapshot() { return new List<Item>(items); }
+        public void SetItems(List<Item> list, int sel)
+        {
+            items = list ?? new List<Item>();
+            if (sel >= 0 && sel < items.Count) SelectedIndex = sel;
+            if (SelectedIndex < 0 || SelectedIndex >= items.Count) SelectedIndex = 0;
+            Invalidate();
+        }
+        RectangleF RowRect(int i) { return new RectangleF(Ui.P(10), Ui.P(8 + i * (RowH + Gap)), Width - Ui.P(20), Ui.P(RowH)); }
+        RectangleF ToggleRect(int i)
+        {
+            var r = RowRect(i);
+            float sw = Ui.P(46), sh = Ui.P(24);
+            return new RectangleF(r.Right - sw - Ui.P(16), r.Y + (r.Height - sh) / 2f, sw, sh);
+        }
+        int RowAt(int x, int y)
+        {
+            for (int i = 0; i < items.Count; i++) if (RowRect(i).Contains(x, y)) return i;
+            return -1;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int nh = RowAt(e.X, e.Y), nk = 0;
+            if (nh >= 0 && ToggleRect(nh).Contains(e.Location)) nk = 1;
+            if (nh != hover || nk != hoverKind) { hover = nh; hoverKind = nk; Invalidate(); }
+        }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverKind = 0; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+            int i = RowAt(e.X, e.Y);
+            if (i < 0) return;
+            if (ToggleRect(i).Contains(e.Location))
+            {
+                if (ToggleRequested != null) ToggleRequested(i);
+            }
+            else
+            {
+                SelectedIndex = i;
+                Invalidate();
+                if (SelectRequested != null) SelectRequested(i);
+            }
+        }
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.SetupGfx(g);
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                var r = RowRect(i);
+                bool sel = (i == SelectedIndex), hov = (hover == i);
+                Ui.Glass(g, r, Ui.P(14), 16, hov || sel, false);
+                if (sel) Ui.StrokeRound(g, r, Color.FromArgb(120, 52, 211, 153), Ui.P(14), Math.Max(1f, 1.2f * Ui.S));
+                float rx = r.X / Ui.S, ry = r.Y / Ui.S;
+                Ui.Text(g, it.Entry.Name, Ui.F(10.5f, true), Color.White, Ui.R(rx + 16, ry + 8, 260, 22), StringAlignment.Near);
+                float chipX = rx + 16 + Ui.Measure(g, it.Entry.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
+                if (it.Entry.Builtin)
+                    Ui.Chip(g, "内置", Ui.F(7.5f, false), Ui.P(chipX), Ui.P(ry + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                else
+                    Ui.Chip(g, "v" + it.Entry.Version, Ui.F(7.5f, false), Ui.P(chipX), Ui.P(ry + 11), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
+                Ui.Text(g, it.Entry.Summary ?? "", Ui.F(8.2f, false), Ui.TextMid, Ui.R(rx + 16, ry + 34, r.Width / Ui.S - 110, 18), StringAlignment.Near);
+                // toggle
+                var tr = ToggleRect(i);
+                float sh = tr.Height;
+                if (it.On)
+                {
+                    using (var p = Ui.Round(tr, sh / 2f))
+                    using (var b = new LinearGradientBrush(new RectangleF(tr.X, tr.Y, Math.Max(2f, tr.Width), Math.Max(2f, tr.Height)), Color.FromArgb(52, 211, 153), Color.FromArgb(45, 212, 191), 0f))
+                        g.FillPath(b, p);
+                }
+                else
+                {
+                    Ui.FillRound(g, tr, Color.FromArgb(hoverKind == 1 && hover == i ? 44 : 30, 255, 255, 255), sh / 2f);
+                    Ui.StrokeRound(g, tr, Color.FromArgb(52, 255, 255, 255), sh / 2f, Math.Max(1f, Ui.S));
+                }
+                float kd = sh - Ui.P(6);
+                float kx = it.On ? (tr.X + Ui.P(3) + (tr.Width - kd - Ui.P(6))) : (tr.X + Ui.P(3));
+                using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, kx, tr.Y + Ui.P(3), kd, kd);
+            }
+        }
+    }
+}

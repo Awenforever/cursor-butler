@@ -382,13 +382,13 @@ namespace JadeCursor
     public class FlyoutForm : GlassForm
     {
         GlassSlider slider;
-        GlassToggle guard;
+        GlassToggle guard, compToggle;
         GlassButton btnMain, btnExit, btnStore, btnCheck;
         readonly List<GlassButton> chipBtns = new List<GlassButton>();
         int chipsH = 0;
         float xClose = 0, yClose = 0;
         bool hoverClose;
-        readonly int DW = 340, BaseDH = 244;
+        readonly int DW = 340, BaseDH = 276;
 
         public FlyoutForm()
         {
@@ -439,6 +439,12 @@ namespace JadeCursor
             btnCheck.Click += delegate { Hide(); Net.CheckForUpdates(true); };
             Controls.Add(btnCheck);
 
+            compToggle = new GlassToggle();
+            compToggle.Text = "光标替身";
+            compToggle.Bounds = Ui.Ri(16, 234, DW - 32, 30);
+            compToggle.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiCompanionSetEnabled(compToggle.Checked); Program.UiNotify(); } };
+            Controls.Add(compToggle);
+
             Deactivate += delegate { if (Visible) Hide(); };
             RefreshState();
         }
@@ -450,6 +456,7 @@ namespace JadeCursor
                 int px = Program.UiPx();
                 slider.SetIndexSilent(GlassSlider.IndexOfPixels(px));
                 guard.SetCheckedSilent(Program.UiGuard);
+                compToggle.SetCheckedSilent(Program.UiCompanionEnabled());
             }
             finally { Program.UiSyncing = false; }
 
@@ -466,6 +473,7 @@ namespace JadeCursor
             btnExit.Bounds = Ui.Ri(144, 160 + chipsH, 56, 26);
             btnStore.Bounds = Ui.Ri(16, 196 + chipsH, 150, 30);
             btnCheck.Bounds = Ui.Ri(174, 196 + chipsH, 150, 30);
+            compToggle.Bounds = Ui.Ri(16, 234 + chipsH, DW - 32, 30);
             string cur = Program.UiSchemeLabel();
             int x = 16, n = 0;
             foreach (var t in themes)
@@ -546,6 +554,14 @@ namespace JadeCursor
         GlassToggle guard, autostart;
         GlassButton btnSetup, btnRestore, btnThemes, btnUpdates, btnSelf;
         SchemeList list;
+        // v4.6.0: pages (0 = 鼠标主题, 1 = 光标替身)
+        int page = 0;
+        GlassTabs tabs;
+        CompanionList compList;
+        GlassToggle compEnable;
+        GlassSegmented segMode, segHint;
+        GlassRangeSlider compScale;
+        string compSelId = Companion.BuiltinId;
         readonly int DW = 900, DH = 680;
         float xMin, yMin, xClose, yClose;
         bool hoverMin, hoverClose;
@@ -640,6 +656,56 @@ namespace JadeCursor
             btnSelf.Click += delegate { Program.UiSelfCheck(); };
             Controls.Add(btnSelf);
 
+            // v4.6.0: tabs + companion page controls
+            tabs = new GlassTabs();
+            tabs.Items = new string[] { "鼠标主题", "光标替身" };
+            tabs.Bounds = Ui.Ri(360, 15, 228, 30);
+            tabs.SelectedChanged += delegate { if (Program.UiSyncing) return; page = tabs.SelectedIndex; ApplyPageVisibility(); RefreshState(); };
+            Controls.Add(tabs);
+
+            compList = new CompanionList();
+            compList.Bounds = Ui.Ri(20, 74, DW - 40, 166);
+            compList.SelectRequested += delegate(int idx)
+            {
+                var items = compList.ItemsSnapshot();
+                if (idx >= 0 && idx < items.Count) { compSelId = items[idx].Entry.Id; RefreshState(); }
+            };
+            compList.ToggleRequested += delegate(int idx)
+            {
+                var items = compList.ItemsSnapshot();
+                if (idx < 0 || idx >= items.Count) return;
+                var it = items[idx];
+                compSelId = it.Entry.Id;
+                if (it.On) Program.UiCompanionSetEnabled(false);
+                else Program.UiCompanionSetActive(it.Entry.Id);
+                RefreshState();
+            };
+            Controls.Add(compList);
+
+            segMode = new GlassSegmented();
+            segMode.Items = new string[] { "替换光标", "跟随光标" };
+            segMode.Bounds = Ui.Ri(180, 300, 250, 34);
+            segMode.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
+            Controls.Add(segMode);
+
+            compScale = new GlassRangeSlider();
+            compScale.Min = 50; compScale.Max = 200; compScale.Step = 5; compScale.Suffix = "%";
+            compScale.Bounds = Ui.Ri(168, 348, 520, 52);
+            compScale.ValueChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
+            Controls.Add(compScale);
+
+            segHint = new GlassSegmented();
+            segHint.Items = new string[] { "关", "自动", "常开" };
+            segHint.Bounds = Ui.Ri(180, 418, 250, 34);
+            segHint.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
+            Controls.Add(segHint);
+
+            compEnable = new GlassToggle();
+            compEnable.Text = "启用光标替身";
+            compEnable.Bounds = Ui.Ri(30, DH - 92, 300, 30);
+            compEnable.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiCompanionSetEnabled(compEnable.Checked); RefreshState(); } };
+            Controls.Add(compEnable);
+
             toastTimer = new Timer();
             toastTimer.Interval = 120;
             toastTimer.Tick += delegate
@@ -649,6 +715,54 @@ namespace JadeCursor
             };
 
             RefreshState();
+            ApplyPageVisibility();
+        }
+        void SaveCompanionSettings()
+        {
+            string id = compSelId ?? Companion.BuiltinId;
+            var s = new CompanionSettings();
+            s.Mode = segMode.SelectedIndex == 1 ? "follow" : "replace";
+            s.Scale = compScale.Value;
+            s.Hint = segHint.SelectedIndex == 0 ? "off" : (segHint.SelectedIndex == 2 ? "always" : "auto");
+            Program.UiCompanionSaveSettings(id, s);
+        }
+        void ApplyPageVisibility()
+        {
+            bool p0 = page == 0;
+            slider.Visible = p0;
+            list.Visible = p0;
+            guard.Visible = p0;
+            autostart.Visible = p0;
+            btnRestore.Visible = p0;
+            btnThemes.Visible = p0;
+            btnUpdates.Visible = p0;
+            btnSelf.Visible = p0;
+            btnSetup.Visible = true;
+            compList.Visible = !p0;
+            segMode.Visible = !p0;
+            compScale.Visible = !p0;
+            segHint.Visible = !p0;
+            compEnable.Visible = !p0;
+        }
+        void PaintCompanionPage(Graphics g)
+        {
+            string selName = "猫光标";
+            try
+            {
+                foreach (var e in Program.UiCompanionList())
+                    if (string.Equals(e.Id, compSelId, StringComparison.OrdinalIgnoreCase)) { selName = e.Name; }
+            }
+            catch { }
+            Ui.Text(g, "替身设置", Ui.F(11f, true), Color.White, Ui.R(24, 262, 100, 24), StringAlignment.Near);
+            Ui.Text(g, selName, Ui.F(9f, false), Ui.TextMid, Ui.R(112, 265, 300, 20), StringAlignment.Near);
+            Ui.Text(g, "运行模式", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 306, 120, 22), StringAlignment.Near);
+            Ui.Text(g, "大小", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 362, 120, 22), StringAlignment.Near);
+            Ui.Text(g, "热点提示", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 424, 120, 22), StringAlignment.Near);
+            bool en = Program.UiCompanionEnabled();
+            bool avail = Program.UiCompanionHelperAvailable();
+            string st = avail ? Program.UiCompanionStatusLine() : "未找到替身引擎 JadeCursorCompanion.exe";
+            Color stc = !avail ? Ui.Danger : (en ? Ui.Accent : Ui.TextLo);
+            Ui.Text(g, st, Ui.F(8.8f, false), stc, Ui.R(44, 496, DW - 100, 22), StringAlignment.Near);
         }
         void ShowToast(string s)
         {
@@ -669,6 +783,32 @@ namespace JadeCursor
                 btnSetup.Visible = true;
                 list.SetItems(Program.UiListSchemes(), Program.ReadRolesPublic());
                 btnRestore.Enabled = Program.UiCanRestore();
+                // v4.6.0 companion page state
+                try
+                {
+                    var cl = Program.UiCompanionList();
+                    bool cEn = Program.UiCompanionEnabled();
+                    string cAct = Program.UiCompanionActive();
+                    var items = new List<CompanionList.Item>();
+                    int selIdx = 0, idx = 0;
+                    foreach (var e in cl)
+                    {
+                        var it = new CompanionList.Item();
+                        it.Entry = e;
+                        it.On = cEn && string.Equals(e.Id, cAct, StringComparison.OrdinalIgnoreCase);
+                        items.Add(it);
+                        if (string.Equals(e.Id, compSelId, StringComparison.OrdinalIgnoreCase)) selIdx = idx;
+                        idx++;
+                    }
+                    compList.SetItems(items, selIdx);
+                    compEnable.SetCheckedSilent(cEn);
+                    var cs = Program.UiCompanionSettings(cAct);
+                    segMode.SetSelectedSilent(cs.Mode == "follow" ? 1 : 0);
+                    segHint.SetSelectedSilent(cs.Hint == "off" ? 0 : (cs.Hint == "always" ? 2 : 1));
+                    compScale.SetValueSilent(cs.Scale);
+                    ApplyPageVisibility();
+                }
+                catch { }
             }
             finally { Program.UiSyncing = false; }
             Invalidate();
@@ -698,6 +838,8 @@ namespace JadeCursor
                 g.DrawLine(pen, cx - k, cy + k, cx + k, cy - k);
             }
 
+            if (page == 0)
+            {
             // hero card
             var hero = Ui.R(20, 74, DW - 40, 128);
             Ui.Glass(g, hero, Ui.P(18), 16, false, false);
@@ -732,6 +874,11 @@ namespace JadeCursor
             foreach (var it in list.Items) if (it.IsTheme) nt++;
             string cap = "共 " + n + " 个";
             Ui.Text(g, cap, Ui.F(8.5f, false), Ui.TextLo, Ui.R(138, 322, 620, 18), StringAlignment.Near);
+            }
+            else
+            {
+                PaintCompanionPage(g);
+            }
 
             // footer hint
 

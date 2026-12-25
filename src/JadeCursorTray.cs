@@ -92,6 +92,9 @@ namespace JadeCursor
         public const int WM_APP_FLYOUT = 0x8000 + 7;
         public const int WM_APP_REFRESH = 0x8000 + 8;
         public const int WM_APP_STORE = 0x8000 + 9;
+        public const int WM_APP_COMPANION_ON = 0x8000 + 10;
+        public const int WM_APP_COMPANION_OFF = 0x8000 + 11;
+        public const int WM_APP_COMPANION_CHG = 0x8000 + 12;
         const int WTS_CONSOLE_CONNECT = 0x1;
         const int WTS_REMOTE_CONNECT = 0x3;
         const int WTS_SESSION_LOGON = 0x5;
@@ -142,6 +145,15 @@ namespace JadeCursor
                     break;
                 case WM_APP_STORE:
                     ThemeStoreForm.ShowStore();
+                    break;
+                case WM_APP_COMPANION_ON:
+                    Program.OnCompanionOnMsg();
+                    break;
+                case WM_APP_COMPANION_OFF:
+                    Program.OnCompanionOffMsg();
+                    break;
+                case WM_APP_COMPANION_CHG:
+                    TrayUi.NotifyChanged();
                     break;
                 case WM_APP_REFRESH:
                     Program.ApplyDesired();   // re-apply in the interactive session so CLI switches refresh the live cursor
@@ -203,6 +215,57 @@ namespace JadeCursor
                 }
                 catch (Exception ex) { CliLogLine("check-update ERR " + ex.Message); Environment.Exit(2); }
             }
+            if (args.Any(delegate(string a) { return a == "--companion-on"; }))
+            {
+                IntPtr hw = FindMsgWindow();
+                if (hw != IntPtr.Zero) { Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_ON, IntPtr.Zero, IntPtr.Zero); return; }
+                Companion.WriteEnabled(true);
+                if (Companion.ReadActiveRaw().Length == 0) Companion.WriteActive(Companion.BuiltinId);
+                Environment.Exit(Companion.StartActive() ? 0 : 1);
+            }
+            if (args.Any(delegate(string a) { return a == "--companion-off"; }))
+            {
+                IntPtr hw = FindMsgWindow();
+                if (hw != IntPtr.Zero) { Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_OFF, IntPtr.Zero, IntPtr.Zero); return; }
+                Companion.WriteEnabled(false);
+                Environment.Exit(0);
+            }
+            if (args.Any(delegate(string a) { return a == "--companion-status"; }))
+            {
+                var cst = Companion.ReadStatus();
+                var cse = Companion.ReadSettings(Companion.ActiveId);
+                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
+                Environment.Exit(0);
+            }
+            if (args.Any(delegate(string a) { return a == "--companion-list"; }))
+            {
+                var cl = Companion.List();
+                CliLogLine("companion-list count=" + cl.Count);
+                foreach (var e in cl) CliLogLine("  " + e.Id + " | " + e.Name + " | v" + e.Version + " | " + (e.Builtin ? "builtin" : "installed"));
+                Environment.Exit(0);
+            }
+            {
+                string cset = GetArgValue(args, "--companion-setting");
+                if (cset != null)
+                {
+                    string cid = Companion.ActiveId;
+                    var cs = Companion.ReadSettings(cid);
+                    foreach (var kv in cset.Split(','))
+                    {
+                        int eq = kv.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = kv.Substring(0, eq).Trim().ToLowerInvariant(), v = kv.Substring(eq + 1).Trim().ToLowerInvariant();
+                        if (k == "mode" && (v == "replace" || v == "follow")) cs.Mode = v;
+                        else if (k == "hint" && (v == "off" || v == "auto" || v == "always")) cs.Hint = v;
+                        else if (k == "scale") { int sc; if (int.TryParse(v, out sc)) cs.Scale = Math.Max(50, Math.Min(200, sc)); }
+                    }
+                    Companion.SaveSettings(cid, cs);
+                    IntPtr hw = FindMsgWindow();
+                    if (hw != IntPtr.Zero) Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_CHG, IntPtr.Zero, IntPtr.Zero);
+                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint);
+                    Environment.Exit(0);
+                }
+            }
             if (args.Any(delegate(string a) { return a == "--self-check"; }))
             {
                 try
@@ -210,6 +273,13 @@ namespace JadeCursor
                     string[] scp = CfgSchemePaths();
                     int swant = GetCfgInt("DesiredSize", 0);
                     CliLogLine("self-check begin: theme=" + (GetCfgStr("SchemeName") ?? "-") + " desired=" + swant + " target=" + CursorLive.TargetPx(swant) + " dpiBucket=" + CursorLive.DpiBucket.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture));
+                    CliLogLine("  companion: " + Companion.ActiveId + " enabled=" + (Companion.Enabled ? 1 : 0) + " running=" + (Companion.ReadStatus().Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " (" + Companion.StatusLine() + ")");
+                    if (Companion.HoldsCursor)
+                    {
+                        CliLogLine("  companion holds hidden cursors -> cursor role check paused");
+                        CliLogLine("self-check result=companion/ok");
+                        Environment.Exit(0);
+                    }
                     CursorLive.CheckResult scres = CursorLive.CheckAll(scp, swant);
                     foreach (string ln in scres.Lines) CliLogLine("  " + ln);
                     CliLogLine("self-check result=" + scres.Matched + "/" + CursorLive.RoleOrder.Length + (scres.AllOk ? " ok" : " FAIL"));
@@ -284,6 +354,7 @@ namespace JadeCursor
                 updTimer.Interval = 24 * 3600 * 1000;
                 updTimer.Tick += delegate { Net.CheckForUpdates(false); };
                 updTimer.Start();
+                Companion.Boot();
                 if (args.Any(delegate(string a) { return a == "--apply"; })) ApplyDesired();
                 UpdateTooltip();
                 if (args.Any(delegate(string a) { return a == "--window"; })) TrayUi.ShowMain();
@@ -800,16 +871,19 @@ namespace JadeCursor
                 {
                     ak.SetValue("CursorSize", ExpectAccSize(px), RegistryValueKind.DWord);
                 }
-                Native.SystemParametersInfo(Native.SPI_SETCURSORSIZE, 0, (IntPtr)px, 3);
-                Native.SystemParametersInfo(Native.SPI_SETCURSORS, 0, IntPtr.Zero, 0);
-                try
+                if (!Companion.HoldsCursor)
                 {
-                    string[] sp = CfgSchemePaths();
-                    if (sp == null) sp = ReadRoles();
-                    bool fb;
-                    CursorLive.EnsureLive(sp, px, out fb);
+                    Native.SystemParametersInfo(Native.SPI_SETCURSORSIZE, 0, (IntPtr)px, 3);
+                    Native.SystemParametersInfo(Native.SPI_SETCURSORS, 0, IntPtr.Zero, 0);
+                    try
+                    {
+                        string[] sp = CfgSchemePaths();
+                        if (sp == null) sp = ReadRoles();
+                        bool fb;
+                        CursorLive.EnsureLive(sp, px, out fb);
+                    }
+                    catch { }
                 }
-                catch { }
                 SetCfg("DesiredSize", px);
                 UpdateTooltip();
                 return true;
@@ -982,6 +1056,7 @@ namespace JadeCursor
         // ---------- session events / guard ----------
         public static void OnSessionEvent(string reason)
         {
+            if (Companion.HoldsCursor) { TrayUi.NotifyChanged(); return; }
             if (GetCfgInt("Guard", 1) != 1) return;
             int want = GetCfgInt("DesiredSize", 0);
             if (want <= 0) return;
@@ -996,6 +1071,7 @@ namespace JadeCursor
 
         static void GuardTick()
         {
+            if (Companion.HoldsCursor) return;
             if (GetCfgInt("Guard", 1) != 1) return;
             int want = GetCfgInt("DesiredSize", 0);
             if (want <= 0) return;
@@ -1138,6 +1214,12 @@ namespace JadeCursor
             int want = GetCfgInt("DesiredSize", 0);
             int target = want > 0 ? CursorLive.TargetPx(want) : 0;
             sb.AppendLine("方案：" + (GetCfgStr("SchemeName") ?? "-") + " · " + want + " → " + target + " px");
+            sb.AppendLine("光标替身：" + Companion.ActiveId + (Companion.Enabled ? " 已开启" : " 已关闭") + " · " + Companion.StatusLine());
+            if (Companion.HoldsCursor)
+            {
+                sb.AppendLine("替身正在替换光标（隐藏 17 槽），守护与光标校验已暂停");
+                return sb.ToString();
+            }
             if (scp == null) { sb.AppendLine("未安装主题"); return sb.ToString(); }
             CursorLive.CheckResult r = CursorLive.CheckAll(scp, want);
             foreach (var st in r.Roles)
@@ -1160,6 +1242,21 @@ namespace JadeCursor
         }
         public static void UiShowMain() { TrayUi.ShowMain(); }
         public static void UiNotify() { TrayUi.NotifyChanged(); }
+        // ---------- v4.6.0: companion facade ----------
+        public static void NotifyCompanionChanged() { try { TrayUi.NotifyChanged(); } catch { } }
+        public static List<CompanionEntry> UiCompanionList() { return Companion.List(); }
+        public static bool UiCompanionEnabled() { return Companion.Enabled; }
+        public static string UiCompanionActive() { return Companion.ActiveId; }
+        public static CompanionSettings UiCompanionSettings(string id) { return Companion.ReadSettings(id); }
+        public static CompanionStatus UiCompanionStatus() { return Companion.ReadStatus(); }
+        public static string UiCompanionStatusLine() { return Companion.StatusLine(); }
+        public static bool UiCompanionHelperAvailable() { return Companion.HelperAvailable; }
+        public static void UiCompanionSetActive(string id) { Companion.SetActive(id); TrayUi.NotifyChanged(); }
+        public static void UiCompanionSetEnabled(bool on) { Companion.SetEnabled(on); TrayUi.NotifyChanged(); }
+        public static void UiCompanionSaveSettings(string id, CompanionSettings s) { Companion.SaveSettings(id, s); TrayUi.NotifyChanged(); }
+        public static bool UiCompanionRemove(string id) { bool ok = Companion.Remove(id); TrayUi.NotifyChanged(); return ok; }
+        public static void OnCompanionOnMsg() { Companion.SetEnabled(true); TrayUi.NotifyChanged(); }
+        public static void OnCompanionOffMsg() { Companion.SetEnabled(false); TrayUi.NotifyChanged(); }
         public static void UiExit()
         {
             try { if (tray != null) tray.Visible = false; } catch { }

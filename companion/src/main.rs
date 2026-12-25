@@ -1,0 +1,1029 @@
+#![windows_subsystem = "windows"]
+#![allow(non_snake_case, non_camel_case_types, dead_code, static_mut_refs)]
+use std::env;
+use std::ffi::c_void;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::ptr;
+use std::time::{Duration, Instant};
+
+// ================= Win32 FFI =================
+type BOOL = i32;
+type WPARAM = usize;
+type LPARAM = isize;
+type LRESULT = isize;
+type HWND = *mut c_void;
+type HDC = *mut c_void;
+type HINSTANCE = *mut c_void;
+type HGDIOBJ = *mut c_void;
+type HMODULE = *mut c_void;
+type HHOOK = *mut c_void;
+type HANDLE = *mut c_void;
+type HKEY = isize;
+type LPCWSTR = *const u16;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct POINT { x: i32, y: i32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SIZE { cx: i32, cy: i32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RECT { l: i32, t: i32, r: i32, b: i32 }
+#[repr(C)]
+struct BLENDFUNCTION { blend_op: u8, blend_flags: u8, source_constant_alpha: u8, alpha_format: u8 }
+#[repr(C)]
+struct BITMAPINFOHEADER {
+    biSize: u32, biWidth: i32, biHeight: i32, biPlanes: u16, biBitCount: u16,
+    biCompression: u32, biSizeImage: u32, biXPelsPerMeter: i32, biYPelsPerMeter: i32,
+    biClrUsed: u32, biClrImportant: u32,
+}
+#[repr(C)]
+struct BITMAPINFO { bmiHeader: BITMAPINFOHEADER, bmiColors: [u32; 1] }
+#[repr(C)]
+struct MSG { hwnd: HWND, message: u32, wParam: WPARAM, lParam: LPARAM, time: u32, pt: POINT, lPrivate: u32 }
+#[repr(C)]
+struct WNDCLASSW {
+    style: u32, lpfnWndProc: Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>,
+    cbClsExtra: i32, cbWndExtra: i32, hInstance: HINSTANCE, hIcon: *mut c_void, hCursor: *mut c_void,
+    hbrBackground: *mut c_void, lpszMenuName: *const u16, lpszClassName: *const u16,
+}
+#[repr(C)]
+struct MSLLHOOKSTRUCT { pt: POINT, mouseData: u32, flags: u32, time: u32, dwExtraInfo: usize }
+#[repr(C)]
+struct MONITORINFO { cbSize: u32, rcMonitor: RECT, rcWork: RECT, dwFlags: u32 }
+#[repr(C)]
+struct PROCESSENTRY32W {
+    dwSize: u32, cntUsage: u32, th32ProcessID: u32, th32DefaultHeapID: usize, th32ModuleID: u32,
+    cntThreads: u32, th32ParentProcessID: u32, pcPriClassBase: i32, dwFlags: u32, szExeFile: [u16; 260],
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassW(lpWndClass: *const WNDCLASSW) -> u16;
+    fn CreateWindowExW(dwExStyle: u32, lpClassName: LPCWSTR, lpWindowName: LPCWSTR, dwStyle: u32, x: i32, y: i32, nWidth: i32, nHeight: i32, hWndParent: HWND, hMenu: *mut c_void, hInstance: HINSTANCE, lpParam: *mut c_void) -> HWND;
+    fn DefWindowProcW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
+    fn PeekMessageW(lpMsg: *mut MSG, hWnd: HWND, wMsgFilterMin: u32, wMsgFilterMax: u32, wRemoveMsg: u32) -> BOOL;
+    fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
+    fn DispatchMessageW(lpMsg: *const MSG) -> LRESULT;
+    fn PostQuitMessage(nExitCode: i32);
+    fn PostThreadMessageW(idThread: u32, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> BOOL;
+    fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
+    fn UpdateLayeredWindow(hwnd: HWND, hdcDst: HDC, pptDst: *const POINT, psize: *const SIZE, hdcSrc: HDC, pptSrc: *const POINT, crKey: u32, pblend: *const BLENDFUNCTION, dwFlags: u32) -> BOOL;
+    fn SetWindowsHookExW(idHook: i32, lpfn: Option<unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT>, hmod: HINSTANCE, dwThreadId: u32) -> HHOOK;
+    fn UnhookWindowsHookEx(hhk: HHOOK) -> BOOL;
+    fn CallNextHookEx(hhk: HHOOK, nCode: i32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
+    fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    fn SetProcessDPIAware() -> BOOL;
+    fn GetDC(hwnd: HWND) -> HDC;
+    fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
+    fn SetSystemCursor(hcur: HANDLE, id: u32) -> BOOL;
+    fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: LPCWSTR) -> HANDLE;
+    fn LoadImageW(hInst: HINSTANCE, name: LPCWSTR, typ: u32, cx: i32, cy: i32, fuLoad: u32) -> HANDLE;
+    fn DestroyCursor(hCursor: HANDLE) -> BOOL;
+    fn CreateCursor(hInst: HINSTANCE, xHotSpot: i32, yHotSpot: i32, nWidth: i32, nHeight: i32, pvANDPlane: *const u8, pvXORPlane: *const u8) -> HANDLE;
+    fn CopyImage(hImage: HANDLE, uType: u32, cxDesired: i32, cyDesired: i32, fuFlags: u32) -> HANDLE;
+    fn SystemParametersInfoW(uiAction: u32, uiParam: u32, pvParam: *mut c_void, fWinIni: u32) -> BOOL;
+    fn GetDpiForSystem() -> u32;
+    fn OpenInputDesktop(dwFlags: u32, fInherit: BOOL, dwDesiredAccess: u32) -> HANDLE;
+    fn CloseDesktop(hDesktop: HANDLE) -> BOOL;
+    fn GetUserObjectInformationW(hObj: HANDLE, nIndex: i32, pvInfo: *mut u16, nLength: u32, lpnLengthNeeded: *mut u32) -> BOOL;
+    fn GetForegroundWindow() -> HWND;
+    fn GetClassNameW(hWnd: HWND, lpClassName: *mut u16, nMaxCount: i32) -> i32;
+    fn GetWindowRect(hWnd: HWND, lpRect: *mut RECT) -> BOOL;
+    fn MonitorFromWindow(hwnd: HWND, dwFlags: u32) -> HANDLE;
+    fn GetMonitorInfoW(hMonitor: HANDLE, lpmi: *mut MONITORINFO) -> BOOL;
+    fn GetSystemMetrics(nIndex: i32) -> i32;
+    fn IsWindowVisible(hWnd: HWND) -> BOOL;
+}
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(hdc: HDC) -> HDC;
+    fn CreateDIBSection(hdc: HDC, pbmi: *const BITMAPINFO, usage: u32, ppvBits: *mut *mut c_void, hSection: HANDLE, offset: u32) -> HANDLE;
+    fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
+    fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+    fn DeleteDC(hdc: HDC) -> BOOL;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> HANDLE;
+    fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: u32) -> u32;
+    fn CloseHandle(hObject: HANDLE) -> BOOL;
+    fn GetCurrentThreadId() -> u32;
+    fn GetCurrentProcessId() -> u32;
+    fn GetTickCount64() -> u64;
+    fn ExpandEnvironmentStringsW(lpSrc: LPCWSTR, lpDst: *mut u16, nSize: u32) -> u32;
+    fn GetModuleHandleW(lpModuleName: LPCWSTR) -> HMODULE;
+    fn K32GetProcessMemoryInfo(hProcess: HANDLE, ppsmemCounters: *mut Pmc, cb: u32) -> BOOL;
+    fn GetCurrentProcess() -> HANDLE;
+    fn CreateToolhelp32Snapshot(dwFlags: u32, th32ProcessID: u32) -> HANDLE;
+    fn Process32FirstW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
+    fn Process32NextW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
+}
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegOpenKeyExW(hKey: HKEY, lpSubKey: LPCWSTR, ulOptions: u32, samDesired: u32, phkResult: *mut HKEY) -> i32;
+    fn RegQueryValueExW(hKey: HKEY, lpValueName: LPCWSTR, lpReserved: *mut u32, lpType: *mut u32, lpData: *mut u8, lpcbData: *mut u32) -> i32;
+    fn RegCloseKey(hKey: HKEY) -> i32;
+}
+#[link(name = "wtsapi32")]
+extern "system" {
+    fn WTSRegisterSessionNotification(hWnd: HWND, dwFlags: u32) -> BOOL;
+    fn WTSQuerySessionInformationW(hServer: HANDLE, SessionId: u32, WTSInfoClass: u32, ppBuffer: *mut *mut u16, pBytesReturned: *mut u32) -> BOOL;
+    fn WTSFreeMemory(pMemory: *mut c_void);
+}
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(uPeriod: u32) -> u32;
+}
+
+fn wide(s: &str) -> Vec<u16> { let mut v: Vec<u16> = s.encode_utf16().collect(); v.push(0); v }
+
+// ================= Logging =================
+struct Logger { path: Option<PathBuf>, t0: Instant }
+impl Logger {
+    fn new(path: Option<PathBuf>) -> Self { Logger { path, t0: Instant::now() } }
+    fn log(&self, s: &str) {
+        if let Some(ref p) = self.path {
+            if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(p) {
+                let _ = writeln!(f, "[{:>7}ms] {}", self.t0.elapsed().as_millis(), s);
+            }
+        }
+    }
+}
+
+// ================= Registry helpers =================
+fn reg_str(subkey: &str, name: &str) -> Option<String> {
+    unsafe {
+        let mut hk: HKEY = 0;
+        if RegOpenKeyExW(0x80000001u64 as HKEY, wide(subkey).as_ptr(), 0, 0x20019, &mut hk) != 0 { return None; }
+        let nw = wide(name);
+        let mut ty: u32 = 0;
+        let mut sz: u32 = 0;
+        let rc = RegQueryValueExW(hk, nw.as_ptr(), ptr::null_mut(), &mut ty, ptr::null_mut(), &mut sz);
+        if rc != 0 || sz == 0 { RegCloseKey(hk); return None; }
+        let mut buf = vec![0u8; sz as usize + 2];
+        let mut sz2 = sz;
+        let rc2 = RegQueryValueExW(hk, nw.as_ptr(), ptr::null_mut(), &mut ty, buf.as_mut_ptr(), &mut sz2);
+        RegCloseKey(hk);
+        if rc2 != 0 { return None; }
+        if ty == 1 || ty == 2 { // REG_SZ / REG_EXPAND_SZ
+            let u16s: Vec<u16> = buf[..sz2 as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
+            let s = String::from_utf16_lossy(&u16s[..end]);
+            if ty == 2 {
+                return Some(expand_env(&s));
+            }
+            return Some(s);
+        }
+        None
+    }
+}
+fn reg_dword(subkey: &str, name: &str) -> Option<u32> {
+    unsafe {
+        let mut hk: HKEY = 0;
+        if RegOpenKeyExW(0x80000001u64 as HKEY, wide(subkey).as_ptr(), 0, 0x20019, &mut hk) != 0 { return None; }
+        let nw = wide(name);
+        let mut ty: u32 = 0;
+        let mut d: u32 = 0;
+        let mut sz: u32 = 4;
+        let rc = RegQueryValueExW(hk, nw.as_ptr(), ptr::null_mut(), &mut ty, &mut d as *mut u32 as *mut u8, &mut sz);
+        RegCloseKey(hk);
+        if rc == 0 && ty == 4 { Some(d) } else { None }
+    }
+}
+fn expand_env(s: &str) -> String {
+    unsafe {
+        let src = wide(s);
+        let need = ExpandEnvironmentStringsW(src.as_ptr(), ptr::null_mut(), 0);
+        if need == 0 { return s.to_string(); }
+        let mut buf = vec![0u16; need as usize + 2];
+        let n = ExpandEnvironmentStringsW(src.as_ptr(), buf.as_mut_ptr(), buf.len() as u32);
+        if n == 0 { return s.to_string(); }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    }
+}
+
+// ================= Cursor hider (ported from CatCursor CursorHider) =================
+const ROLES: [&str; 17] = ["Arrow", "Help", "AppStarting", "Wait", "Crosshair", "IBeam", "NWPen", "No", "SizeNS", "SizeWE", "SizeNWSE", "SizeNESW", "SizeAll", "UpArrow", "Hand", "Pin", "Person"];
+const OCR: [u32; 17] = [32512, 32651, 32650, 32514, 32515, 32513, 32631, 32648, 32645, 32644, 32642, 32643, 32646, 32516, 32649, 32671, 32672];
+
+fn dpi_bucket() -> f64 {
+    let dpi = unsafe { GetDpiForSystem() };
+    if dpi >= 384 { 4.0 } else if dpi >= 288 { 3.0 } else if dpi >= 192 { 2.0 } else if dpi >= 144 { 1.5 } else { 1.0 }
+}
+
+fn hide_all(log: &Logger) -> i32 {
+    unsafe {
+        let andp = [0xFFu8; 128];
+        let xorp = [0u8; 128];
+        let mut ok = 0;
+        for i in 0..OCR.len() {
+            let h = CreateCursor(ptr::null_mut(), 0, 0, 32, 32, andp.as_ptr(), xorp.as_ptr());
+            if h.is_null() { continue; }
+            if SetSystemCursor(h, OCR[i]) != 0 { ok += 1; } else { DestroyCursor(h); }
+        }
+        log.log(&format!("cursor hidden ({}/{} blank)", ok, OCR.len()));
+        ok
+    }
+}
+
+fn restore_all(log: &Logger) -> i32 {
+    unsafe {
+        let base_px = reg_dword("Control Panel\\Cursors", "CursorBaseSize").unwrap_or(32).clamp(16, 512) as f64;
+        let target = (base_px * dpi_bucket()).round() as i32;
+        SystemParametersInfoW(0x0057, 0, ptr::null_mut(), 0);
+        let mut ok = 0;
+        let user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
+        for i in 0..ROLES.len() {
+            let p = reg_str("Control Panel\\Cursors", ROLES[i]).unwrap_or_default();
+            let mut h: HANDLE = ptr::null_mut();
+            if !p.is_empty() && std::path::Path::new(&p).exists() {
+                let pw = wide(&p);
+                h = LoadImageW(ptr::null_mut(), pw.as_ptr(), 2, target, target, 0x10);
+            }
+            if h.is_null() {
+                let stock = if !user32.is_null() { LoadCursorW(user32, OCR[i] as usize as LPCWSTR) } else { ptr::null_mut() };
+                if !stock.is_null() { h = CopyImage(stock, 2, 0, 0, 0); }
+            }
+            if h.is_null() { continue; }
+            if SetSystemCursor(h, OCR[i]) != 0 { ok += 1; } else { DestroyCursor(h); }
+        }
+        log.log(&format!("cursor restored ({}/{} roles @ {}px)", ok, ROLES.len(), target));
+        ok
+    }
+}
+
+fn is_default_desktop() -> bool {
+    unsafe {
+        let h = OpenInputDesktop(0, 0, 0x0001);
+        if h.is_null() { return false; }
+        let mut buf = [0u16; 256];
+        let mut need: u32 = 0;
+        let r = GetUserObjectInformationW(h, 2, buf.as_mut_ptr(), 512, &mut need);
+        CloseDesktop(h);
+        if r == 0 { return false; }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let name = String::from_utf16_lossy(&buf[..end]);
+        name.eq_ignore_ascii_case("Default")
+    }
+}
+
+fn is_lock_app_running() -> bool {
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(0x2, 0);
+        if snap.is_null() || snap == (-1isize as *mut c_void) { return false; }
+        let mut pe: PROCESSENTRY32W = std::mem::zeroed();
+        pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = false;
+        if Process32FirstW(snap, &mut pe) != 0 {
+            loop {
+                let end = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(260);
+                let name = String::from_utf16_lossy(&pe.szExeFile[..end]);
+                if name.eq_ignore_ascii_case("LockApp.exe") || name.eq_ignore_ascii_case("LogonUI.exe") { found = true; break; }
+                if Process32NextW(snap, &mut pe) == 0 { break; }
+            }
+        }
+        CloseHandle(snap);
+        found
+    }
+}
+
+fn wts_session_locked() -> bool {
+    unsafe {
+        let mut buf: *mut u16 = ptr::null_mut();
+        let mut bytes: u32 = 0;
+        // WTSSessionInfoEx = 25, WTS_CURRENT_SESSION = -1
+        if WTSQuerySessionInformationW(ptr::null_mut(), 0xFFFFFFFF, 25, &mut buf, &mut bytes) == 0 || buf.is_null() { return false; }
+        let mut locked = false;
+        if bytes >= 16 {
+            let level = *(buf as *const u32);
+            if level == 1 {
+                let flags = *((buf as *const u8).add(12) as *const u32);
+                locked = flags == 1; // WTS_SESSIONSTATE_LOCK
+            }
+        }
+        WTSFreeMemory(buf as *mut c_void);
+        locked
+    }
+}
+
+fn is_fullscreen_foreground() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 { return false; }
+        let mut cls = [0u16; 128];
+        let n = GetClassNameW(hwnd, cls.as_mut_ptr(), 128);
+        if n > 0 {
+            let c = String::from_utf16_lossy(&cls[..n as usize]);
+            if c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Windows.UI.Core.CoreWindow" { return false; }
+        }
+        let mut wr = RECT { l: 0, t: 0, r: 0, b: 0 };
+        if GetWindowRect(hwnd, &mut wr) == 0 { return false; }
+        let mon = MonitorFromWindow(hwnd, 2);
+        if mon.is_null() { return false; }
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, rcMonitor: RECT { l: 0, t: 0, r: 0, b: 0 }, rcWork: RECT { l: 0, t: 0, r: 0, b: 0 }, dwFlags: 0 };
+        if GetMonitorInfoW(mon, &mut mi) == 0 { return false; }
+        let m = mi.rcMonitor;
+        (wr.l <= m.l + 2) && (wr.t <= m.t + 2) && (wr.r >= m.r - 2) && (wr.b >= m.b - 2)
+    }
+}
+
+// ================= Input hook queue =================
+#[derive(Clone, Copy)]
+struct RawEv { kind: u32, x: i32, y: i32, data: i32, t: u64 }
+const EV0: RawEv = RawEv { kind: 0, x: 0, y: 0, data: 0, t: 0 };
+static mut EVQ: [RawEv; 128] = [EV0; 128];
+static mut EVN: usize = 0;
+
+unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let msg = wparam as u32;
+        let info = &*(lparam as *const MSLLHOOKSTRUCT);
+        let kind = match msg {
+            0x0201 => Some(1u32), // LBUTTONDOWN
+            0x0202 => Some(2u32), // LBUTTONUP
+            0x0204 => Some(3u32), // RBUTTONDOWN
+            0x020A => Some(4u32), // MOUSEWHEEL
+            0x020E => Some(5u32), // MOUSEHWHEEL
+            _ => None,
+        };
+        if let Some(k) = kind {
+            if (EVN) < 128 {
+                let data = if k == 4 || k == 5 { ((info.mouseData >> 16) as u16 as i16) as i32 } else { 0 };
+                EVQ[EVN] = RawEv { kind: k, x: info.pt.x, y: info.pt.y, data, t: GetTickCount64() };
+                EVN += 1;
+            }
+        }
+    }
+    CallNextHookEx(ptr::null_mut(), code, wparam, lparam)
+}
+
+static mut LOCK_SUSPENDED: bool = false;
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == 0x02B1 { // WM_WTSSESSION_CHANGE
+        let ev = wparam as u32;
+        if ev == 0x7 { LOCK_SUSPENDED = true; }        // WTS_SESSION_LOCK
+        else if ev == 0x8 { LOCK_SUSPENDED = false; } // WTS_SESSION_UNLOCK
+        return 0;
+    }
+    if msg == 0x0002 { PostQuitMessage(0); return 0; }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+// ================= tiny-skia rasterizer =================
+#[derive(Clone, Copy)]
+enum Cmd { M(f32, f32), L(f32, f32), Q(f32, f32, f32, f32), C(f32, f32, f32, f32, f32, f32), Z }
+
+fn build_path(cmds: &[Cmd]) -> Option<tiny_skia::Path> {
+    let mut pb = tiny_skia::PathBuilder::new();
+    let mut any = false;
+    for c in cmds {
+        match *c {
+            Cmd::M(x, y) => { pb.move_to(x, y); any = true; }
+            Cmd::L(x, y) => { pb.line_to(x, y); any = true; }
+            Cmd::Q(cx, cy, x, y) => { pb.quad_to(cx, cy, x, y); any = true; }
+            Cmd::C(a, b, c2, d, e, f) => { pb.cubic_to(a, b, c2, d, e, f); any = true; }
+            Cmd::Z => { pb.close(); }
+        }
+    }
+    if !any { return None; }
+    pb.finish()
+}
+fn paint_rgba(r: u8, g: u8, b: u8, a: f32) -> tiny_skia::Paint<'static> {
+    let a8 = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut p = tiny_skia::Paint::default();
+    p.set_color_rgba8(r, g, b, a8);
+    p.anti_alias = true;
+    p
+}
+fn parse_cap(s: &str) -> tiny_skia::LineCap {
+    match s { "round" => tiny_skia::LineCap::Round, "square" => tiny_skia::LineCap::Square, _ => tiny_skia::LineCap::Butt }
+}
+fn parse_join(s: &str) -> tiny_skia::LineJoin {
+    match s { "round" => tiny_skia::LineJoin::Round, "bevel" => tiny_skia::LineJoin::Bevel, _ => tiny_skia::LineJoin::Miter }
+}
+fn nf<'a>(it: &mut impl Iterator<Item = &'a str>) -> f32 {
+    it.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0)
+}
+
+struct Raster {
+    pixmap: tiny_skia::Pixmap,
+    cmds: Vec<Cmd>,
+    path_cache: Option<tiny_skia::Path>,
+    path_dirty: bool,
+    bgra: Vec<u8>,
+}
+impl Raster {
+    fn new(w: u32, h: u32) -> Self {
+        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new() }
+    }
+    fn resize(&mut self, w: u32, h: u32) {
+        self.pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap();
+        self.cmds.clear(); self.path_cache = None; self.path_dirty = true;
+    }
+    fn rasterize(&mut self, buf: &[f32]) {
+        self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+        self.cmds.clear();
+        self.path_cache = None;
+        self.path_dirty = true;
+        let mut i = 0usize;
+        let n = buf.len();
+        while i < n {
+            let op = buf[i] as i32;
+            i += 1;
+            match op {
+                1 => { if i + 2 > n { break; } self.cmds.push(Cmd::M(buf[i], buf[i + 1])); i += 2; self.path_dirty = true; }
+                2 => { if i + 2 > n { break; } self.cmds.push(Cmd::L(buf[i], buf[i + 1])); i += 2; self.path_dirty = true; }
+                3 => { if i + 4 > n { break; } self.cmds.push(Cmd::Q(buf[i], buf[i + 1], buf[i + 2], buf[i + 3])); i += 4; self.path_dirty = true; }
+                4 => { if i + 6 > n { break; } self.cmds.push(Cmd::C(buf[i], buf[i + 1], buf[i + 2], buf[i + 3], buf[i + 4], buf[i + 5])); i += 6; self.path_dirty = true; }
+                5 => { self.cmds.push(Cmd::Z); self.path_dirty = true; }
+                6 => { self.cmds.clear(); self.path_dirty = true; }
+                7 => {
+                    if i + 5 > n { break; }
+                    let r = buf[i].clamp(0.0, 255.0) as u8; let g = buf[i + 1].clamp(0.0, 255.0) as u8; let b = buf[i + 2].clamp(0.0, 255.0) as u8;
+                    let a = buf[i + 3]; let rule = buf[i + 4] as i32;
+                    i += 5;
+                    if self.path_dirty { self.path_cache = build_path(&self.cmds); self.path_dirty = false; }
+                    if let Some(ref path) = self.path_cache {
+                        let paint = paint_rgba(r, g, b, a);
+                        let fr = if rule == 1 { tiny_skia::FillRule::EvenOdd } else { tiny_skia::FillRule::Winding };
+                        self.pixmap.fill_path(path, &paint, fr, tiny_skia::Transform::identity(), None);
+                    }
+                }
+                8 => {
+                    if i + 7 > n { break; }
+                    let r = buf[i].clamp(0.0, 255.0) as u8; let g = buf[i + 1].clamp(0.0, 255.0) as u8; let b = buf[i + 2].clamp(0.0, 255.0) as u8;
+                    let a = buf[i + 3]; let w = buf[i + 4]; let cap = buf[i + 5] as i32; let join = buf[i + 6] as i32;
+                    i += 7;
+                    if self.path_dirty { self.path_cache = build_path(&self.cmds); self.path_dirty = false; }
+                    if let Some(ref path) = self.path_cache {
+                        let paint = paint_rgba(r, g, b, a);
+                        let stroke = tiny_skia::Stroke {
+                            width: w.max(0.01),
+                            line_cap: match cap { 1 => tiny_skia::LineCap::Round, 2 => tiny_skia::LineCap::Square, _ => tiny_skia::LineCap::Butt },
+                            line_join: match join { 1 => tiny_skia::LineJoin::Round, 2 => tiny_skia::LineJoin::Bevel, _ => tiny_skia::LineJoin::Miter },
+                            miter_limit: 10.0, ..Default::default()
+                        };
+                        self.pixmap.stroke_path(path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+                    }
+                }
+                _ => { break; }
+            }
+        }
+    }
+    // Convert premultiplied RGBA pixmap into premultiplied BGRA buffer (for DIB).
+    fn to_bgra(&mut self) -> &mut [u8] {
+        let src = self.pixmap.data();
+        let n = src.len();
+        if self.bgra.len() != n { self.bgra.resize(n, 0); }
+        let mut i = 0;
+        while i < n {
+            self.bgra[i] = src[i + 2];
+            self.bgra[i + 1] = src[i + 1];
+            self.bgra[i + 2] = src[i];
+            self.bgra[i + 3] = src[i + 3];
+            i += 4;
+        }
+        &mut self.bgra
+    }
+}
+
+fn draw_hint_ring(buf: &mut [u8], w: i32, h: i32, cx: i32, cy: i32) {
+    // premultiplied BGRA ring: radius 6, thickness 2, amber (255,196,64)
+    let rr = 7.0f32;
+    let x0 = (cx as f32 - rr).floor() as i32; let x1 = (cx as f32 + rr).ceil() as i32;
+    let y0 = (cy as f32 - rr).floor() as i32; let y1 = (cy as f32 + rr).ceil() as i32;
+    for y in y0..=y1 {
+        if y < 0 || y >= h { continue; }
+        for x in x0..=x1 {
+            if x < 0 || x >= w { continue; }
+            let dx = x as f32 + 0.5 - cx as f32; let dy = y as f32 + 0.5 - cy as f32;
+            let d = (dx * dx + dy * dy).sqrt();
+            let cov = ((1.0 + 0.6) - (d - 6.0).abs()).clamp(0.0, 1.0);
+            if cov <= 0.0 { continue; }
+            let sa = 0.95 * cov;
+            let idx = ((y * w + x) * 4) as usize;
+            let da = buf[idx + 3] as f32 / 255.0;
+            let oa = sa + da * (1.0 - sa);
+            if oa <= 0.0 { continue; }
+            let sb = (64.0 * sa) as f32; let sg = (196.0 * sa) as f32; let sr = (255.0 * sa) as f32;
+            let nb = (sb + buf[idx] as f32 * (1.0 - sa)).min(255.0);
+            let ng = (sg + buf[idx + 1] as f32 * (1.0 - sa)).min(255.0);
+            let nr = (sr + buf[idx + 2] as f32 * (1.0 - sa)).min(255.0);
+            buf[idx] = nb as u8; buf[idx + 1] = ng as u8; buf[idx + 2] = nr as u8; buf[idx + 3] = (oa * 255.0) as u8;
+        }
+    }
+}
+
+// ================= DIB + overlay =================
+struct Dib { mem_dc: HDC, hbmp: HANDLE, bits: *mut u8, w: i32, h: i32 }
+impl Dib {
+    fn new(w: i32, h: i32) -> Option<Dib> {
+        unsafe {
+            let screen_dc = GetDC(ptr::null_mut());
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32,
+                    biCompression: 0, biSizeImage: 0, biXPelsPerMeter: 0, biYPelsPerMeter: 0, biClrUsed: 0, biClrImportant: 0,
+                },
+                bmiColors: [0],
+            };
+            let mut bits: *mut c_void = ptr::null_mut();
+            let hbmp = CreateDIBSection(screen_dc, &bi, 0, &mut bits, ptr::null_mut(), 0);
+            ReleaseDC(ptr::null_mut(), screen_dc);
+            if hbmp.is_null() || mem_dc.is_null() { return None; }
+            SelectObject(mem_dc, hbmp);
+            Some(Dib { mem_dc, hbmp, bits: bits as *mut u8, w, h })
+        }
+    }
+    fn free(&self) {
+        unsafe { if !self.hbmp.is_null() { DeleteObject(self.hbmp); } if !self.mem_dc.is_null() { DeleteDC(self.mem_dc); } }
+    }
+}
+
+#[repr(C)]
+struct Pmc {
+    cb: u32, page_fault_count: u32, peak_working_set_size: usize, working_set_size: usize,
+    quota_peak_paged_pool_usage: usize, quota_paged_pool_usage: usize,
+    quota_peak_non_paged_pool_usage: usize, quota_non_paged_pool_usage: usize,
+    pagefile_usage: usize, peak_pagefile_usage: usize, private_usage: usize,
+}
+fn mem_info() -> (f64, f64) {
+    let mut p = Pmc { cb: std::mem::size_of::<Pmc>() as u32, page_fault_count: 0, peak_working_set_size: 0, working_set_size: 0, quota_peak_paged_pool_usage: 0, quota_paged_pool_usage: 0, quota_peak_non_paged_pool_usage: 0, quota_non_paged_pool_usage: 0, pagefile_usage: 0, peak_pagefile_usage: 0, private_usage: 0 };
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut p, std::mem::size_of::<Pmc>() as u32); }
+    (p.working_set_size as f64 / 1048576.0, p.private_usage as f64 / 1048576.0)
+}
+
+// ================= Settings =================
+#[derive(Clone)]
+struct Settings { mode: String, scale_pct: i32, hint: String }
+impl Default for Settings {
+    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string() } }
+}
+fn read_reg_settings(reg_id: &str) -> Option<Settings> {
+    let sub = format!("Software\\JadeCursor\\Companion\\Settings\\{}", reg_id);
+    let mut s = Settings::default();
+    let mut any = false;
+    if let Some(m) = reg_str(&sub, "Mode") {
+        let m = m.trim().to_lowercase();
+        if m == "replace" || m == "follow" { s.mode = m; any = true; }
+    }
+    if let Some(sc) = reg_dword(&sub, "Scale") { s.scale_pct = (sc as i32).clamp(50, 200); any = true; }
+    if let Some(h) = reg_str(&sub, "HotspotHint") {
+        let h = h.trim().to_lowercase();
+        if h == "off" || h == "auto" || h == "always" { s.hint = h; any = true; }
+    }
+    if any { Some(s) } else { None }
+}
+
+// ================= Main =================
+fn main() {
+    unsafe { SetProcessDPIAware(); timeBeginPeriod(1); }
+    let pid_self = unsafe { GetCurrentProcessId() };
+    let tid_main = unsafe { GetCurrentThreadId() };
+
+    // ---- args ----
+    let mut reg_id = String::from("cat-cursor");
+    let mut status_path: Option<PathBuf> = None;
+    let mut log_path: Option<PathBuf> = None;
+    let mut owner_pid: u32 = 0;
+    let mut exit_after_ms: u64 = 0;
+    let mut watch_reg = false;
+    let mut cli_mode: Option<String> = None;
+    let mut cli_scale: Option<i32> = None;
+    let mut cli_hint: Option<String> = None;
+    let mut start_x: Option<i32> = None;
+    let mut start_y: Option<i32> = None;
+    let mut restore_only = false;
+    let args: Vec<String> = env::args().collect();
+    let mut i = 1;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--mode" if i + 1 < args.len() => { cli_mode = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--scale" if i + 1 < args.len() => { cli_scale = args[i + 1].parse::<i32>().ok().map(|v| v.clamp(50, 200)); i += 1; }
+            "--hint" if i + 1 < args.len() => { cli_hint = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--reg-id" if i + 1 < args.len() => { reg_id = args[i + 1].clone(); i += 1; }
+            "--status" if i + 1 < args.len() => { status_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
+            "--log" if i + 1 < args.len() => { log_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
+            "--owner-pid" if i + 1 < args.len() => { owner_pid = args[i + 1].parse().unwrap_or(0); i += 1; }
+            "--exit-after" if i + 1 < args.len() => { exit_after_ms = args[i + 1].parse().unwrap_or(0); i += 1; }
+            "--x" if i + 1 < args.len() => { start_x = args[i + 1].parse().ok(); i += 1; }
+            "--y" if i + 1 < args.len() => { start_y = args[i + 1].parse().ok(); i += 1; }
+            "--watch-reg" => { watch_reg = true; }
+            "--restore" => { restore_only = true; }
+            _ => {}
+        }
+        i += 1;
+    }
+    let log = Logger::new(log_path);
+    log.log(&format!("start pid={} args={}", pid_self, args[1..].join(" ")));
+    if restore_only { restore_all(&log); return; }
+
+    // ---- settings ----
+    let mut settings = read_reg_settings(&reg_id).unwrap_or_default();
+    if let Some(ref m) = cli_mode { if m == "replace" || m == "follow" { settings.mode = m.clone(); } }
+    if let Some(sc) = cli_scale { settings.scale_pct = sc; }
+    if let Some(ref h) = cli_hint { if h == "off" || h == "auto" || h == "always" { settings.hint = h.clone(); } }
+
+    let screen_w = unsafe { GetSystemMetrics(0) }.max(640);
+    let screen_h = unsafe { GetSystemMetrics(1) }.max(480);
+    let dpi = unsafe { GetDpiForSystem() } as f64;
+    let dpi_scale = dpi / 96.0;
+
+    let eff_scale = |pct: i32| -> f64 { 1.15 * dpi_scale * (pct as f64) / 100.0 };
+    let win_size = |pct: i32| -> i32 { ((300.0 * eff_scale(pct)).round() as i32).clamp(240, 900) };
+    let mut cur_scale = eff_scale(settings.scale_pct);
+    let mut win_w = win_size(settings.scale_pct);
+    let mut win_h = win_w;
+
+    // ---- V8 + original engine ----
+    let platform = v8::new_default_platform(2, false).make_shared();
+    v8::V8::initialize_platform(platform);
+    v8::V8::initialize();
+    let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
+    v8::scope!(let handle_scope, isolate);
+    let context = v8::Context::new(handle_scope, Default::default());
+    let scope = &mut v8::ContextScope::new(handle_scope, context);
+
+    macro_rules! eval {
+        ($scope:expr, $code:expr) => {{
+            let s = match v8::String::new($scope, $code) { Some(v) => v, None => { log.log("v8 string alloc failed"); std::process::exit(4); } };
+            let sc = match v8::Script::compile($scope, s, None) { Some(v) => v, None => { log.log("v8 compile failed"); std::process::exit(4); } };
+            sc.run($scope)
+        }};
+    }
+    macro_rules! get_fn {
+        ($scope:expr, $obj:expr, $name:expr) => {{
+            let k = v8::String::new($scope, $name).unwrap();
+            let v = $obj.get($scope, k.into()).unwrap();
+            let f: v8::Local<v8::Function> = v.try_into().unwrap();
+            f
+        }};
+    }
+    macro_rules! call_fn {
+        ($scope:expr, $f:expr, $recv:expr $(, $arg:expr)* $(,)?) => {{
+            let mut args: Vec<v8::Local<v8::Value>> = Vec::new();
+            $( args.push($arg); )*
+            $f.call($scope, $recv, &args)
+        }};
+    }
+
+    let t_v8 = Instant::now();
+    let src = format!("{}\n;\n{}", include_str!("../js/engine.js"), include_str!("../js/runtime.js"));
+    let source = v8::String::new(scope, &src).unwrap();
+    let script = v8::Script::compile(scope, source, None).unwrap();
+    if script.run(scope).is_none() {
+        log.log("engine eval failed");
+        std::process::exit(5);
+    }
+    let rt_val = eval!(scope, "globalThis.__rt").unwrap();
+    let rt_obj: v8::Local<v8::Object> = rt_val.try_into().unwrap();
+    let recv_val: v8::Local<v8::Value> = rt_obj.into();
+    let fn_resize = get_fn!(scope, rt_obj, "resize");
+    let fn_next = get_fn!(scope, rt_obj, "next");
+    let fn_move = get_fn!(scope, rt_obj, "move");
+    let fn_press = get_fn!(scope, rt_obj, "press");
+    let fn_scroll = get_fn!(scope, rt_obj, "scroll");
+    let fn_grab = get_fn!(scope, rt_obj, "grabH");
+    let fn_drop = get_fn!(scope, rt_obj, "drop");
+    let s_left: v8::Local<v8::Value> = v8::String::new(scope, "left").unwrap().into();
+    let s_right: v8::Local<v8::Value> = v8::String::new(scope, "right").unwrap().into();
+
+    let init_code = format!(
+        "globalThis.__rt.init({{x:{},y:{},scale:{},bw:{},bh:{},w:{},h:{}}}); 'ok'",
+        start_x.unwrap_or(screen_w / 2), start_y.unwrap_or((screen_h as f64 * 0.55) as i32),
+        cur_scale, screen_w, screen_h, win_w, win_h
+    );
+    if eval!(scope, &init_code).is_none() { log.log("rt init failed"); std::process::exit(6); }
+    let f_k = v8::String::new(scope, "f32buf").unwrap();
+    let f_val = rt_obj.get(scope, f_k.into()).unwrap();
+    let f_ab: v8::Local<v8::ArrayBuffer> = f_val.try_into().unwrap();
+    let f_ptr = f_ab.data().unwrap().as_ptr() as *const f32;
+    let f_cap = f_ab.byte_length() / 4;
+    log.log(&format!("v8 ready initMs={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={}", t_v8.elapsed().as_millis(), src.len(), win_w, win_h, cur_scale, f_cap));
+
+    // ---- window ----
+    let hwnd = unsafe {
+        let hinst = GetModuleHandleW(ptr::null());
+        let class_name = wide("JadeCursorCompanionW");
+        let title = wide("JadeCursorCompanion");
+        let wc = WNDCLASSW {
+            style: 0, lpfnWndProc: Some(wnd_proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: hinst,
+            hIcon: ptr::null_mut(), hCursor: ptr::null_mut(), hbrBackground: ptr::null_mut(),
+            lpszMenuName: ptr::null(), lpszClassName: class_name.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        let ex = 0x00080000u32 | 0x00000020u32 | 0x00000080u32 | 0x08000000u32 | 0x00000008u32;
+        let h = CreateWindowExW(ex, class_name.as_ptr(), title.as_ptr(), 0x80000000u32, -32000, -32000, win_w, win_h, ptr::null_mut(), ptr::null_mut(), hinst, ptr::null_mut());
+        if h.is_null() { log.log("CreateWindowExW failed"); std::process::exit(7); }
+        ShowWindow(h, 8); // SW_SHOWNA
+        WTSRegisterSessionNotification(h, 0);
+        h
+    };
+
+    let mut raster = Raster::new(win_w as u32, win_h as u32);
+    let mut dib = Dib::new(win_w, win_h).expect("dib");
+    let mut tick_w = win_w; let mut tick_h = win_h;
+
+    let hook = unsafe { SetWindowsHookExW(14, Some(mouse_hook), GetModuleHandleW(ptr::null()), 0) };
+    log.log(&format!("hook={}", if hook.is_null() { 0 } else { 1 }));
+
+    // owner watch
+    if owner_pid > 0 {
+        let lp = log.path.clone();
+        std::thread::spawn(move || {
+            unsafe {
+                let h = OpenProcess(0x00100000, 0, owner_pid);
+                if !h.is_null() {
+                    WaitForSingleObject(h, 0xFFFFFFFF);
+                    CloseHandle(h);
+                }
+                let l = Logger::new(lp);
+                l.log("owner exited -> restoring cursors");
+                restore_all(&l);
+                PostThreadMessageW(tid_main, 0x0012, 0, 0);
+            }
+        });
+    }
+
+    // ---- loop state ----
+    let mut held = false;
+    let mut suspended = false;
+    let mut was_suspended_for_status = false;
+    let mut cur_x = 0i32; let mut cur_y = 0i32; let mut has_cursor = false;
+    let mut left_down = false; let mut dragging = false; let mut down_x = 0i32; let mut down_y = 0i32;
+    let mut state = String::from("idle");
+    let mut ox = 0i32; let mut oy = 0i32;
+    let mut frames: u64 = 0;
+    let mut fps: f64 = 0.0; let mut fps_win_start = Instant::now(); let mut fps_win_frames: u64 = 0;
+    let mut last_status = Instant::now() - Duration::from_secs(10);
+    let mut last_reg_poll = Instant::now() - Duration::from_secs(10);
+    let mut last_desktop_poll = Instant::now() - Duration::from_secs(10);
+    let mut last_fs_poll = Instant::now() - Duration::from_secs(10);
+    let mut desktop_ok = true; let mut fullscreen = false;
+    let mut last_frame = Instant::now();
+    let mut quit = false;
+    let mut last_events_poll = Instant::now();
+    let t_start = Instant::now();
+    let mut reg_fail_logged = false;
+    let mut sleep_skip = false;
+
+    while !quit {
+        // pump messages
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            loop {
+                if PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, 1) == 0 { break; }
+                if msg.message == 0x0012 { quit = true; break; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if quit { break; }
+        if exit_after_ms > 0 && t_start.elapsed().as_millis() as u64 > exit_after_ms { break; }
+
+        // periodic settings poll
+        if watch_reg && last_reg_poll.elapsed() >= Duration::from_millis(500) {
+            last_reg_poll = Instant::now();
+            if let Some(en) = reg_dword("Software\\JadeCursor\\Companion", "Enabled") {
+                if en == 0 { log.log("registry disabled -> exit"); quit = true; }
+            }
+            if let Some(act) = reg_str("Software\\JadeCursor\\Companion", "Active") {
+                let a = act.trim();
+                if !a.is_empty() && a != reg_id { log.log("registry active changed -> exit"); quit = true; }
+            }
+            if quit { break; }
+            if let Some(rs) = read_reg_settings(&reg_id) {
+                if !reg_fail_logged { log.log("registry settings found"); reg_fail_logged = true; }
+                let mut changed = false;
+                if cli_mode.is_none() && rs.mode != settings.mode { settings.mode = rs.mode; changed = true; }
+                if cli_scale.is_none() && rs.scale_pct != settings.scale_pct { settings.scale_pct = rs.scale_pct; changed = true; }
+                if cli_hint.is_none() && rs.hint != settings.hint { settings.hint = rs.hint; changed = true; }
+                if changed {
+                    let ns = eff_scale(settings.scale_pct); let ws = win_size(settings.scale_pct);
+                    if ws != win_w {
+                        cur_scale = ns; win_w = ws; win_h = ws;
+                        raster.resize(win_w as u32, win_h as u32);
+                        dib.free();
+                        dib = Dib::new(win_w, win_h).expect("dib resize");
+                        tick_w = win_w; tick_h = win_h;
+                    } else if (ns - cur_scale).abs() > 0.0001 {
+                        cur_scale = ns;
+                    }
+                    let _ = call_fn!(scope, fn_resize, recv_val, v8::Number::new(scope, win_w as f64).into(), v8::Number::new(scope, win_h as f64).into(), v8::Number::new(scope, cur_scale).into());
+                    log.log(&format!("settings applied mode={} scale={}% hint={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, cur_scale, win_w));
+                }
+            }
+        }
+
+        // periodic desktop / fullscreen checks
+        if last_desktop_poll.elapsed() >= Duration::from_millis(700) {
+            last_desktop_poll = Instant::now();
+            desktop_ok = is_default_desktop() && !wts_session_locked();
+        }
+        if last_fs_poll.elapsed() >= Duration::from_millis(500) {
+            last_fs_poll = Instant::now();
+            fullscreen = is_fullscreen_foreground();
+        }
+        let lock_susp = unsafe { LOCK_SUSPENDED };
+        let now_susp = !desktop_ok || fullscreen || lock_susp;
+        let want_replace = settings.mode == "replace";
+        if now_susp {
+            if !suspended {
+                suspended = true;
+                if held { restore_all(&log); held = false; }
+                unsafe { ShowWindow(hwnd, 0); }
+                log.log(&format!("suspended (desktopOk={} fullscreen={} lock={})", desktop_ok, fullscreen, lock_susp));
+            }
+            if let Some(ref sp) = status_path {
+                let (ws, _privm) = mem_info();
+                let txt = format!(
+                    "pid={}\nmode={}\nscale={}\nhint={}\nholdsCursor=0\nsuspended=1\nstate=suspended\nframes={}\nfps={:.1}\nuptimeMs={}\nox={}\noy={}\nwsMB={:.1}\n",
+                    pid_self, settings.mode, settings.scale_pct, settings.hint, frames, fps, t_start.elapsed().as_millis(), ox, oy, ws
+                );
+                let tmp = sp.with_extension("tmp");
+                if fs::write(&tmp, &txt).is_ok() { let _ = fs::rename(&tmp, sp); }
+                last_status = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(16));
+            last_frame = Instant::now();
+            continue;
+        } else if suspended {
+            suspended = false;
+            unsafe { ShowWindow(hwnd, 8); }
+            last_frame = Instant::now();
+            log.log("resumed");
+        }
+        // cursor hide policy
+        if want_replace && !held {
+            let ok = hide_all(&log);
+            held = ok > 0;
+            if held { log.log("mode=replace -> holdsCursor=1"); }
+        } else if !want_replace && held {
+            restore_all(&log);
+            held = false;
+            log.log("mode=follow -> holdsCursor=0");
+        }
+
+        // frame pacing
+        let now = Instant::now();
+        let elapsed = now.duration_since(last_frame);
+        if elapsed < Duration::from_millis(15) {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        let dt = elapsed.as_secs_f64().clamp(1.0 / 240.0, 1.0 / 20.0);
+        last_frame = now;
+
+        // pointer polling
+        let mut p = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut p) } != 0 {
+            if !has_cursor {
+                cur_x = p.x; cur_y = p.y; has_cursor = true;
+                let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
+            } else if p.x != cur_x || p.y != cur_y {
+                cur_x = p.x; cur_y = p.y;
+                let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
+            }
+        }
+        // hook events
+        let n_ev = unsafe { EVN };
+        if n_ev > 0 {
+            let mut evs = [EV0; 128];
+            for k in 0..n_ev { evs[k] = unsafe { EVQ[k] }; }
+            unsafe { EVN = 0; }
+            for k in 0..n_ev {
+                let e = evs[k];
+                match e.kind {
+                    1 => { // LBUTTONDOWN
+                        left_down = true; dragging = false; down_x = e.x; down_y = e.y;
+                    }
+                    2 => { // LBUTTONUP
+                        if left_down {
+                            if dragging {
+                                let _ = call_fn!(scope, fn_drop, recv_val,);
+                                dragging = false;
+                            } else {
+                                let _ = call_fn!(scope, fn_press, recv_val, s_left, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                            }
+                        }
+                        left_down = false; dragging = false;
+                    }
+                    3 => { // RBUTTONDOWN
+                        let _ = call_fn!(scope, fn_press, recv_val, s_right, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                    }
+                    4 => { // wheel vertical
+                        let _ = call_fn!(scope, fn_scroll, recv_val, v8::Number::new(scope, 0.0).into(), v8::Number::new(scope, e.data as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                    }
+                    5 => { // wheel horizontal
+                        let _ = call_fn!(scope, fn_scroll, recv_val, v8::Number::new(scope, e.data as f64).into(), v8::Number::new(scope, 0.0).into(), v8::Number::new(scope, e.t as f64).into());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // drag detection
+        if left_down && !dragging {
+            let dx = (cur_x - down_x) as f64; let dy = (cur_y - down_y) as f64;
+            if dx * dx + dy * dy > 36.0 {
+                dragging = true;
+                let _ = call_fn!(scope, fn_grab, recv_val, v8::Number::new(scope, 2.0).into(), v8::Number::new(scope, 0.0).into());
+            }
+        }
+
+        // JS frame (when sleeping, update at 60Hz but only rasterize/present every other frame to cut idle CPU)
+        let draw_now = if state == "sleep" { sleep_skip = !sleep_skip; sleep_skip } else { sleep_skip = false; true };
+        let out_val = call_fn!(scope, fn_next, recv_val, v8::Number::new(scope, dt).into(), v8::Boolean::new(scope, draw_now).into());
+        let header = match out_val { Some(v) => v.to_rust_string_lossy(scope), None => String::new() };
+        if !header.is_empty() && header != "skip" {
+            let parts: Vec<&str> = header.split('|').collect();
+            let mut n_ops: usize = 0;
+            if parts.len() >= 11 {
+                state = parts[0].to_string();
+                ox = parts[6].parse().unwrap_or(ox);
+                oy = parts[7].parse().unwrap_or(oy);
+                let rw: i32 = parts[8].parse().unwrap_or(win_w);
+                let rh: i32 = parts[9].parse().unwrap_or(win_h);
+                n_ops = parts[10].parse().unwrap_or(0);
+                if rw != tick_w || rh != tick_h {
+                    tick_w = rw; tick_h = rh;
+                    raster.resize(rw as u32, rh as u32);
+                    dib.free();
+                    dib = Dib::new(rw, rh).expect("dib sync resize");
+                }
+            }
+            if n_ops > f_cap { n_ops = f_cap; }
+            let ops: &[f32] = unsafe { std::slice::from_raw_parts(f_ptr, n_ops) };
+            raster.rasterize(ops);
+            let hint_on = match settings.hint.as_str() { "always" => true, "auto" => settings.mode == "replace", _ => false };
+            let bgra = raster.to_bgra();
+            if hint_on && has_cursor {
+                draw_hint_ring(bgra, tick_w, tick_h, cur_x - ox, cur_y - oy);
+            }
+            unsafe {
+                if !dib.bits.is_null() && bgra.len() == (tick_w as usize) * (tick_h as usize) * 4 {
+                    ptr::copy_nonoverlapping(bgra.as_ptr(), dib.bits, bgra.len());
+                }
+                let dst = POINT { x: ox, y: oy };
+                let size = SIZE { cx: tick_w, cy: tick_h };
+                let srcp = POINT { x: 0, y: 0 };
+                let bf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
+                UpdateLayeredWindow(hwnd, ptr::null_mut(), &dst, &size, dib.mem_dc, &srcp, 0, &bf, 2);
+            }
+            frames += 1;
+            fps_win_frames += 1;
+        }
+        // fps calc
+        let fw = fps_win_start.elapsed().as_secs_f64();
+        if fw >= 1.0 {
+            fps = fps_win_frames as f64 / fw;
+            fps_win_start = Instant::now();
+            fps_win_frames = 0;
+        }
+        // status
+        if status_path.is_some() && last_status.elapsed() >= Duration::from_millis(400) {
+            last_status = Instant::now();
+            let (ws, _priv) = mem_info();
+            let txt = format!(
+                "pid={}\nmode={}\nscale={}\nhint={}\nholdsCursor={}\nsuspended={}\nstate={}\nframes={}\nfps={:.1}\nuptimeMs={}\nox={}\noy={}\nwsMB={:.1}\n",
+                pid_self, settings.mode, settings.scale_pct, settings.hint, if held { 1 } else { 0 }, if suspended { 1 } else { 0 }, state, frames, fps, t_start.elapsed().as_millis(), ox, oy, ws
+            );
+            if let Some(ref sp) = status_path {
+                let tmp = sp.with_extension("tmp");
+                if fs::write(&tmp, &txt).is_ok() { let _ = fs::rename(&tmp, sp); }
+            }
+        }
+        // engine events log (occasionally)
+        if last_events_poll.elapsed() >= Duration::from_millis(1000) {
+            last_events_poll = Instant::now();
+            let k = v8::String::new(scope, "events").unwrap();
+            if let Some(v) = rt_obj.get(scope, k.into()) {
+                let fres: Result<v8::Local<v8::Function>, _> = v.try_into();
+                if let Ok(f) = fres {
+                    if let Some(ev) = f.call(scope, recv_val, &[]) {
+                        let s = ev.to_rust_string_lossy(scope);
+                        if !s.is_empty() { log.log(&format!("engine events: {}", s)); }
+                    }
+                }
+            }
+        }
+    }
+
+    // cleanup
+    if held { restore_all(&log); }
+    unsafe {
+        if !hook.is_null() { UnhookWindowsHookEx(hook); }
+    }
+    dib.free();
+    let (ws, privm) = mem_info();
+    log.log(&format!("exit frames={} uptimeMs={} wsMB={:.1} privMB={:.1}", frames, t_start.elapsed().as_millis(), ws, privm));
+    drop(scope);
+    let _ = handle_scope;
+}

@@ -49,7 +49,7 @@ namespace JadeCursorSetup
         public const string RunName = "JadeCursor";
         public const string TrayAppName = "光标管家";
         public const string WizardTitle = "光标管家 · 主题安装向导";
-        public const string SoftwareVersion = "4.5.2";
+        public const string SoftwareVersion = "4.6.0";
         public const string ShortcutName = "光标管家";
         public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk"); } }
         public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName + ".lnk"); } }
@@ -664,7 +664,9 @@ namespace JadeCursorSetup
                 foreach (Process p in Process.GetProcessesByName("JadeCursorTray")) { try { p.Kill(); } catch { } }
                 Thread.Sleep(500);
                 Directory.CreateDirectory(AppDir);
-                foreach (string name in new[] { "JadeCursorTray.exe", "JadeCursorSetup.exe" })
+                var names = new List<string> { "JadeCursorTray.exe", "JadeCursorSetup.exe" };
+                if (File.Exists(Path.Combine(PackageDir, "JadeCursorCompanion.exe"))) names.Add("JadeCursorCompanion.exe");
+                foreach (string name in names)
                 {
                     string dst = Path.Combine(AppDir, name);
                     string src = Path.Combine(PackageDir, name);
@@ -710,6 +712,13 @@ namespace JadeCursorSetup
                     string traySrc = PackTraySource();
                     if (!SamePath(traySrc, TrayExePath)) File.Copy(traySrc, TrayExePath, true);
                     if (!SamePath(Application.ExecutablePath, SetupExePath)) File.Copy(Application.ExecutablePath, SetupExePath, true);
+                    string compSrc = Path.Combine(PackageDir, "JadeCursorCompanion.exe");
+                    if (File.Exists(compSrc))
+                    {
+                        string compDst = Path.Combine(AppDir, "JadeCursorCompanion.exe");
+                        if (!SamePath(compSrc, compDst)) File.Copy(compSrc, compDst, true);
+                        log("已部署替身引擎 JadeCursorCompanion.exe 到 " + AppDir);
+                    }
                 }
                 catch (Exception ex) { log("!复制程序文件失败：" + ex.Message); return false; }
                 log("已部署 " + TrayAppName + " 到 " + AppDir);
@@ -949,6 +958,9 @@ namespace JadeCursorSetup
             }
             catch { }
 
+            try { foreach (var p in Process.GetProcessesByName("JadeCursorCompanion")) { try { p.Kill(); } catch { } } } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\JadeCursor\Companion", false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\JadeCursor\Companions", false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(CfgKey, false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
             log("已移除 守护配置 / 主题登记 / 卸载登记");
