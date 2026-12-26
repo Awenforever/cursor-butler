@@ -123,4 +123,4 @@
 - [x] M3 灵动：10 条 Verlet 弹簧链（发 4+侧 2+裙尾 2+权杖飘带 2）、挤压拉伸弹簧、随机眨眼+连眨、耳抖、呆毛、眼神追鼠标、8 种 idle 随机小动作、11 态表情、伪 3D 转体（横向压缩+背面后脑勺）、睡眠持杖收拢
 - [x] M4 ustc-wmw 逐帧验证（新规则：测试只在 ustc-wmw，valentines/invictus 焦点零抢占；`C:\Users\Administrator\cc-sim` 暂存）：28s 1700 帧 60.7 fps、WS 43.6 MB、11 态 148 采样帧、0 JS 异常；twirl 抽帧正/背面切换确认；zip 独立解包 63.6 fps / 30.9 MB
 - [x] M5 发布 cursor-themes `48cd9c7`：`little-fairy-companion-v7.0.0.zip` 181,517 B `83c8f581…`（asset 948734820）+ `companions.json` 4,887 B `f826d9a2…`（asset 948735789），删旧 v6.1.0 zip/companions asset，删 `fairy_tex.png`；NAS 镜像同步校验（18090 HTTP 200）
-- [ ] M6 ustc-wmw 真机桌面部署与 17/17 自检（下一轮进行）
+- [x] M6 ustc-wmw 真机桌面部署与 17/17 自检（2026-12-27：以交互会话计划任务升级 Tray/Setup/Companion/Paw 至 5.1.0 + 安装并应用 little-fairy v7.0.0；`engineJs=103560B`、follow / hint=on / sleep、32 fps / WS 36–41 MB、`--check-update latest=5.1.0 current=5.1.0 newer=False`、`--self-check 17/17 ok`、`InstalledVersion=5.1.0`、注册表 `Companions\little-fairy Version=7.0.0`；临时任务 `cc-v7deploy` 与 `cc-sim`/`cc-cat`/`cc-v7deploy` 已清）
