@@ -277,19 +277,19 @@ partial class DesktopCat : Form
                 if (sc != null)
                 {
                     int v = Math.Max(50, Math.Min(200, Convert.ToInt32(sc)));
-                    if (v != companionScalePct) { companionScalePct = v; ready = false; }
+                    if (v != companionScalePct) { companionScalePct = v; ready = false; CompanionLog("settings scale=" + v); }
                 }
                 object sn = k.GetValue("PawSound");
                 if (sn != null)
                 {
                     bool on = Convert.ToInt32(sn) != 0;
-                    if (on != companionSound) { companionSound = on; effects.SetVolume(on ? 35 : 0); }
+                    if (on != companionSound) { companionSound = on; effects.SetVolume(on ? 35 : 0); CompanionLog("settings sound=" + (on ? 1 : 0)); }
                 }
                 object yn = k.GetValue("PawYarn");
                 if (yn != null)
                 {
                     bool on = Convert.ToInt32(yn) != 0;
-                    if (on != companionYarn) { companionYarn = on; yarn = on; }
+                    if (on != companionYarn) { companionYarn = on; yarn = on; CompanionLog("settings yarn=" + (on ? 1 : 0)); }
                 }
             }
         }

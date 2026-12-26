@@ -245,10 +245,6 @@ namespace JadeCursor
             }
             catch { }
             res.Add(builtin);
-            for (int pi = 0; pi < PawIds.Length; pi++)
-            {
-                res.Add(new CompanionEntry { Id = PawIds[pi], Name = PawNames[pi], Version = "1.5.4", Summary = PawSummary, Engine = "paw-3d", Builtin = true, Installed = true, Root = "" });
-            }
             try
             {
                 using (var root = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companions"))
@@ -277,6 +273,10 @@ namespace JadeCursor
                 }
             }
             catch { }
+            for (int pi = 0; pi < PawIds.Length; pi++)
+            {
+                res.Add(new CompanionEntry { Id = PawIds[pi], Name = PawNames[pi], Version = "1.5.4", Summary = PawSummary, Engine = "paw-3d", Builtin = true, Installed = true, Root = "" });
+            }
             return res;
         }
 

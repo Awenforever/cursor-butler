@@ -771,7 +771,7 @@ namespace JadeCursor
 
             segPawYarn = new GlassSegmented();
             segPawYarn.Items = new string[] { "关", "开" };
-            segPawYarn.Bounds = Ui.Ri(536, 114, 148, 32);
+            segPawYarn.Bounds = Ui.Ri(536, 36, 148, 32);
             segPawYarn.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segPawYarn);
 
@@ -932,10 +932,11 @@ namespace JadeCursor
             float tx = MX + 114;
             Ui.Text(g, "当前生效替身", Ui.F(9.5f, false), Ui.TextLo, Ui.R(tx, HeroY + 8, 260, 16), StringAlignment.Near, StringAlignment.Center, false);
             Ui.Text(g, actName, Ui.F(17.5f, true), Color.White, Ui.R(tx, HeroY + 22, 460, 28), StringAlignment.Near, StringAlignment.Center, false);
-            string chip = actBuiltin ? "内置" : ("v" + actVer);
+            bool actPaw = Companion.IsPawId(compActId);
+            string chip = actPaw ? "3D" : (actBuiltin ? "内置" : ("v" + actVer));
             Font cf = Ui.F(9f, false);
             float cy = HeroY + 56;
-            Ui.Chip(g, chip, cf, Ui.P(tx), Ui.P(cy), actBuiltin ? Color.FromArgb(56, 52, 211, 153) : Color.FromArgb(56, 56, 189, 248), actBuiltin ? Color.FromArgb(167, 243, 208) : Color.FromArgb(186, 230, 253));
+            Ui.Chip(g, chip, cf, Ui.P(tx), Ui.P(cy), (actBuiltin && !actPaw) ? Color.FromArgb(56, 52, 211, 153) : Color.FromArgb(56, 56, 189, 248), (actBuiltin && !actPaw) ? Color.FromArgb(167, 243, 208) : Color.FromArgb(186, 230, 253));
             float chipW = Ui.Measure(g, chip, cf).Width / Ui.S + 14f;
             string st = CompanionStatusTail();
             Ui.Text(g, st, Ui.F(9.5f, false), !avail ? Ui.Danger : (en ? Ui.TextMid : Color.FromArgb(253, 186, 116)), Ui.R(tx + chipW + 10, cy - 2, 460, 22), StringAlignment.Near, StringAlignment.Center, false);
@@ -970,7 +971,7 @@ namespace JadeCursor
                 {
                     Ui.Text(g, "声音", lf, Ui.TextHi, Ui.R(24, 36, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
                     Ui.Text(g, "大小", lf, Ui.TextHi, Ui.R(24, 72, 84, 36), StringAlignment.Near, StringAlignment.Center, false);
-                    Ui.Text(g, "毛线球", lf, Ui.TextHi, Ui.R(448, 114, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
+                    Ui.Text(g, "毛线球", lf, Ui.TextHi, Ui.R(448, 36, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
                 }
                 else
                 {

@@ -95,6 +95,7 @@ namespace JadeCursor
         public const int WM_APP_COMPANION_ON = 0x8000 + 10;
         public const int WM_APP_COMPANION_OFF = 0x8000 + 11;
         public const int WM_APP_COMPANION_CHG = 0x8000 + 12;
+        public const int WM_APP_COMPANION_SWITCH = 0x8000 + 13;
         const int WTS_CONSOLE_CONNECT = 0x1;
         const int WTS_REMOTE_CONNECT = 0x3;
         const int WTS_SESSION_LOGON = 0x5;
@@ -154,6 +155,12 @@ namespace JadeCursor
                     break;
                 case WM_APP_COMPANION_CHG:
                     TrayUi.NotifyChanged();
+                    break;
+                case WM_APP_COMPANION_SWITCH:
+                    {
+                        Companion.SetActive(Companion.ActiveId);
+                        TrayUi.NotifyChanged();
+                    }
                     break;
                 case WM_APP_REFRESH:
                     Program.ApplyDesired();   // re-apply in the interactive session so CLI switches refresh the live cursor
@@ -234,7 +241,7 @@ namespace JadeCursor
             {
                 var cst = Companion.ReadStatus();
                 var cse = Companion.ReadSettings(Companion.ActiveId);
-                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " hintColor=" + cse.HintColor + " hintShape=" + cse.HintShape + " outline=" + cse.HintOutline + " fill=" + cse.HintFill + " toy=" + cse.Toy + " trail=" + cse.Trail + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
+                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " hintColor=" + cse.HintColor + " hintShape=" + cse.HintShape + " outline=" + cse.HintOutline + " fill=" + cse.HintFill + " toy=" + cse.Toy + " trail=" + cse.Trail + " sound=" + (cse.PawSound ? "on" : "off") + " yarn=" + (cse.PawYarn ? "on" : "off") + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
                 Environment.Exit(0);
             }
             if (args.Any(delegate(string a) { return a == "--companion-list"; }))
@@ -243,6 +250,24 @@ namespace JadeCursor
                 CliLogLine("companion-list count=" + cl.Count);
                 foreach (var e in cl) CliLogLine("  " + e.Id + " | " + e.Name + " | v" + e.Version + " | " + (e.Builtin ? "builtin" : "installed"));
                 Environment.Exit(0);
+            }
+            {
+                string cuse = GetArgValue(args, "--companion-use");
+                if (cuse != null)
+                {
+                    IntPtr hw = FindMsgWindow();
+                    if (hw != IntPtr.Zero)
+                    {
+                        Companion.WriteActive(cuse);
+                        Companion.WriteEnabled(true);
+                        Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_SWITCH, IntPtr.Zero, IntPtr.Zero);
+                        CliLogLine("companion-use requested=" + cuse);
+                        Environment.Exit(0);
+                    }
+                    Companion.SetActive(cuse);
+                    CliLogLine("companion-use active=" + Companion.ActiveId);
+                    Environment.Exit(0);
+                }
             }
             {
                 string cset = GetArgValue(args, "--companion-setting");
@@ -264,11 +289,13 @@ namespace JadeCursor
                         else if (k == "toy" && (v == "yarn" || v == "mouse" || v == "paper" || v == "none")) cs.Toy = v;
                         else if (k == "trail" && (v == "short" || v == "normal" || v == "long")) cs.Trail = v;
                         else if (k == "hintshape" && Companion.IsHintShape(v)) cs.HintShape = v;
+                        else if (k == "sound") cs.PawSound = (v == "on" || v == "1" || v == "true");
+                        else if (k == "yarn") cs.PawYarn = (v == "on" || v == "1" || v == "true");
                     }
                     Companion.SaveSettings(cid, cs);
                     IntPtr hw = FindMsgWindow();
                     if (hw != IntPtr.Zero) Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_CHG, IntPtr.Zero, IntPtr.Zero);
-                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " hintColor=" + cs.HintColor + " hintShape=" + cs.HintShape + " outline=" + cs.HintOutline + " fill=" + cs.HintFill + " toy=" + cs.Toy + " trail=" + cs.Trail);
+                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " hintColor=" + cs.HintColor + " hintShape=" + cs.HintShape + " outline=" + cs.HintOutline + " fill=" + cs.HintFill + " toy=" + cs.Toy + " trail=" + cs.Trail + " sound=" + (cs.PawSound ? "on" : "off") + " yarn=" + (cs.PawYarn ? "on" : "off"));
                     Environment.Exit(0);
                 }
             }
