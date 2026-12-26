@@ -44,7 +44,7 @@
 
 - [x] E1 构建 Companion 45,784,576 B `87d993a6…` / Tray 452,096 B `7c18eb30…` / Setup 151,552 B `6430711f…`（v4.8.0）
 - [x] E2 docs：CHANGELOG、README、COMPANION-SPEC、TEST-REPORT-v4.8.0
-- [~] E3 valentines 部署 + 截图 + `--self-check` 17/17 ok（16:18:41）+ 小精灵 v2.0.0 实机运行（follow / hint=on / 63fps / 42MB / 43MB）；最终 4.8.0 exe 重新部署与 cc-* / cc-test 清理见最终态
+- [x] E3 valentines 部署最终 4.8.0 exe（192.168.？略）+ 截图 + `--self-check` 17/17 ok（16:30:07，小精灵 2.0.0 运行中 follow/hint=on/63fps/WS 43MB）+ cc-* 任务（含旧 cc-probe10/11）与 `C:Userskingcc-test` 已清理；ustc-wmw 未触碰
 - [x] E4 cursor-themes `main` @ `3f5df74`、library Release 资产校验通过、NAS 同步
 - [x] E5 CollabCenter 记账（PROJECT → LOG append-only，R9u）
 

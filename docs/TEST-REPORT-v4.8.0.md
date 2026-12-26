@@ -36,4 +36,5 @@
 
 ## 4. 已知 residual（未覆盖/待人工）
 
+- 最终态（2026-12-26 16:30 +0800）：valentines 部署 4.8.0 候选（Tray pid 35888 / Companion pid 38492），小精灵 v2.0.0 Active（follow / hint=on / 63 fps / WS 43 MB），`--self-check` 17/17 ok；cc-ui2/cc-ui3/cc-p16/cc-final/cc-probe10/cc-probe11 与 `C:Userskingcc-test` 已清理；ustc-wmw 未触碰。
 - R11 真实锁屏/解锁与全屏独占游戏挂起（WTS 已实现，需人工验收）；R12 多显示器混合 DPI / UWP 全屏；R13 卸载向导破坏性回归；R14 空闲 CPU 分档降帧（只做 sleep 隔帧）；R15 engine.js 版权无书面授权；R16 玩具缩放/挂起瞬间/音效；R17 v4.8.0 未发 cursor-butler Release；小精灵 50%/200% 缩放与多屏未测；R18 详情窗未真机截图、预览窗 topmost 不可拖动；R19 星芒/仙女棒 sprite 不可重着色（custom 仅圆环生效）、valentines 真鼠标逐动作验收待人工。
