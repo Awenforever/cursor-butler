@@ -73,5 +73,5 @@
 - [x] G1 helper opcode 18 `warped sprite + limb parts`：软边椭圆 puppet-warp（cu,cv,ru,rv,pu,pv,ang,du,dv ×≤4，falloff 0.55）叠加 opcode 17 基础形变；cargo release 45,797,376 B；opcode 17 兼容
 - [x] G2 `fairy.js` v4.0.0：`sink.warpParts` + `buildLimbs(idx)`（权杖手臂绕肩抬臂/垂手摆动/双腿踢蹬，按 11 态给幅度），施法光点随抬臂偏移；N2 原画/7 视角/眨眼/11 态与特效全部保留
 - [x] G3 逐帧验证：`evidence-local/r9v-20261226/fairy-v4/sim1/` 218 帧 / 11 态（cast 14, dizzy 15, fly 48, grabbed 10, idle 47, rest 13, sleep 15, tossed 11, twinkle 7, twirl 26, wake 12）；对比 v3 baseline `sim_base/`：每态 changedPx 4,256–21,640、avgDelta 0.70–7.16/255；`compare_cast/grabbed/fly/twirl.png` 并排目检无撕裂
-- [x] G4 发布：`little-fairy-companion-v4.0.0.zip` 465,581 B sha256 `1b0b2803…`；Release asset 945593153 digest 校验通过；`companions.json` 888 B `260d724d…`（asset 945594242）；旧 v3 zip/v2 companions asset 已删除；NAS sync 因 ugreen-nas 连接超时待重试（见 R21）
+- [x] G4 发布：`little-fairy-companion-v4.0.0.zip` 465,581 B sha256 `1b0b2803…`；Release asset 945593153 digest 校验通过；`companions.json` 888 B `260d724d…`（asset 945594242）；旧 v3 zip/v2 companions asset 已删除；NAS 镜像已同步：sync.py 因 GitHub TLS EOF 失败 → ssh 直传 v4 zip + 重写本地 URL 的 companions.json（sha256 校验一致、18090 HTTP 200、移除 v3 zip），R21 closed
 - [x] G5 valentines：helper 45,797,376 B 部署；切 little-fairy v4 → pid 24048 engineJs=64968B 62fps fly WS34MB self-check 17/17 ok；切回 paw-orange → pid 25904 coat=1 sit 44fps WS43MB self-check 17/17 ok
