@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.9.0 (2026-12-26 · 小精灵真·分层切图 + 发布)
+- **小精灵 v5.0.0 真·分层切图骨架**：放弃 v4.x 整图/软边扭曲，改为 `fairy_parts.png` 部件图集（7 视角 × 7 图层：左翼 / 右翼 / 左腿 / 右腿 / 自由手 / 权杖手臂 / 底图，1820×1820）＋ `fairy.js` 分层渲染器：每层带独立关节 pivot，按状态做真实旋转/平移合成（双翼拍打/收拢、双腿绕髋交替踢蹬、垂手摆动、权杖手臂绕肩抬臂施法、头部随整体倾斜/点头；底图被手臂/权杖遮挡处按邻近色补洞）。保留 7 视角无缝切换/交叉淡化、眨眼/闭眼、11 态控制器、施法光点（随权杖层变换）、星环/Zzz。
+- **helper 性能优化**：`blit_atlas` 移除每次 sprite 拷贝整张 atlas 的 `to_vec()`，分层渲染从 ~10 fps 提升至 30–37 fps（480 仿真）/ **valentines 真机 63 fps、WS 45.6 MB**；Companion 45,796,352 B `cec54ce1…`。
+- **发布与验收**：GitHub Release v4.9.0（id 498478568，latest）含 Setup `5722cd9e…` / Tray `b1cbb7cf…` / Companion `cec54ce1…` / Paw `68d3e96e…` / latest.json `c551253f…`；cursor-themes `2516893` 发布 `little-fairy-companion-v5.0.0.zip`（497,255 B `3791ac38…`）+ `companions.json` 4,825 B `70527b36…`；NAS 镜像手动同步 v4.9.0 与 v5.0.0；valentines 升级 v4.9.0、`--check-update 4.9.0/4.9.0 newer=False`、小精灵 v5 真机 `engineJs=67315B` idle 63 fps 17/17 ok；本地 `fairy-v5/sim5e` 240 帧/11 态逐帧验证。
+
 ## v4.8.0 (2026-12-26 · 正式发布)
 - **小精灵 v4.1.0 与替身库内置 3D 猫**：
   - 小精灵 v4.1.0：在 v4.0.0 肢体分件（opcode 18 权杖手臂/垂手/双腿）上新增头部绕颈分件（点头/歪头/惊讶晃动/睡眠垂头，闭眼遮罩同步旋转），`fairy.js` 66,342 B；本地 212 帧/11 态 `fairy-v4/sim2/` 与 `sheets2/` 逐帧验证（闭眼对齐、无撕裂）；发布 `little-fairy-companion-v4.1.0.zip` 465,917 B sha256 `2d7614e9…`（Release asset 945695394 digest 校验）；`companions.json` 4,793 B `44959ffa…`（asset 945696297）；NAS 镜像手动同步（移除 v4.0.0 zip，18090 HTTP 200）；valentines 部署运行 v4.1.0（engineJs=66342B、59 fps、WS 34 MB、17/17 ok）。

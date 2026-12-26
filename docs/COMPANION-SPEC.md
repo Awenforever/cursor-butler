@@ -1,5 +1,7 @@
 # 光标替身协议（Companion Spec v0.7 · 2026-12-26 增补）
 
+> v1.0（2026-12-26 v4.9.0）：小精灵 v5.0.0 改为真·分层切图：部件图集 `fairy_parts.png`（1820×1820，cols=7 views × rows=7 layers：[wingL, wingR, legL, legR, freeArm, staffArm, base]），`fairy.js` 用既有 opcode 12（sink.sprite）按图层中心/旋转绘制每个切图层，按关节 pivot 计算 C' = C + R(rot)·(P - R(ang)·P + T) 实现绕肩/髋/背的旋转平移；底图被遮挡处离线补色；不再依赖 opcode 17/18（保留兼容）；helper `blit_atlas` 去除整图 atlas 拷贝（每帧每层 13MB memcpy），分层 7 层渲染 30–37 fps / 真机 63 fps；companions.json 需 atlas=fairy_parts.png rows=7。
+
 > v0.9（2026-12-26 增补）：helper 新增 opcode 18 `warped sprite + limb parts`（在 opcode 17 基础形变上叠加最多 4 个软边椭圆 puppet-warp 部件：`[cu,cv,ru,rv,pu,pv,ang,du,dv]`，以 `w= smooth01((1-r)/0.55)` 在 ROI 内绕 pivot 逆向旋转/平移），供小精灵 v4.0.0 做权杖手臂绕肩抬臂施法、前视垂手反向摆动、双腿绕髋踢蹬；opcode 17 保持兼容；Companion 构建 45,797,376 B。
 
 > v0.8（2026-12-26 增补）：PawCursor 3D 猫（MIT）以 `JadeCursorPaw.exe --companion --coat N --scale P --sound 0|1 --yarn 0|1 --reg-id <id> --owner-pid <pid> --status <file> --log <file>` 接入；替身 id `paw-black/paw-orange/paw-white/paw-calico/paw-silver-tabby/paw-mackerel/paw-siamese/paw-tuxedo/paw-ragdoll/paw-blue/paw-golden/paw-silver`（12 花色），`Mode` 强制 follow、`hint=off`、`holdsCursor=0`，status 字段同现有 CompanionStatus（含 state/frames/fps/wsMB）；PawSound/PawYarn 每 400ms 轮询注册表热生效，`--companion-setting` 支持 `sound=on|off,yarn=on|off`；CLI `--companion-use <id>` 经托盘 WM_APP_COMPANION_SWITCH 在托盘进程内启停；列表顺序 猫→已装替身→12 只 3D 猫；对比报告 `docs/PAWCURSOR-COMPARISON.md`

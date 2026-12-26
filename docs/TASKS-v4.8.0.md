@@ -90,3 +90,11 @@
 - [x] I1 小精灵 v4.1.0 头部分件（绕颈点头/歪头/惊讶/垂头，闭眼遮罩同步）；本地 sim2 212 帧/11 态 sheets2 目检通过
 - [x] I2 发布 v4.1.0 zip 465,917 B `2d7614e9…` + companions.json 4,793 B `44959ffa…` + NAS 镜像同步（移除 v4.0.0 zip）+ valentines 部署运行（engineJs=66342B, 59fps, 17/17 ok）
 - [x] I3 替身库登记 12 只内置 PawCursor 3D 猫（`paw-*` builtin）；cursor-themes `2ee6a87`；NAS/GitHub 同步
+
+## J. v4.9.0 小精灵 v5.0.0 真·分层切图（2026-12-26）
+
+- [x] J1 N2 7 帧重建部件图集 `fairy_parts.png`（1820×1820，7 视角 × 7 图层：wingL/wingR/legL/legR/freeArm/staffArm/base；肤色凸包四肢、多边形+胶囊权杖、外翼多边形、底图补洞）；单帧 mask/layer 目检
+- [x] J2 `fairy.js` v5.0.0 分层渲染（`drawN2RigFrame`/`drawPart`/`buildRigPose`，opcode 12，关节 pivot 旋转；11 态真实动作；保留 7 视角/眨眼/特效）
+- [x] J3 helper `blit_atlas` 去整图拷贝，分层渲染 10→30–37 fps（仿真）/ 63.2 fps（valentines 真机）
+- [x] J4 逐帧验证 `fairy-v5/sim5e` 240 帧采样 / 11 态（helper 1054 帧/28s），0 JS 异常；`sheets5e` 15 sheet + 11 state + 关键帧目检
+- [x] J5 发布 cursor-butler v4.9.0（Release id 498478568，5 资产 digest 校验）+ cursor-themes `little-fairy-companion-v5.0.0.zip`（497,255 B `3791ac38…`）+ companions.json 4,825 B `70527b36…` + NAS 两仓镜像手动同步（18090 HTTP 200）+ valentines 升级/running/17/17 ok

@@ -95,3 +95,15 @@
 | 替身库真机截图 | ✅ valentines `--store` → 替身分区：`p_store_paw.png`（900×675，顶部「共 14 个替身」）显示「猫 内置」「黑猫/橘猫/白猫·灰心/三花… 内置 + PawCursor 3D 猫 · MIT 摘要 + v1.5.4」，当前橘猫为「使用中 · 内置」，其余内置 3D 猫右侧为「应用」按钮（无安装/移除）；证据 `evidence-local/r9v-20261226/valentines-paw/p_store_paw.png`、`probe-store.log` |
 | 缩放覆盖（R17 部分） | ✅ 本地 `--sim fairy --scale 50/200 --exit-after 6500`：50% 53 帧（idle/fly/cast/twinkle/twirl）、200% 48 帧（cast/idle/twinkle/twirl）均正常出帧无崩溃（`evidence-local/r9v-20261226/fairy-v4/scale50/`、`scale200/`）；真机多屏混合 DPI 仍未测 |
 | 最终清理 | ✅ `cc-storeprobe/cc-storeclean/cc-f41` 任务与 `C:\Users\king_\cc-store`、`C:\Users\king_\cc-f41` 已删；valentines 托盘 pid 29240 / paw-orange pid 39648（follow/sleep 41 fps），`--self-check 17/17 ok`（18:02:11）；ustc-wmw 未触碰 |
+
+
+## 10. 小精灵 v5.0.0 真·分层切图 + v4.9.0 发布（2026-12-26 增补）
+
+| 项 | 结果 |
+|---|---|
+| 真分层切图 | ✅ 从 N2 7 帧透明图集重建 `fairy_parts.png`（1820×1820，7 视角 × 7 图层：wingL/wingR/legL/legR/freeArm/staffArm/base）；遮罩：腿部=肤色凸包+1px 膨胀（左右按 SplitX 拆分），手臂/权杖手臂=肤色凸包 ∪ 权杖星/飘带多边形+精确杆身胶囊（逐帧扫描亮杆拟合中心线），双翼=外翼多边形+2px 膨胀，底图=其余像素且移除肢体/权杖处按邻近亮色环平均补洞（透明背景处不补）；单帧图层调试图 `rig/mask_f*.png`、`rig/layer_f*_*.png` |
+| 分层渲染 | ✅ `fairy.js` 67,315 B：`drawN2RigFrame` 按 wingL→wingR→legL→legR→base→(blink)→freeArm→staffArm 顺序用 opcode 12 绘制；`drawPart` 用关节 pivot 公式；`buildRigPose` 按 11 态给左右翼拍打/收拢、左右腿交替踢蹬、垂手摆动、权杖手臂抬臂（cast/twinkle/twirl/grabbed/tossed/dizzy/wake/sleep 分态）；施法光点随权杖层变换；保留 7 视角无缝切换、眨眼、11 态与全部特效 |
+| 性能 | ✅ `blit_atlas` 去除 `src.data().to_vec()` 整图 13MB/层拷贝；本地 480 仿真从 ~10 fps → 30–37 fps（28s 1054 帧）；valentines 真机 489×489 `engineJs=67315B` idle **63.2 fps**、WS 45.6 MB、`--self-check 17/17 ok` |
+| 逐帧验证 | ✅ `evidence-local/r9v-20261226/fairy-v5/sim5e/` 240 帧采样 / 11 态全部捕获（cast 12, dizzy 12, fly 40, grabbed 9, idle 82, rest 22, sleep 15, tossed 8, twinkle 5, twirl 21, wake 9；helper 总帧 1054 / 28s）；`sheets5e/` 15 contact sheet + 11 state 图；`out_cast/grabbed/sleep/fly/state_*.png` 480px 关键帧目检：抬臂施法（权杖+臂真旋转）、拖拽踢腿/翼拍打、睡眠收翼垂头无漂浮碎片；0 JS 异常 |
+| 发布 | ✅ cursor-butler v4.9.0（Release id 498478568，latest）：Setup 152,064 B `5722cd9e…` / Tray 605,184 B `b1cbb7cf…` / Companion 45,796,352 B `cec54ce1…` / Paw 817,152 B `68d3e96e…` / latest.json 1,144 B `c551253f…`（API digest 一致）；cursor-themes `2516893`：`little-fairy-companion-v5.0.0.zip` 497,255 B `3791ac38…`（asset 946781876 digest 一致）、`companions.json` 4,825 B `70527b36…`（asset 946782198）；旧 v4.1.0 zip asset 已删；NAS 两仓镜像手动同步（18090 HTTP 200，version=4.9.0 / v5.0.0） |
+| valentines | ✅ 升级 Tray 605,184 / Setup 152,064 / Companion 45,796,352 / Paw 817,152 + 安装小精灵 v5（fairy.js 67,315 / fairy_parts.png 428,959 / companion.json v5.0.0，移除旧 fairy_atlas.png）；`--check-update latest=4.9.0 current=4.9.0 newer=False`；切 little-fairy v5：pid 33108 idle 63 fps WS 45.6 MB 17/17 ok；任务 `cc-v5deploy` 与 `C:\Users\king_\cc-v5` 已清（`evidence-local/r9v-20261226/deploy_v5/run.log`） |
