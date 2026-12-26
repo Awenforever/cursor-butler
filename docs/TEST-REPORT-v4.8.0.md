@@ -54,3 +54,14 @@
 | 切换/生命周期 | ✅ 应用黑猫（UI Apply，coat=0）→ 切小精灵（`--companion-use little-fairy`：JadeCursorCompanion.exe pid 37732，state=fly 63.5fps，hint=on，Paw 退出）→ 切橘猫（coat=1，Paw pid 38860）→ 切暹罗（coat=6，pid 16344）→ 回橘猫（coat=1，pid 28120）；最终 `--companion-status`：active=paw-orange running=1 state=sit 55fps WS 41.4MB |
 | 自检与光标 | ✅ `--self-check result=17/17 ok`（follow 模式不持有光标）；`paw-companion.log` 启动记录 pid/coat/scale；ustc-wmw 未触碰；valentines 上无其他 agent 残留窗口/任务（`cc-paw*` 已清） |
 | 证据 | `evidence-local/r9v-20261226/valentines-paw/`（p_paw_*.png、p_paw_top2/mid2.png、deploy.log、deploy2.log、probe-paw.log、probe-orange.log）、`evidence-local/r9v-20261226/deploy_paw/`（部署脚本/二进制/Probe 源）、`evidence-local/r9v-20261226/PawCursor-src`/`PawCursor-git` |
+
+
+## 6. 小精灵 v4.0.0 肢体级分件形变（2026-12-26 增补）
+
+| 项 | 结果 |
+|---|---|
+| helper opcode 18 | ✅ Rust 新增 `draw_limb_pm`（opcode 18：idx,cx,cy,w,h,alpha,rot + opcode17 全部形变参数 + np + np×9 部件 [cu,cv,ru,rv,pu,pv,ang,du,dv]；软边椭圆权重 `smooth01((1-r)/0.55)`），cargo release 45,797,376 B sha256 `3fea40c568e64e08c4c77e042114755c74b72993c35daad1e8aa8e2bb99cbd2d`；opcode 17 未变 |
+| fairy.js v4.0.0 | ✅ 64,968 B；`sink.warpParts` + `buildLimbs(idx)`：权杖手臂 ROI(±0.44,-0.02, r0.50×0.80) 绕肩(±0.10,-0.40) 抬臂（cast 0.21·raiseWand+抖动、twinkle/twirl/grabbed/tossed/dizzy/wake/sleep/fly 分态）、前视(idx1/2) 垂手 ROI(∓0.40,-0.20) 反向摆动、双腿 ROI(∓0.12,0.62, r0.34×0.40) 绕髋(∓0.10,0.20) 踢蹬；施法光点随抬臂上移 |
+| 逐帧验证（本地 `--reg-id little-fairy --sim fairy --exit-after 20700`） | ✅ `fairy-v4/sim1/` 218 帧 / 11 态（cast14/dizzy15/fly48/grabbed10/idle47/rest13/sleep15/tossed11/twinkle7/twirl26/wake12）；v3 baseline `sim_base/` 同时间线对照：changedPx/帧 cast 21,640、fly 19,745、twinkle 19,932、tossed 16,775、dizzy 15,890、wake 15,290、grabbed 14,572、twirl 14,058、idle 11,586、rest 6,068、sleep 4,256；avgDelta 0.70–7.16/255；`compare_cast/grabbed/fly/twirl.png` 并排目检：抬臂施法（权杖旋正上举）、拖拽踢腿、飞行腿摆清晰且无撕裂/破洞；sheets `fairy-v4/sheets1/`（14 sheet + 11 state PNG） |
+| 发布 | ✅ `little-fairy-companion-v4.0.0.zip` 465,581 B sha256 `1b0b28032a569e48…`（GitHub release asset 945593153 digest 校验一致）；`companions.json` 888 B sha256 `260d724d…`（asset 945594242）；cursor-themes `e16fbf5`；旧 v3 zip asset 已删；NAS sync 待重试（ugreen-nas tailscale relay 超时） |
+| valentines 真机 | ✅ helper 45,797,376 B 部署；切 `little-fairy` → pid 24048 `external:fairy.js engineJs=64968B`、fly 62 fps、WS 34 MB、`--self-check 17/17 ok`；切回 `paw-orange` → pid 25904 coat=1 sit 44 fps WS 43 MB、`--self-check 17/17 ok`；证据 `evidence-local/r9v-20261226/deploy_paw/deploy5.log` |

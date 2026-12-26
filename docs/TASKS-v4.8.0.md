@@ -38,7 +38,7 @@
 - [~] R16 玩具：毛线球仅 100% 缩放实测；挂起瞬间球窗可见性未单独采样；音效未接入；小老鼠/纸团未在 valentines 逐个鼠标实测
 - [~] R17 发布与验证欠账：v4.8.0 候选未发 cursor-butler GitHub Release（latest.json 仍 4.6.1，待验收）；取色器/热点样式窗仅 harness 验证（样式图未嵌资源不显示）；小精灵 50%/200% 缩放与多屏未实测；3D 小鸟暂缓
 - [~] R18 主窗以外 UI：ThemeStoreForm/ThemeDetailForm/PreviewForm/HintStyleForm/GlassDialog/Setup 已完成字阶与对齐统一，但 ThemeDetailForm 未在真机单独截图；预览窗 topmost 不可拖动
-- [ ] R20 小精灵形象已恢复 N2 原画（v3.0.0），但肢体级/分件 Live2D 式动作（施法抬手/拖拽踢腿/独立手臂与腿部分件）仍未实现，目前为整图形变（翼/发丝/裙摆/弯曲）+ 特效；详见 `docs/PAWCURSOR-COMPARISON.md` §4/§6
+- [~] R20 小精灵 v4.0.0 已实现肢体级分件形变（opcode 18：权杖手臂绕肩抬臂/垂手/双腿踢蹬，见 TEST-REPORT §6）；头部/躯干/独立裙片仍为整图形变，未做完全切割分件；真鼠标逐动作体验待人工
 - [~] R19 新残余：星芒/仙女棒热点 sprite 仍为原画配色（custom 仅圆环生效）；预览窗 stage 为 helper 独立分层窗口，PrintWindow 截不到 stage 内容（已用 helper=2→1 与日志佐证运行）；valentines 上小精灵 2.0.0 实机拖拽/点击/滚轮逐帧录屏仅用本地 `--sim` 验证，真鼠标逐动作待人工体验
 
 ## E. 交付收尾
@@ -66,3 +66,12 @@
 - [x] F4 cursor-butler 接入 12 花色：`paw-black/orange/white/calico/silver-tabby/mackerel/siamese/tuxedo/ragdoll/blue/golden/silver`（黑猫/橘猫/白猫·灰心/三花/美短·银虎斑/狸花/暹罗猫/奶牛猫/布偶猫/英短蓝猫/金渐层/银渐层），PawSound/PawYarn 设置，StartActive 启 JadeCursorPaw.exe，AvailableFor，Remove 保护；列表顺序 猫→已装替身→12 只 3D 猫；蓝色「3D」chip + 12 张内嵌 192px logo；Paw 设置两行（声音/毛线球/大小）；预览窗静态页（跳过 helper 预览）；CLI `--companion-use <id>`（经托盘消息，owner-pid 正确）与 `--companion-setting sound/yarn`
 - [x] F5 valentines 真机验证：14 项列表、预览、应用 paw-black、热更新 scale 140→100 / sound off→on / yarn off→on、切回小精灵（JadeCursorCompanion 63.5fps follow hint=on）、paw-orange（coat=1）、paw-siamese（coat=6）、最终 paw-orange 55–61fps WS 41–46MB、`--self-check 17/17 ok`；证据 `evidence-local/r9v-20261226/valentines-paw/`（`p_paw_list_top/mid/end`、`p_paw_preview`、`p_paw_applied`、`p_paw_top2/mid2`、deploy*.log、probe*.log）
 - [ ] F6 后续吸收：内置猫音效（R16）、小精灵分件/肢体动画（R20）、内置猫橘色花色开放（依赖 R15）、3D 猫独立 Studio 模式（可选）
+
+
+## G. 小精灵 v4.0.0（肢体级分件形变，2026-12-26）
+
+- [x] G1 helper opcode 18 `warped sprite + limb parts`：软边椭圆 puppet-warp（cu,cv,ru,rv,pu,pv,ang,du,dv ×≤4，falloff 0.55）叠加 opcode 17 基础形变；cargo release 45,797,376 B；opcode 17 兼容
+- [x] G2 `fairy.js` v4.0.0：`sink.warpParts` + `buildLimbs(idx)`（权杖手臂绕肩抬臂/垂手摆动/双腿踢蹬，按 11 态给幅度），施法光点随抬臂偏移；N2 原画/7 视角/眨眼/11 态与特效全部保留
+- [x] G3 逐帧验证：`evidence-local/r9v-20261226/fairy-v4/sim1/` 218 帧 / 11 态（cast 14, dizzy 15, fly 48, grabbed 10, idle 47, rest 13, sleep 15, tossed 11, twinkle 7, twirl 26, wake 12）；对比 v3 baseline `sim_base/`：每态 changedPx 4,256–21,640、avgDelta 0.70–7.16/255；`compare_cast/grabbed/fly/twirl.png` 并排目检无撕裂
+- [x] G4 发布：`little-fairy-companion-v4.0.0.zip` 465,581 B sha256 `1b0b2803…`；Release asset 945593153 digest 校验通过；`companions.json` 888 B `260d724d…`（asset 945594242）；旧 v3 zip/v2 companions asset 已删除；NAS sync 因 ugreen-nas 连接超时待重试（见 R21）
+- [x] G5 valentines：helper 45,797,376 B 部署；切 little-fairy v4 → pid 24048 engineJs=64968B 62fps fly WS34MB self-check 17/17 ok；切回 paw-orange → pid 25904 coat=1 sit 44fps WS43MB self-check 17/17 ok

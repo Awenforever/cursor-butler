@@ -559,6 +559,105 @@ fn draw_warp_pm(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, idx: i32, 
     }
 }
 
+// 18=warped sprite + soft puppet-warp limb parts (N2 fairy v4): same base warp as 17, then each part
+// (pu,pv,ru,rv,ang,du,dv) rotates/offsets a soft elliptical region around its pivot in screen space.
+fn draw_limb_pm(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, idx: i32, cx: f32, cy: f32, dw: f32, dh: f32, alpha: f32, rot: f32, cols: u32, rows: u32, flap: f32, sweep: f32, wing_open: f32, sway: f32, sway_phase: f32, skirt: f32, skirt_phase: f32, bend: f32, parts: &[f32]) {
+    if cols == 0 || rows == 0 || dw <= 0.0 || dh <= 0.0 || alpha <= 0.0 { return; }
+    let total = (cols * rows) as i32;
+    if total <= 0 { return; }
+    let fi = ((idx % total) + total) % total;
+    let fw = src.width() / cols; let fh = src.height() / rows;
+    if fw < 2 || fh < 2 { return; }
+    let (sw_px, sh_px) = (src.width() as i32, src.height() as i32);
+    let fc = (fi % cols as i32) as u32; let fr = (fi / cols as i32) as u32;
+    let sx0 = (fc * fw) as f32; let sy0 = (fr * fh) as f32;
+    let (sw, sh) = (fw as f32, fh as f32);
+    let (dw_px, dh_px) = (dst.width() as i32, dst.height() as i32);
+    let (sin_a, cos_a) = rot.sin_cos();
+    let rad = ((dw * dw + dh * dh).sqrt() * 0.5).ceil() as i32 + 12 + (dw * 0.16) as i32;
+    let x0 = ((cx as i32) - rad).max(0);
+    let x1 = ((cx as i32) + rad).min(dw_px - 1);
+    let y0 = ((cy as i32) - rad).max(0);
+    let y1 = ((cy as i32) + rad).min(dh_px - 1);
+    let a_mul = alpha.clamp(0.0, 1.0);
+    let max_sx = (sx0 + sw) as i32 - 1; let max_sy = (sy0 + sh) as i32 - 1;
+    let src_data = src.data();
+    let dst_data = dst.data_mut();
+    let fold = (1.0 - wing_open).clamp(0.0, 1.0);
+    let np = parts.len() / 9;
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            let dx = px as f32 + 0.5 - cx;
+            let dy = py as f32 + 0.5 - cy;
+            let lx = dx * cos_a + dy * sin_a;
+            let ly = -dx * sin_a + dy * cos_a;
+            let mut u = lx * 2.0 / dw;
+            let mut v = ly * 2.0 / dh;
+            if u < -1.75 || u > 1.75 || v < -1.75 || v > 1.75 { continue; }
+            for pi in 0..np {
+                let b = pi * 9;
+                let cu = parts[b]; let cv = parts[b + 1];
+                let ru = parts[b + 2].max(0.001); let rv = parts[b + 3].max(0.001);
+                let pu = parts[b + 4]; let pv = parts[b + 5];
+                let ang = parts[b + 6]; let du = parts[b + 7]; let dv = parts[b + 8];
+                let ax = (u - cu) / ru; let ay = (v - cv) / rv;
+                let rr = (ax * ax + ay * ay).sqrt();
+                if rr < 1.0 {
+                    let w = smooth01((1.0 - rr) / 0.55);
+                    if w > 0.001 {
+                        let th = -ang * w;
+                        let (s, c) = th.sin_cos();
+                        let ex = u - pu; let ey = v - pv;
+                        u = pu + ex * c - ey * s - du * w;
+                        v = pv + ex * s + ey * c - dv * w;
+                    }
+                }
+            }
+            let au = u.abs();
+            let sgn = if u >= 0.0 { 1.0 } else { -1.0 };
+            let swu = smooth01((au - 0.18) / 0.44);
+            let swv = smooth01((0.20 - v) / 0.55);
+            let wing_w = swu * swv;
+            let lw = smooth01((v - 0.02) / 0.80);
+            let hem = smooth01((v - 0.35) / 0.55);
+            let du_w = sgn * wing_w * (flap * 0.55 + sweep + fold * 0.42);
+            let dv_w = -wing_w * (flap + fold * 0.10);
+            let du_s = sway * lw * (sway_phase + v * 1.8 + sgn * 0.5).sin();
+            let du_k = skirt * hem * (skirt_phase + u * 2.6).sin();
+            let us = u + du_w + du_s + du_k + bend * v;
+            let vs = v + dv_w;
+            if us < -1.0 || us > 1.0 || vs < -1.0 || vs > 1.0 { continue; }
+            let uu = (us * 0.5 + 0.5) * sw;
+            let vv = (vs * 0.5 + 0.5) * sh;
+            if uu < 0.0 || vv < 0.0 || uu >= sw || vv >= sh { continue; }
+            let fu = (sx0 + uu - 0.5).max(sx0).min(max_sx as f32);
+            let fv = (sy0 + vv - 0.5).max(sy0).min(max_sy as f32);
+            let xi = fu.floor() as i32; let yi = fv.floor() as i32;
+            let tx = fu - xi as f32; let ty = fv - yi as f32;
+            let xi0 = xi.clamp(0, sw_px - 1).min(max_sx).max(0);
+            let yi0 = yi.clamp(0, sh_px - 1).min(max_sy).max(0);
+            let xi1 = (xi + 1).clamp(0, sw_px - 1).min(max_sx).max(0);
+            let yi1 = (yi + 1).clamp(0, sh_px - 1).min(max_sy).max(0);
+            let i00 = ((yi0 * sw_px + xi0) * 4) as usize;
+            let i10 = ((yi0 * sw_px + xi1) * 4) as usize;
+            let i01 = ((yi1 * sw_px + xi0) * 4) as usize;
+            let i11 = ((yi1 * sw_px + xi1) * 4) as usize;
+            let w00 = (1.0 - tx) * (1.0 - ty); let w10 = tx * (1.0 - ty);
+            let w01 = (1.0 - tx) * ty; let w11 = tx * ty;
+            let sa = (src_data[i00 + 3] as f32 * w00 + src_data[i10 + 3] as f32 * w10 + src_data[i01 + 3] as f32 * w01 + src_data[i11 + 3] as f32 * w11) / 255.0 * a_mul;
+            if sa <= 0.002 { continue; }
+            let di = ((py * dw_px + px) * 4) as usize;
+            for ch in 0..3 {
+                let sv = src_data[i00 + ch] as f32 * w00 + src_data[i10 + ch] as f32 * w10 + src_data[i01 + ch] as f32 * w01 + src_data[i11 + ch] as f32 * w11;
+                let dv = dst_data[di + ch] as f32;
+                dst_data[di + ch] = (sv * a_mul + dv * (1.0 - sa)).min(255.0) as u8;
+            }
+            let da = dst_data[di + 3] as f32;
+            dst_data[di + 3] = ((src_data[i00 + 3] as f32 * w00 + src_data[i10 + 3] as f32 * w10 + src_data[i01 + 3] as f32 * w01 + src_data[i11 + 3] as f32 * w11) * a_mul + da * (1.0 - sa)).min(255.0) as u8;
+        }
+    }
+}
+
 fn hint_sprite(idx: usize) -> Option<&'static tiny_skia::Pixmap> {
     static CELLS: std::sync::OnceLock<Vec<Option<tiny_skia::Pixmap>>> = std::sync::OnceLock::new();
     let cells = CELLS.get_or_init(|| {
@@ -822,6 +921,25 @@ impl Raster {
                     i += 15;
                     if let Some(atlas) = self.atlas.take() {
                         draw_warp_pm(&mut self.pixmap, &atlas.pixmap, idx, cx, cy, dw, dh, al, rot, atlas.cols, atlas.rows, flap, sweep, wing_open, sway, sway_phase, skirt, skirt_phase, bend);
+                        self.atlas = Some(atlas);
+                    }
+                }
+                // 18=warped sprite + limb parts (idx,cx,cy,w,h,alpha,rot,flap,sweep,wingOpen,sway,swayPhase,skirt,skirtPhase,bend,np, 7*np: pu,pv,ru,rv,ang,du,dv)
+                18 => {
+                    if i + 16 > n { break; }
+                    let idx = buf[i] as i32; let cx = buf[i + 1]; let cy = buf[i + 2];
+                    let dw = buf[i + 3]; let dh = buf[i + 4]; let al = buf[i + 5]; let rot = buf[i + 6];
+                    let flap = buf[i + 7]; let sweep = buf[i + 8]; let wing_open = buf[i + 9];
+                    let sway = buf[i + 10]; let sway_phase = buf[i + 11];
+                    let skirt = buf[i + 12]; let skirt_phase = buf[i + 13]; let bend = buf[i + 14];
+                    let np = buf[i + 15] as i32;
+                    if np < 0 || np > 4 || i + 16 + (np as usize) * 9 > n { break; }
+                    let plen = np as usize * 9;
+                    let mut parts = [0f32; 36];
+                    for k in 0..plen { parts[k] = buf[i + 16 + k]; }
+                    i += 16 + plen;
+                    if let Some(atlas) = self.atlas.take() {
+                        draw_limb_pm(&mut self.pixmap, &atlas.pixmap, idx, cx, cy, dw, dh, al, rot, atlas.cols, atlas.rows, flap, sweep, wing_open, sway, sway_phase, skirt, skirt_phase, bend, &parts[..plen]);
                         self.atlas = Some(atlas);
                     }
                 }
