@@ -87,3 +87,11 @@
 | 发布 v4.1.0 | ✅ `little-fairy-companion-v4.1.0.zip` 465,917 B sha256 `2d7614e93fc81182…`（asset 945695394 digest 校验一致）；`companions.json` 4,793 B `44959ffa…`（asset 945696297）；旧 v4.0.0 zip asset 已删；NAS 镜像手动同步（v4.1.0 zip + companions，移除 v4.0.0 zip，18090 HTTP 200、12 paw 项）；cursor-themes `2ee6a87` |
 | 替身库内置 3D 猫 | ✅ `companions.json` 注册 12 只 `paw-*`（builtin true / engine paw-3d / zip 空）；替身库对内置项显示「内置 / 使用中 · 内置」，按钮为「应用」（无安装/移除），应用走 `UiCompanionSetActive`；NAS/GitHub/mirror 三路均已包含 12 项 |
 | valentines 实机 | ✅ 部署 v4.1.0：helper pid 36212 `engineJs=66342B`、fly 59 fps、WS 34 MB、`--self-check 17/17 ok`；切回 paw-orange pid 39080 sit 59 fps WS 43 MB、`--self-check 17/17 ok`；任务 `cc-f41` 与 `C:\Users\king_\cc-f41` 已清（`evidence-local/r9v-20261226/deploy_f41/test.log`） |
+
+## 9. 替身库内置 3D 猫真机截图与小精灵缩放仿真（2026-12-26 补测）
+
+| 项 | 结果 |
+|---|---|
+| 替身库真机截图 | ✅ valentines `--store` → 替身分区：`p_store_paw.png`（900×675，顶部「共 14 个替身」）显示「猫 内置」「黑猫/橘猫/白猫·灰心/三花… 内置 + PawCursor 3D 猫 · MIT 摘要 + v1.5.4」，当前橘猫为「使用中 · 内置」，其余内置 3D 猫右侧为「应用」按钮（无安装/移除）；证据 `evidence-local/r9v-20261226/valentines-paw/p_store_paw.png`、`probe-store.log` |
+| 缩放覆盖（R17 部分） | ✅ 本地 `--sim fairy --scale 50/200 --exit-after 6500`：50% 53 帧（idle/fly/cast/twinkle/twirl）、200% 48 帧（cast/idle/twinkle/twirl）均正常出帧无崩溃（`evidence-local/r9v-20261226/fairy-v4/scale50/`、`scale200/`）；真机多屏混合 DPI 仍未测 |
+| 最终清理 | ✅ `cc-storeprobe/cc-storeclean/cc-f41` 任务与 `C:\Users\king_\cc-store`、`C:\Users\king_\cc-f41` 已删；valentines 托盘 pid 29240 / paw-orange pid 39648（follow/sleep 41 fps），`--self-check 17/17 ok`（18:02:11）；ustc-wmw 未触碰 |
