@@ -47,5 +47,9 @@
 ## 6. 研究交付（未改产品行为）
 - `docs/COMPANION-IDLE-CPU-RESEARCH.md`：Node 实测 sleep 态 180/180 帧 pose 唯一（去重无效）、`update` 0.05–0.09 ms/帧、`CatRig.draw` 2.7–3.9 ms/帧（负载高时 5.7–9.6）；推荐方案 A「状态分档降帧」（sleep 8 fps / sit+lieDown 15 fps / idle 30 fps / active 60 fps + 输入与 toy 运动强制重绘），预估 sleep 23.6% → ≈7–9%。原始输出 `evidence-local/r9q-integration/cpu-research.txt`。
 
-## 7. 发布状态
-- 待发布（提交/Release/NAS/CollabCenter 完成后回填）。
+## 7. 发布状态（2026-12-26 09:40 +0800）
+- GitHub Release `v4.6.1` 已发布：https://github.com/Awenforever/cursor-butler/releases/tag/v4.6.1 （资产：JadeCursorTray.exe 209,408 B `555c06c5…`、JadeCursorSetup.exe 151,040 B `8f82ffc1…`、JadeCursorCompanion.exe 45,337,600 B `18674389…`、latest.json 970 B `981596f3…`，digest 与本地一致）；`main` @ `81ef850`（本报告回填另提）。
+- NAS tailnet 镜像：`python3 sync.py` → `synced: cursor-butler v4.6.1 (files=JadeCursorSetup.exe,JadeCursorTray.exe,JadeCursorCompanion.exe json=True)`；mirror `latest.json` 928 B（URL 改写镜像地址，`companion_sha256 18674389…`）。
+- valentines 最终态：v4.6.1 已安装（Tray 209,408 B `555c06c5…` / Setup 151,040 B `8f82ffc1…` / Companion 45,337,600 B `18674389…`）；替身 Enabled=0、Active=cat-cursor、设置 replace/100/auto/yarn；自检 17/17 ok；JadeCursorTray 运行中（pid 26732）；cc-* 测试任务与 `C:\Users\king\cc-test` 已清理；ustc-wmw 未触碰。
+- CollabCenter：PROJECT `724b182`（新增 E33 / R16 / §4/§5/§6 更新）、LOG `1299fa7`（R9r）；INDEX last_log 2026-12-26 同日无需改。
+- 空闲 CPU 研究交付：`docs/COMPANION-IDLE-CPU-RESEARCH.md`（推荐方案 A 状态分档降帧；仅研究，未改产品行为，待拍板）。
