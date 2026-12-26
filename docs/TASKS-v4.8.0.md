@@ -98,3 +98,10 @@
 - [x] J3 helper `blit_atlas` 去整图拷贝，分层渲染 10→30–37 fps（仿真）/ 63.2 fps（valentines 真机）
 - [x] J4 逐帧验证 `fairy-v5/sim5e` 240 帧采样 / 11 态（helper 1054 帧/28s），0 JS 异常；`sheets5e` 15 sheet + 11 state + 关键帧目检
 - [x] J5 发布 cursor-butler v4.9.0（Release id 498478568，5 资产 digest 校验）+ cursor-themes `little-fairy-companion-v5.0.0.zip`（497,255 B `3791ac38…`）+ companions.json 4,825 B `70527b36…` + NAS 两仓镜像手动同步（18090 HTTP 200）+ valentines 升级/running/17/17 ok
+
+## K. v5.0.0 小精灵 v6.0.0 真 3D 网格骨架（2026-12-26）
+
+- [x] K1 helper opcode 20：Z-buffer 3D 三角形光栅（逐像素重心插值/Gouraud/straight-over；bit0 清 Z、bit1 写 Z；alpha 排序后不写 Z）；Companion 45,798,912 B `33826daa…`
+- [x] K2 `fairy.js` v6.0.0（104,640 B）程序化 3D 模型约 3000 三角面：头/发/耳/3D 五官/胸衣/多层裙摆/四肢 IK/4 翼/月牙权杖/星饰/软影；360° 相机 yaw/pitch/roll；11 态 3D 姿态 + 眨眼闭眼 + 全部既有 2D 特效
+- [x] K3 逐帧验证 `fairy-v6/sim6full`：28s/1566 帧（56 fps），161 采样帧 / 11 态，`sheets6` 11 sheet + state 图，0 JS 异常
+- [x] K4 发布 cursor-butler v5.0.0（Release 498576837，5 资产 digest 校验）+ cursor-themes v6.0.0 zip 216,525 B `69dbfe84…` + companions.json 4,819 B `90cbcb15…` + NAS 两仓镜像手动同步 + valentines 升级运行（engineJs=104640B、32 fps sleep、WS 54.6 MB、17/17 ok）

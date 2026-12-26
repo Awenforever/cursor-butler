@@ -1,5 +1,10 @@
 # Changelog
 
+## v5.0.0 (2026-12-26 · 小精灵真 3D 网格骨架 + 发布)
+- **小精灵 v6.0.0 真 3D 网格骨架**：彻底放弃 2D 贴图/分层切图。`fairy.js`（104,640 B）每帧程序化生成约 3000 三角面的 3D 模型：椭球头部与银发体、8 片刘海发片、精灵耳、3D 分层眼部/眉/鼻/嘴/腮红（随头部 3D 旋转与眨眼闭眼缩放）、金属颈饰与胸星、胸衣旋转曲面、多层高-low 裙摆曲面（外裙+半透明内衬+两条后摆长尾）、双臂双腿 2-bone IK、4 片半透明 3D 翼（拍打/收拢绕 3D 关节）、月牙+四芒星权杖与飘带、腰裙星饰；逐顶点色/镜面，相机 yaw/pitch/roll 真 3D 连续旋转（360° 无离散视角切换）。
+- **helper opcode 20（3D 三角形 Z-buffer 光栅）**：`20, ntri, flags(bit0 清 Z / bit1 写 Z), 每三角 3 顶点 × [x,y,z,r,g,b,a]`，逐像素重心插值 + Z 测试 + Gouraud 颜色 + straight-over 预乘混合；不透明层一次提交，半透明翼/内衬/腮红/裙影按深度排序后不写 Z 叠加；Companion 45,798,912 B `33826daa…`；实际窗口 489×489 渲染 ~3000 三角面，仿真 28s 1566 帧（56 fps），valentines sleep 32 fps / WS 54.6 MB。
+- **发布与验收**：GitHub Release v5.0.0（id 498576837，latest）：Setup 152,064 B `7b3ab6b1…` / Tray 605,184 B `58796610…` / Companion 45,798,912 B `33826daa…` / Paw 817,152 B `68d3e96e…` / latest.json 1,228 B `af9e1bed…`（digest 校验一致）；cursor-themes `b8b2aa8` 发布 `little-fairy-companion-v6.0.0.zip`（216,525 B `69dbfe84…`）+ `companions.json` 4,819 B `90cbcb15…`（删旧 v5.0.0 zip）；NAS 两仓镜像手动同步；valentines 升级 v5.0.0 + 小精灵 v6（engineJs=104640B、pid 36556、sleep 32 fps、WS 54.6 MB、check-update 5.0.0/5.0.0、self-check 17/17 ok）；本地 `fairy-v6/sim6full/` 161 采样帧 / 11 态逐帧验证。
+
 ## v4.9.0 (2026-12-26 · 小精灵真·分层切图 + 发布)
 - **小精灵 v5.0.0 真·分层切图骨架**：放弃 v4.x 整图/软边扭曲，改为 `fairy_parts.png` 部件图集（7 视角 × 7 图层：左翼 / 右翼 / 左腿 / 右腿 / 自由手 / 权杖手臂 / 底图，1820×1820）＋ `fairy.js` 分层渲染器：每层带独立关节 pivot，按状态做真实旋转/平移合成（双翼拍打/收拢、双腿绕髋交替踢蹬、垂手摆动、权杖手臂绕肩抬臂施法、头部随整体倾斜/点头；底图被手臂/权杖遮挡处按邻近色补洞）。保留 7 视角无缝切换/交叉淡化、眨眼/闭眼、11 态控制器、施法光点（随权杖层变换）、星环/Zzz。
 - **helper 性能优化**：`blit_atlas` 移除每次 sprite 拷贝整张 atlas 的 `to_vec()`，分层渲染从 ~10 fps 提升至 30–37 fps（480 仿真）/ **valentines 真机 63 fps、WS 45.6 MB**；Companion 45,796,352 B `cec54ce1…`。
