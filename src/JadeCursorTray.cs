@@ -1254,7 +1254,7 @@ namespace JadeCursor
         public static CompanionSettings UiCompanionSettings(string id) { return Companion.ReadSettings(id); }
         public static CompanionStatus UiCompanionStatus() { return Companion.ReadStatus(); }
         public static string UiCompanionStatusLine() { return Companion.StatusLine(); }
-        public static bool UiCompanionHelperAvailable() { return Companion.HelperAvailable; }
+        public static bool UiCompanionHelperAvailable() { return Companion.AvailableFor(Companion.ActiveId); }
         public static void UiCompanionSetActive(string id) { Companion.SetActive(id); TrayUi.NotifyChanged(); }
         public static void UiCompanionAfterInstall(string id) { Companion.RestartIfActive(id); TrayUi.NotifyChanged(); }
         public static void UiCompanionSetEnabled(bool on) { Companion.SetEnabled(on); TrayUi.NotifyChanged(); }

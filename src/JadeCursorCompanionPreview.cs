@@ -18,6 +18,20 @@ namespace JadeCursor
             if (e == null) return null;
             try
             {
+                if (Companion.IsPawId(e.Id))
+                {
+                    int pi = Companion.PawIndex(e.Id);
+                    string k = "paw:0:" + pi;
+                    Bitmap pb;
+                    if (cache.TryGetValue(k, out pb) && pb != null) return pb;
+                    using (var s = typeof(CompanionLogos).Assembly.GetManifestResourceStream("paw_" + pi + ".png"))
+                    {
+                        if (s == null) return null;
+                        using (var ms = new MemoryStream()) { s.CopyTo(ms); ms.Position = 0; pb = new Bitmap(ms); }
+                    }
+                    cache[k] = pb;
+                    return pb;
+                }
                 if (e.Builtin && string.Equals(e.Id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase))
                 {
                     Bitmap b;
@@ -124,7 +138,7 @@ namespace JadeCursor
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            StartPreview();
+            if (!Companion.IsPawId(entry.Id)) StartPreview();
         }
 
         void StartPreview()
@@ -181,7 +195,14 @@ namespace JadeCursor
                     float x = sr.X + dots[i, 0] * sr.Width, y = sr.Y + dots[i, 1] * sr.Height, rr = Ui.P(dots[i, 2]);
                     g.FillEllipse(b, x - rr, y - rr, rr * 2, rr * 2);
                 }
-            Ui.Text(g, "移动鼠标 / 点击 / 滚轮 与它互动", Ui.F(9.5f, false), Ui.TextLo, Ui.R(28, 448, DW - 56, 22), StringAlignment.Near, StringAlignment.Center, false);
+            if (Companion.IsPawId(entry.Id))
+            {
+                CompanionLogos.Draw(g, entry, new RectangleF(Ui.P(DW / 2 - 90), Ui.P(158), Ui.P(180), Ui.P(180)), Ui.P(26));
+                Ui.Text(g, "PawCursor 3D 实时渲染 · 应用后在桌面与它互动", Ui.F(10.5f, true), Ui.TextHi, Ui.R(24, 382, DW - 48, 26), StringAlignment.Center, StringAlignment.Center, false);
+                Ui.Text(g, "12 种 3D 毛绒花色 · 抚摸 / 拍击 / 翻滚 / 飞扑 / 猫叫音效（MIT）", Ui.F(9.5f, false), Ui.TextMid, Ui.R(24, 406, DW - 48, 22), StringAlignment.Center, StringAlignment.Center, false);
+            }
+            else
+                Ui.Text(g, "移动鼠标 / 点击 / 滚轮 与它互动", Ui.F(9.5f, false), Ui.TextLo, Ui.R(28, 448, DW - 56, 22), StringAlignment.Near, StringAlignment.Center, false);
         }
     }
 }

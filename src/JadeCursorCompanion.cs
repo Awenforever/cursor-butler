@@ -28,6 +28,8 @@ namespace JadeCursor
         public string Toy = "yarn";          // cat-cursor: yarn | mouse | paper | none
         public string Trail = "normal";      // little-fairy: short | normal | long
         public string HintShape = "default"; // default | ring | wand-a..d | star-a..d
+        public bool PawSound = true;         // PawCursor 3D cats: sound on/off
+        public bool PawYarn = true;          // PawCursor 3D cats: yarn ball on/off
     }
 
     public class CompanionStatus
@@ -81,6 +83,11 @@ namespace JadeCursor
         public const string BuiltinName = "猫";
         public const string BuiltinVersion = "1.0.0";
         public const string BuiltinSummary = "从网页里跳出来的黑猫 · 原版引擎，追着你的鼠标玩";
+        public static readonly string[] PawIds = { "paw-black", "paw-orange", "paw-white", "paw-calico", "paw-silver-tabby", "paw-mackerel", "paw-siamese", "paw-tuxedo", "paw-ragdoll", "paw-blue", "paw-golden", "paw-silver" };
+        public static readonly string[] PawNames = { "黑猫", "橘猫", "白猫·灰心", "三花", "美短·银虎斑", "狸花", "暹罗猫", "奶牛猫", "布偶猫", "英短蓝猫", "金渐层", "银渐层" };
+        public const string PawSummary = "PawCursor 3D 猫 · MIT · 实时 3D 毛绒渲染 + 音效 + 手势";
+        public static bool IsPawId(string id) { if (string.IsNullOrEmpty(id)) return false; for (int i = 0; i < PawIds.Length; i++) if (string.Equals(PawIds[i], id, StringComparison.OrdinalIgnoreCase)) return true; return false; }
+        public static int PawIndex(string id) { for (int i = 0; i < PawIds.Length; i++) if (string.Equals(PawIds[i], id, StringComparison.OrdinalIgnoreCase)) return i; return -1; }
         static Process proc;
         static string runningId;
         static bool stopping;
@@ -89,10 +96,14 @@ namespace JadeCursor
 
         static string CompReg { get { return @"Software\JadeCursor\Companion"; } }
         public static string HelperExe { get { return Path.Combine(Program.AppDir, "JadeCursorCompanion.exe"); } }
+        public static string PawExe { get { return Path.Combine(Program.AppDir, "JadeCursorPaw.exe"); } }
+        public static string PawLogFile { get { return Path.Combine(Program.AppDir, "paw-companion.log"); } }
         public static string StatusFile { get { return Path.Combine(Program.AppDir, "companion-status.txt"); } }
         public static string LogFile { get { return Path.Combine(Program.AppDir, "companion.log"); } }
         public static string TrayLogFile { get { return Path.Combine(Program.AppDir, "companion-tray.log"); } }
         public static bool HelperAvailable { get { return File.Exists(HelperExe); } }
+        public static bool PawAvailable { get { return File.Exists(PawExe); } }
+        public static bool AvailableFor(string id) { return IsPawId(id) ? PawAvailable : HelperAvailable; }
 
         static void Log(string s)
         {
@@ -150,10 +161,13 @@ namespace JadeCursor
                         if (tr == "short" || tr == "normal" || tr == "long") s.Trail = tr;
                         string hsh = (k.GetValue("HintShape") as string ?? "").ToLowerInvariant();
                         if (IsHintShape(hsh)) s.HintShape = hsh;
+                        object ps = k.GetValue("PawSound"); if (ps != null) s.PawSound = Convert.ToInt32(ps) != 0;
+                        object py = k.GetValue("PawYarn"); if (py != null) s.PawYarn = Convert.ToInt32(py) != 0;
                     }
                 }
             }
             catch { }
+            if (IsPawId(id)) s.Mode = "follow";
             return s;
         }
         public static bool IsHintShape(string s)
@@ -172,7 +186,7 @@ namespace JadeCursor
         {
             using (var k = Registry.CurrentUser.CreateSubKey(CompReg + @"\Settings\" + id))
             {
-                k.SetValue("Mode", s.Mode == "follow" ? "follow" : "replace", RegistryValueKind.String);
+                k.SetValue("Mode", IsPawId(id) || s.Mode == "follow" ? "follow" : "replace", RegistryValueKind.String);
                 k.SetValue("Scale", Math.Max(50, Math.Min(200, s.Scale)), RegistryValueKind.DWord);
                 k.SetValue("HotspotHint", s.Hint == "off" ? "off" : "on", RegistryValueKind.String);
                 k.SetValue("HintColor", (s.HintColor == "custom" || s.HintColor == "contrast") ? s.HintColor : "default", RegistryValueKind.String);
@@ -181,6 +195,8 @@ namespace JadeCursor
                 k.SetValue("Prop_toy", (s.Toy == "mouse" || s.Toy == "paper" || s.Toy == "none") ? s.Toy : "yarn", RegistryValueKind.String);
                 k.SetValue("Prop_trail", (s.Trail == "short" || s.Trail == "long") ? s.Trail : "normal", RegistryValueKind.String);
                 k.SetValue("HintShape", IsHintShape(s.HintShape) ? s.HintShape : "default", RegistryValueKind.String);
+                k.SetValue("PawSound", s.PawSound ? 1 : 0, RegistryValueKind.DWord);
+                k.SetValue("PawYarn", s.PawYarn ? 1 : 0, RegistryValueKind.DWord);
             }
         }
 
@@ -229,6 +245,10 @@ namespace JadeCursor
             }
             catch { }
             res.Add(builtin);
+            for (int pi = 0; pi < PawIds.Length; pi++)
+            {
+                res.Add(new CompanionEntry { Id = PawIds[pi], Name = PawNames[pi], Version = "1.5.4", Summary = PawSummary, Engine = "paw-3d", Builtin = true, Installed = true, Root = "" });
+            }
             try
             {
                 using (var root = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companions"))
@@ -334,12 +354,25 @@ namespace JadeCursor
                 if (string.Equals(runningId, id, StringComparison.OrdinalIgnoreCase)) return true;
                 StopHelper(true);
             }
-            if (!HelperAvailable) { Log("helper missing: " + HelperExe); return false; }
+            bool paw = IsPawId(id);
+            if (!AvailableFor(id)) { Log("helper missing: " + (paw ? PawExe : HelperExe)); return false; }
             try
             {
                 try { if (File.Exists(StatusFile)) File.Delete(StatusFile); } catch { }
-                string args = "--reg-id " + id + " --watch-reg --owner-pid " + Process.GetCurrentProcess().Id + " --status \"" + StatusFile + "\" --log \"" + LogFile + "\"";
-                var psi = new ProcessStartInfo { FileName = HelperExe, Arguments = args, WorkingDirectory = Program.AppDir, UseShellExecute = false, CreateNoWindow = true };
+                string args;
+                string exe;
+                if (paw)
+                {
+                    var ps0 = ReadSettings(id);
+                    exe = PawExe;
+                    args = "--companion --coat " + PawIndex(id) + " --scale " + ps0.Scale + " --sound " + (ps0.PawSound ? "1" : "0") + " --yarn " + (ps0.PawYarn ? "1" : "0") + " --reg-id " + id + " --owner-pid " + Process.GetCurrentProcess().Id + " --status \"" + StatusFile + "\" --log \"" + PawLogFile + "\"";
+                }
+                else
+                {
+                    exe = HelperExe;
+                    args = "--reg-id " + id + " --watch-reg --owner-pid " + Process.GetCurrentProcess().Id + " --status \"" + StatusFile + "\" --log \"" + LogFile + "\"";
+                }
+                var psi = new ProcessStartInfo { FileName = exe, Arguments = args, WorkingDirectory = Program.AppDir, UseShellExecute = false, CreateNoWindow = true };
                 stopping = false;
                 var p = Process.Start(psi);
                 if (p == null) return false;
@@ -453,6 +486,7 @@ namespace JadeCursor
                         var dst = new CompanionSettings();
                         dst.Mode = src.Mode; dst.Scale = src.Scale; dst.Hint = src.Hint;
                         dst.HintColor = src.HintColor; dst.HintOutline = src.HintOutline; dst.HintFill = src.HintFill;
+                        if (IsPawId(id)) dst.Mode = "follow";
                         SaveSettings(id, dst);
                     }
                 }
@@ -478,7 +512,7 @@ namespace JadeCursor
 
         public static bool Remove(string id)
         {
-            if (string.IsNullOrEmpty(id) || string.Equals(id, BuiltinId, StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.IsNullOrEmpty(id) || string.Equals(id, BuiltinId, StringComparison.OrdinalIgnoreCase) || IsPawId(id)) return false;
             try
             {
                 string rt = null;
@@ -496,7 +530,7 @@ namespace JadeCursor
         public static string StatusLine()
         {
             if (!Enabled) return "已关闭";
-            if (!HelperAvailable) return "未找到引擎";
+            if (!AvailableFor(ActiveId)) return "未找到引擎";
             var st = ReadStatus();
             if (!st.Running) return "未运行";
             string s = "运行中";
@@ -613,7 +647,9 @@ namespace JadeCursor
                 Ui.Text(g, it.Entry.Name, Ui.F(12.5f, true), Color.White, Ui.R(tx, ry + 13, rowW - 98 - 130, 26), StringAlignment.Near, StringAlignment.Center, false);
                 float chipX = tx + Ui.Measure(g, it.Entry.Name, Ui.F(12.5f, true)).Width / Ui.S + 10;
                 Font cf = Ui.F(9f, false);
-                if (it.Entry.Builtin)
+                if (string.Equals(it.Entry.Engine, "paw-3d", StringComparison.OrdinalIgnoreCase))
+                    Ui.Chip(g, "3D", cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
+                else if (it.Entry.Builtin)
                     Ui.Chip(g, "内置", cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
                 else
                     Ui.Chip(g, "v" + it.Entry.Version, cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
