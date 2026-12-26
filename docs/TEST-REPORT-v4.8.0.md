@@ -120,3 +120,16 @@
 | 逐帧验证 | ✅ `evidence-local/r9v-20261226/fairy-v6/sim6full/` 161 采样帧 / 11 态全覆盖（cast 8, dizzy 7, fly 27, grabbed 5, idle 57, rest 14, sleep 13, tossed 6, twinkle 3, twirl 15, wake 6）；`sheets6/` 11 contact sheet + state 图；`zoom_idle.png`、`out/state_idle.png`、`preview3d.png` 目检：3D 体积/透视/转身/闭眼/抬杖/踢腿成立，无 2D 纸片切边 |
 | 发布 | ✅ cursor-butler v5.0.0（Release id 498576837，latest）：Setup 152,064 B `7b3ab6b6…`、Tray 605,184 B `58796610…`、Companion 45,798,912 B `33826daa…`、Paw 817,152 B `68d3e96e…`、latest.json 1,228 B `af9e1bed…`（API digest 校验）；cursor-themes `b8b2aa8`：`little-fairy-companion-v6.0.0.zip` 216,525 B `69dbfe84…`（asset 947244658 digest 一致）、`companions.json` 4,819 B `90cbcb15…`（asset 947245054），旧 v5.0.0 zip asset 已删；NAS 两仓镜像手动同步（18090 HTTP 200、version=5.0.0 / v6.0.0） |
 | valentines | ✅ 部署 Tray 605,184 / Setup 152,064 / Companion 45,798,912 / Paw 817,152 + 小精灵 v6（fairy.js 104,640 / companion.json v6.0.0 / preview.png，移除旧图集）；`--check-update latest=5.0.0 current=5.0.0 newer=False`；切 little-fairy v6：pid 36556 `engineJs=104640B` sleep 32 fps WS 54.6 MB、`--self-check 17/17 ok`；`cc-v6deploy` 与 `C:\Users\king_\cc-v6` 已清（`evidence-local/r9v-20261226/deploy_v6/run.log`） |
+
+
+## 12. 小精灵 v6.1.0 N2 真 3D 贴图版 + v5.1.0 发布（2026-12-27 增补）
+
+| 项 | 结果 |
+|---|---|
+| 纹理光栅 | ✅ helper opcode 21：`21,ntri,flags` + 每三角 3 顶点 × `[x,y,z,u,v,r,g,b,a,pad]`；图集 1024×1024 premultiplied RGBA（face/wing/star tile/lid/hair/dress 区域）；UV 双线性 + clamp、顶点色调、alpha 规则与 opcode 20 一致；opcode 20/21 增量重心扫描线重写（不透明直写快速路径）；Companion 45,806,592 B `2670eaa8…` |
+| 贴图美术 | ✅ `fairy_tex.png` 771,446 B：N2 脸部+刘海（276×304 抠图羽化）、闭眼眼睑（厚 6.2px 睫毛弧+外挑睫毛+眼睑褶）、N2 翼脉（560×480）、星夜渐变长裙（300×320：深海军蓝→靛紫→薰衣草+星尘+4 芒星+褶皱高光+银边带，左右无缝环绕）、银蓝发丝（128×256 丝滑渐变+高光带）；ROI 目检 `tex/fairy_tex_prev.png` |
+| 渲染效果 | ✅ 正面 zoom：N2 脸部/刘海贴合、银蓝卷发自然、深蓝胸衣+银心形花边/中缝、渐变星裙+银边+淡紫内衬、贴图翼脉；侧/背（twirl）无面片凸边；闭眼（sleep/rest）睫毛弧清晰、头部随 3D 倾斜点头；修复 `TN` 未清零导致脸部用第 0 帧三角/闭眼失效 |
+| 性能/内存 | ✅ 无 dump 短测 55–58 fps（修复前 ~30）；28s 全流程 `--sim fairy --dump-interval 160`：**1533 帧 / 54.7 fps**、WS 77.0 MB、JS 0 异常、11 态全覆盖（162 采样帧）；valentines 真机 489×489 `engineJs=117827B` sleep 31 fps / WS 77.2 MB |
+| 逐帧验证 | ✅ `evidence-local/r9v-20261226/fairy-v6/sim10full/` + `sheets10/`（11 sheet + state 图）；`zoom_idle_head.png`、`zoom_sleep_final.png`、`zoom_twirl_final.png`、`compare_n2_vs_v61.png`（N2 2D / 贴图 3D idle / 闭眼 sleep 三联）目检通过 |
+| 发布 | ✅ cursor-butler v5.1.0（Release id 498638929，latest）：Setup 152,064 B `393d591c…`、Tray 605,184 B `11bc8412…`、Companion 45,806,592 B `2670eaa8…`、Paw 817,152 B `68d3e96e…`、latest.json 1,270 B `2110cf8e…`（API digest 一致）；cursor-themes `5ab5aba`：`little-fairy-companion-v6.1.0.zip` 1,064,641 B `087ee273…`（asset 947537033 digest 一致）、`companions.json` 4,837 B `7deeb5a2…`（asset 947537334），旧 v6.0.0 zip / companions asset 已删；NAS 两仓镜像手动同步（18090 HTTP 200、hash 一致、补 Paw 镜像缺口、移除旧 zip） |
+| valentines | ✅ 部署 Tray 605,184 / Setup 152,064 / Companion 45,806,592 / Paw 817,152 + 小精灵 v6.1.0（companion.json 365 / fairy.js 117,827 / fairy_tex.png 771,446 / preview.png 275,932）；`--check-update latest=5.1.0 current=5.1.0 newer=False`；helper pid 39504 `engineJs=117827B` sleep 31 fps WS 77.2 MB、`--self-check 17/17 ok`；`cc-v61deploy` 与 `C:\Users\king_\cc-v61` 已清（`evidence-local/r9v-20261226/deploy_v61/run.log`） |

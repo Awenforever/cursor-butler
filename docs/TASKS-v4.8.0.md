@@ -105,3 +105,12 @@
 - [x] K2 `fairy.js` v6.0.0（104,640 B）程序化 3D 模型约 3000 三角面：头/发/耳/3D 五官/胸衣/多层裙摆/四肢 IK/4 翼/月牙权杖/星饰/软影；360° 相机 yaw/pitch/roll；11 态 3D 姿态 + 眨眼闭眼 + 全部既有 2D 特效
 - [x] K3 逐帧验证 `fairy-v6/sim6full`：28s/1566 帧（56 fps），161 采样帧 / 11 态，`sheets6` 11 sheet + state 图，0 JS 异常
 - [x] K4 发布 cursor-butler v5.0.0（Release 498576837，5 资产 digest 校验）+ cursor-themes v6.0.0 zip 216,525 B `69dbfe84…` + companions.json 4,819 B `90cbcb15…` + NAS 两仓镜像手动同步 + valentines 升级运行（engineJs=104640B、32 fps sleep、WS 54.6 MB、17/17 ok）
+
+
+## L. v5.1.0 小精灵 v6.1.0 N2 真 3D 贴图版（2026-12-27）
+
+- [x] L1 helper opcode 21 纹理 3D 网格 Z-buffer（atlas 双线性采样/顶点色调/alpha 写 Z 规则）；opcode 20/21 重写增量重心扫描线光栅；Companion 45,806,592 B `2670eaa8…`
+- [x] L2 图集 `BuildTexAtlas` 重建：face/lid（粗睫毛闭眼弧）/wing/dress（300×320 星夜渐变+星尘+褶皱+银边）/hair（128×256 丝滑发丝渐变）
+- [x] L3 `fairy.js` v6.1.0（117,827 B）：贴图脸壳+rim 收拢入发帽、闭眼眼睑（sleep/rest/眨眼）、星夜渐变裙+淡紫内衬+银边、胸衣暗纹+银饰花边、薰衣草袖带、发丝贴图长卷发 S 形摆动、耳/耳坠外移、裙星锐化；修复 `TN` 跨帧累积导致脸部僵直/闭眼失效与 3× 冗余光栅
+- [x] L4 逐帧验证 `fairy-v6/sim10full`（28s / 1533 帧 / 54.7 fps / 162 采样帧 / 11 态）+ `sheets10` + 闭眼睡眠/转身侧脸 zoom + `compare_n2_vs_v61.png` 并排目检，0 JS 异常
+- [x] L5 发布 cursor-butler v5.1.0（Release 498638929，5 资产 digest 校验）+ cursor-themes `5ab5aba`（v6.1.0 zip 1,064,641 B `087ee273…` + companions.json 4,837 B `7deeb5a2…`）+ NAS 两仓镜像手动同步（补齐 Paw）+ valentines 升级运行/17/17 ok/清理

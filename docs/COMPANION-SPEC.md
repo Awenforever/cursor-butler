@@ -1,5 +1,7 @@
 # 光标替身协议（Companion Spec v0.7 · 2026-12-26 增补）
 
+> v1.2（2026-12-27 v5.1.0）：helper 新增 **opcode 21 纹理 3D 网格光栅**：`21, ntri, flags, ntri×3×[x,y,z,u,v,r,g,b,a,pad]`；纹理为 companion.json `atlas` 指定的整张 premultiplied RGBA 图集 PNG（1024×1024），UV 0..1 双线性采样（texel-center + clamp），顶点色乘入纹理色作亮度/色调，out_a=texA×va，straight-over 预乘混合；`va>=0.998 || write_z` 写 Z；不透明贴图三角须 alpha≥254（进入写 Z pass），半透明（翼/脸壳/眼睑）按 zsum 远→近排序后不写 Z。opcode 20/21 均改为增量重心扫描线（边缘函数与 z/rgb/a/u/v 逐像素步进）。小精灵 v6.1.0 需 atlas=`fairy_tex.png`、cols/rows=1；opcode 12/17/18/20 保留兼容。需 helper ≥ v5.1.0。
+
 > v1.1（2026-12-26 v5.0.0）：helper 新增 **opcode 20 3D 网格光栅**：`20, ntri, flags, ntri×3×(x,y,z,r,g,b,a)`；Raster 维护与 pixmap 等大的 `zbuf`，flags bit0 清 Z / bit1 写 Z；逐像素重心插值 z/rgb/a，`z > zbuf` 通过，straight color over 预乘 pixmap 混合；`fairy.js` v6.0.0 改为真 3D 网格骨架（约 3000 三角面/帧，无纹理/无图集），JS 内完成几何生成、相机 yaw/pitch/roll、2-bone IK、Gouraud 顶点光照与 alpha 排序，再经 sink.mesh 提交；不透明一次提交（清+写 Z），半透明（翼/内衬/腮红/影）排序后不写 Z 叠加；opcode 12/17/18 保留兼容。需 helper ≥ v5.0.0。
 
 > v1.0（2026-12-26 v4.9.0）：小精灵 v5.0.0 改为真·分层切图：部件图集 `fairy_parts.png`（1820×1820，cols=7 views × rows=7 layers：[wingL, wingR, legL, legR, freeArm, staffArm, base]），`fairy.js` 用既有 opcode 12（sink.sprite）按图层中心/旋转绘制每个切图层，按关节 pivot 计算 C' = C + R(rot)·(P - R(ang)·P + T) 实现绕肩/髋/背的旋转平移；底图被遮挡处离线补色；不再依赖 opcode 17/18（保留兼容）；helper `blit_atlas` 去除整图 atlas 拷贝（每帧每层 13MB memcpy），分层 7 层渲染 30–37 fps / 真机 63 fps；companions.json 需 atlas=fairy_parts.png rows=7。
