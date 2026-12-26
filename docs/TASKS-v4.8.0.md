@@ -36,7 +36,7 @@
 - [ ] R14 空闲 CPU 优化：状态分档降帧（sleep 8fps / sit 15 / idle 30 / active 60）；当前 helper 仅 sleep 隔帧（小精灵 sleep 30fps / 43MB），猫 sleep 仍约 23.6% 单核
 - [~] R15 engine.js 版权：原版 cat-cursor 引擎仅限个人使用，已按用户拍板公开发布 v4.6.0；无书面授权，遇异议需撤包/替换
 - [~] R16 玩具：毛线球仅 100% 缩放实测；挂起瞬间球窗可见性未单独采样；音效未接入；小老鼠/纸团未在 valentines 逐个鼠标实测
-- [~] R17 发布与验证欠账：v4.8.0 已发 GitHub Release（id 498259802、latest.json 4.8.0、NAS 镜像同步、valentines 部署+自升级实测 17/17 ok）；其余：取色器/热点样式窗仅 harness 验证（样式图未嵌资源不显示）；小精灵 50%/200% 缩放与多屏未实测；3D 小鸟暂缓
+- [~] R17 发布与验证欠账：v4.8.0 已发 GitHub Release（id 498259802、latest.json 4.8.0、NAS 镜像同步、valentines 部署+自升级实测 17/17 ok）；小精灵 50%/200% 本地缩放仿真出帧通过（scale50/scale200）；其余：取色器/热点样式窗仅 harness 验证（样式图未嵌资源不显示）；小精灵 50%/200% 缩放与多屏未实测；3D 小鸟暂缓
 - [~] R18 主窗以外 UI：ThemeStoreForm/ThemeDetailForm/PreviewForm/HintStyleForm/GlassDialog/Setup 已完成字阶与对齐统一，但 ThemeDetailForm 未在真机单独截图；预览窗 topmost 不可拖动
 - [~] R20 小精灵 v4.0.0 已实现肢体级分件形变（opcode 18：权杖手臂绕肩抬臂/垂手/双腿踢蹬，见 TEST-REPORT §6）；头部/躯干/独立裙片仍为整图形变，未做完全切割分件；真鼠标逐动作体验待人工
 - [~] R19 新残余：星芒/仙女棒热点 sprite 仍为原画配色（custom 仅圆环生效）；预览窗 stage 为 helper 独立分层窗口，PrintWindow 截不到 stage 内容（已用 helper=2→1 与日志佐证运行）；valentines 上小精灵 2.0.0 实机拖拽/点击/滚轮逐帧录屏仅用本地 `--sim` 验证，真鼠标逐动作待人工体验
