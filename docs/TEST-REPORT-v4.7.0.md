@@ -55,6 +55,7 @@
 - 替身库「更新」按钮流程未构造版本号升级实测；卸载向导/锁屏挂起等沿用 v4.6.1 结论。
 - 未发布 cursor-butler GitHub Release / latest.json 仍为 v4.6.1（demo 候选：本批代码已推 main，待用户验收后决定是否发版）。
 
-## 7. 交付与最终态（待回填）
-- cursor-butler `main` @ 本批次提交（含 v4.7.0 源码与文档）；cursor-themes `main` @ `55fb0f8`（library：zip + companions.json；NAS 镜像已同步）。
-- valentines 最终态：Tray/Setup/Companion v4.7.0 候选已部署；小精灵已预装（文件 + `Companions\little-fairy` 注册表，可在主窗/替身库直接看到并「应用」）；替身 Enabled=0、Active=cat-cursor、设置复位 replace/100/auto/default/`#FF3B30`/`#FFFFFF`/yarn/normal；自检 17/17 ok；cc-* 任务与 cc-test 已清理；ustc-wmw 未触碰。
+## 7. 交付与最终态（2026-12-26 10:25 +0800）
+- cursor-butler `main` @ `89f8ded`（v4.7.0 demo 源码与文档；本报告回填另提）；候选产物：`JadeCursorCompanion.exe` 45,396,992 B `9b91e5b0…`、`JadeCursorTray.exe` 220,672 B `e5aafc9c…`、`JadeCursorSetup.exe` 151,040 B `8c49c299…`。**未创建 GitHub Release**，`latest.json` 保持 v4.6.1。
+- cursor-themes `main` @ `55fb0f8`（`companions/little-fairy/{companion.json,fairy.js}`、`companions.json` 898 B `c6db58a9…`；library Release 资产 `little-fairy-companion-v1.0.0.zip` 9,303 B `3dbf18a2…` + `companions.json`，digest 一致；NAS 镜像 `sync.py` 同步完成，镜像 URL 改写）。
+- valentines 最终态：Tray/Setup/Companion v4.7.0 候选已部署；小精灵已预装（`%LOCALAPPDATA%\JadeCursor\Companions\little-fairy\{companion.json,fairy.js}` + `Companions\little-fairy` 注册表，可在主窗/替身库直接看到并「应用」）；替身 Enabled=0、Active=cat-cursor、设置复位 replace/100/auto/default/`#FF3B30`/`#FFFFFF`/yarn/normal；`--self-check` 交互会话 **17/17 ok**（10:25:11）；JadeCursorTray pid 28608 运行中；cc-* 测试任务与 `C:\Users\king\cc-test` 已清理；ustc-wmw 未触碰。
