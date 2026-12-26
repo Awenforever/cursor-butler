@@ -429,7 +429,7 @@ fn blit_atlas(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, sx0: f32, sy
     let y1 = ((cy as i32) + rad).min(dh_px - 1);
     let a_mul = alpha.clamp(0.0, 1.0);
     let max_sx = (sx0 + sw) as i32 - 1; let max_sy = (sy0 + sh) as i32 - 1;
-    let src_data: Vec<u8> = src.data().to_vec();
+    let src_data = src.data();
     let dst_data = dst.data_mut();
     for py in y0..=y1 {
         for px in x0..=x1 {
