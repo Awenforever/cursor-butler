@@ -133,3 +133,16 @@
 | 逐帧验证 | ✅ `evidence-local/r9v-20261226/fairy-v6/sim10full/` + `sheets10/`（11 sheet + state 图）；`zoom_idle_head.png`、`zoom_sleep_final.png`、`zoom_twirl_final.png`、`compare_n2_vs_v61.png`（N2 2D / 贴图 3D idle / 闭眼 sleep 三联）目检通过 |
 | 发布 | ✅ cursor-butler v5.1.0（Release id 498638929，latest）：Setup 152,064 B `393d591c…`、Tray 605,184 B `11bc8412…`、Companion 45,806,592 B `2670eaa8…`、Paw 817,152 B `68d3e96e…`、latest.json 1,270 B `2110cf8e…`（API digest 一致）；cursor-themes `5ab5aba`：`little-fairy-companion-v6.1.0.zip` 1,064,641 B `087ee273…`（asset 947537033 digest 一致）、`companions.json` 4,837 B `7deeb5a2…`（asset 947537334），旧 v6.0.0 zip / companions asset 已删；NAS 两仓镜像手动同步（18090 HTTP 200、hash 一致、补 Paw 镜像缺口、移除旧 zip） |
 | valentines | ✅ 部署 Tray 605,184 / Setup 152,064 / Companion 45,806,592 / Paw 817,152 + 小精灵 v6.1.0（companion.json 365 / fairy.js 117,827 / fairy_tex.png 771,446 / preview.png 275,932）；`--check-update latest=5.1.0 current=5.1.0 newer=False`；helper pid 39504 `engineJs=117827B` sleep 31 fps WS 77.2 MB、`--self-check 17/17 ok`；`cc-v61deploy` 与 `C:\Users\king_\cc-v61` 已清（`evidence-local/r9v-20261226/deploy_v61/run.log`） |
+
+
+## 13. 小精灵 v7.0.0 猫同款矢量轮廓/填充重画版（2026-12-27 增补）
+
+| 项 | 结果 |
+|---|---|
+| 渲染路线 | ✅ 新 `part3_vector.js`（约 830 行）：姿势骨架 → 每帧贝塞尔轮廓/线性·径向渐变/描边重画全部部件；仅用 Canvas 2D 原语（helper opcode 0–16，tiny-skia，与猫同管线），helper 零改动、无图集、无 3D 网格；`fairy.js` 103,560 B |
+| 细节 | ✅ 银蓝长卷发（后发体积/刘海分缕高光/亮片/呆毛/侧发锁/10 条弹簧链发束）、精灵耳+弹簧耳坠、大眼（眼白/虹膜渐变/瞳孔/双高光/睫毛/眉/腮红/嘴）、心形领胸衣（胸高光/银边/中缝/V 线/腰链/胸星/银珠）、星夜渐变 high-low 开衩裙（褶皱/双层银边/内衬/21 星）、双腿 IK+绷脚尖+脚链、袖带+手镯+手指、月牙权杖（弧月/四芒星/宝石/蝴蝶结/飘带/飘带链）、4 片半透明翼（5 条翼脉+星点+光泽） |
+| 灵动 | ✅ 呼吸/重心/歪头、随机眨眼+30% 连眨、耳抖、呆毛弹、眼神追鼠标（含纵向）、8 种 idle 随机小动作（扇翅/转腕/歪头/耳抖/重心摆/眯眼笑/小弹跳/星芒闪）、挤压拉伸弹簧、伪 3D 转体（横向压缩+背面后脑勺，抽帧 f33–f36 正→背→背→正）、11 态表情（笑眼/困倦/闭眼睡/惊讶/蚊香眼/张嘴/哈欠/微笑）、睡眠持杖斜靠贴身 |
+| 性能（ustc-wmw） | ✅ `--sim fairy --scale 150 --exit-after 28000 --dump-interval 180`：**1700 帧 = 60.7 fps**、WS **43.6 MB**、0 JS 异常、11 态 148 采样帧；zip 独立解包 `engineJs=103560B` 89 帧/1.4s、WS 30.9 MB |
+| 约束执行 | ✅ 测试/仿真只在 ustc-wmw；valentines 仅 ssh 删除旧 `cc-sim` 暂存（无弹窗）；invictus 仅轻量编辑/打包/API；valentines 上运行的 v6.1.0 未触碰 |
+| 发布 | ✅ cursor-themes `48cd9c7`：`little-fairy-companion-v7.0.0.zip` 181,517 B `83c8f5814445431a8663b2d2f6d72445dcd576a9acbe19c55a0bb41c62ef00ec`（asset 948734820 digest 一致）、`companions.json` 4,887 B `f826d9a2…`（asset 948735789）；旧 v6.1.0 zip（947537033）/companions（947537334）asset 已删；NAS 镜像：v7.0.0 zip 181,517 B + companions.json 4,877 B `c8620889…`，旧 v6.1.0 zip 已删，18090 HTTP 200 |
+| 待办 | ⏳ ustc-wmw 真机桌面部署（升级 tray 5.1.0 + 安装 v7.0.0 + 17/17 自检）下一轮进行 |

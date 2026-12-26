@@ -1,5 +1,7 @@
 # 光标替身协议（Companion Spec v0.7 · 2026-12-26 增补）
 
+> v1.3（2026-12-27 v7.0.0 小精灵）：新增**纯矢量替身**形态——`companion.json` 不写 `atlas`/`cols`/`rows`，`fairy.js` 只用 Canvas 2D 路径/渐变/描边原语（helper opcode 0–16，与内置猫引擎同一条 tiny-skia 管线），每帧由 JS 侧姿势骨架重画全部部件，不需要 opcode 20/21；单帧提交约 400–600 条路径/填充指令，480×480 仿真 60.7 fps / WS 43 MB；无需 helper 升级（helper ≥ v4.6.0 即可）。
+
 > v1.2（2026-12-27 v5.1.0）：helper 新增 **opcode 21 纹理 3D 网格光栅**：`21, ntri, flags, ntri×3×[x,y,z,u,v,r,g,b,a,pad]`；纹理为 companion.json `atlas` 指定的整张 premultiplied RGBA 图集 PNG（1024×1024），UV 0..1 双线性采样（texel-center + clamp），顶点色乘入纹理色作亮度/色调，out_a=texA×va，straight-over 预乘混合；`va>=0.998 || write_z` 写 Z；不透明贴图三角须 alpha≥254（进入写 Z pass），半透明（翼/脸壳/眼睑）按 zsum 远→近排序后不写 Z。opcode 20/21 均改为增量重心扫描线（边缘函数与 z/rgb/a/u/v 逐像素步进）。小精灵 v6.1.0 需 atlas=`fairy_tex.png`、cols/rows=1；opcode 12/17/18/20 保留兼容。需 helper ≥ v5.1.0。
 
 > v1.1（2026-12-26 v5.0.0）：helper 新增 **opcode 20 3D 网格光栅**：`20, ntri, flags, ntri×3×(x,y,z,r,g,b,a)`；Raster 维护与 pixmap 等大的 `zbuf`，flags bit0 清 Z / bit1 写 Z；逐像素重心插值 z/rgb/a，`z > zbuf` 通过，straight color over 预乘 pixmap 混合；`fairy.js` v6.0.0 改为真 3D 网格骨架（约 3000 三角面/帧，无纹理/无图集），JS 内完成几何生成、相机 yaw/pitch/roll、2-bone IK、Gouraud 顶点光照与 alpha 排序，再经 sink.mesh 提交；不透明一次提交（清+写 Z），半透明（翼/内衬/腮红/影）排序后不写 Z 叠加；opcode 12/17/18 保留兼容。需 helper ≥ v5.0.0。

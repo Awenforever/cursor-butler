@@ -114,3 +114,13 @@
 - [x] L3 `fairy.js` v6.1.0（117,827 B）：贴图脸壳+rim 收拢入发帽、闭眼眼睑（sleep/rest/眨眼）、星夜渐变裙+淡紫内衬+银边、胸衣暗纹+银饰花边、薰衣草袖带、发丝贴图长卷发 S 形摆动、耳/耳坠外移、裙星锐化；修复 `TN` 跨帧累积导致脸部僵直/闭眼失效与 3× 冗余光栅
 - [x] L4 逐帧验证 `fairy-v6/sim10full`（28s / 1533 帧 / 54.7 fps / 162 采样帧 / 11 态）+ `sheets10` + 闭眼睡眠/转身侧脸 zoom + `compare_n2_vs_v61.png` 并排目检，0 JS 异常
 - [x] L5 发布 cursor-butler v5.1.0（Release 498638929，5 资产 digest 校验）+ cursor-themes `5ab5aba`（v6.1.0 zip 1,064,641 B `087ee273…` + companions.json 4,837 B `7deeb5a2…`）+ NAS 两仓镜像手动同步（补齐 Paw）+ valentines 升级运行/17/17 ok/清理
+
+
+## M. 小精灵 v7.0.0 猫同款矢量轮廓/填充重画版（2026-12-27）
+
+- [x] M1 新绘制层 `part3_vector.js`（约 830 行）：姿势骨架（呼吸/重心/头歪/IK 双臂双腿/4 翼/大眼表情/clamp）+ 贝塞尔轮廓/渐变/描边重画全部部件，复用 helper tiny-skia 矢量管线（helper 零改动、零图集）
+- [x] M2 细节：银蓝卷发（后发体积+刘海分缕高光+呆毛+侧发锁）、精灵耳+弹簧耳坠、大眼渐变虹膜/双高光/睫毛/眉/腮红/嘴、心形领胸衣与银饰、星夜渐变 high-low 开衩裙（褶皱/双层银边/内衬/21 星）、双腿 IK+绷脚尖+脚链、袖带+手镯+手指、月牙权杖（弧月/四芒星/宝石/蝴蝶结/飘带）、4 片半透明翼（翼脉+星点）
+- [x] M3 灵动：10 条 Verlet 弹簧链（发 4+侧 2+裙尾 2+权杖飘带 2）、挤压拉伸弹簧、随机眨眼+连眨、耳抖、呆毛、眼神追鼠标、8 种 idle 随机小动作、11 态表情、伪 3D 转体（横向压缩+背面后脑勺）、睡眠持杖收拢
+- [x] M4 ustc-wmw 逐帧验证（新规则：测试只在 ustc-wmw，valentines/invictus 焦点零抢占；`C:\Users\Administrator\cc-sim` 暂存）：28s 1700 帧 60.7 fps、WS 43.6 MB、11 态 148 采样帧、0 JS 异常；twirl 抽帧正/背面切换确认；zip 独立解包 63.6 fps / 30.9 MB
+- [x] M5 发布 cursor-themes `48cd9c7`：`little-fairy-companion-v7.0.0.zip` 181,517 B `83c8f581…`（asset 948734820）+ `companions.json` 4,887 B `f826d9a2…`（asset 948735789），删旧 v6.1.0 zip/companions asset，删 `fairy_tex.png`；NAS 镜像同步校验（18090 HTTP 200）
+- [ ] M6 ustc-wmw 真机桌面部署与 17/17 自检（下一轮进行）
