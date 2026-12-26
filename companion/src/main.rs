@@ -958,10 +958,11 @@ impl Raster {
                     if self.zbuf.len() != total {
                         self.zbuf.clear(); self.zbuf.resize(total, f32::NEG_INFINITY);
                     }
-                    if (flags & 1) != 0 { for z in self.zbuf.iter_mut() { *z = f32::NEG_INFINITY; } }
+                    if (flags & 1) != 0 { self.zbuf.fill(f32::NEG_INFINITY); }
                     let write_z = (flags & 2) != 0;
                     let pix = self.pixmap.data_mut();
                     let zb = &mut self.zbuf;
+                    let inv255 = 1.0f32 / 255.0;
                     for t in 0..(ntri as usize) {
                         let b = base_i + t * 21;
                         let x0 = buf[b]; let y0 = buf[b + 1]; let z0 = buf[b + 2];
@@ -978,35 +979,180 @@ impl Raster {
                         let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
                         if area.abs() < 1e-6 { continue; }
                         let inv = 1.0 / area;
-                        let (mut e0, mut e1, mut e2) = (0.0f32, 0.0f32, 0.0f32);
-                        let _ = (&mut e0, &mut e1, &mut e2);
+                        // edge functions w0, w1 with linear pixel/row steps
+                        let e0_dx = (y1 - y2) * inv; let e0_dy = (x2 - x1) * inv;
+                        let e1_dx = (y2 - y0) * inv; let e1_dy = (x0 - x2) * inv;
+                        let fx0 = minx as f32 + 0.5; let fy0 = miny as f32 + 0.5;
+                        let rw0 = ((x1 - fx0) * (y2 - fy0) - (x2 - fx0) * (y1 - fy0)) * inv;
+                        let rw1 = ((x2 - fx0) * (y0 - fy0) - (x0 - fx0) * (y2 - fy0)) * inv;
+                        // attribute gradients (a = a2 + w0*(a0-a2) + w1*(a1-a2))
+                        let dz0 = z0 - z2; let dz1 = z1 - z2; let dzdx = e0_dx * dz0 + e1_dx * dz1; let dzdy = e0_dy * dz0 + e1_dy * dz1;
+                        let dr0 = r0 - r2; let dr1 = r1 - r2; let drdx = e0_dx * dr0 + e1_dx * dr1; let drdy = e0_dy * dr0 + e1_dy * dr1;
+                        let dg0 = g0 - g2; let dg1 = g1 - g2; let dgdx = e0_dx * dg0 + e1_dx * dg1; let dgdy = e0_dy * dg0 + e1_dy * dg1;
+                        let db0 = b0 - b2; let db1 = b1 - b2; let dbdx = e0_dx * db0 + e1_dx * db1; let dbdy = e0_dy * db0 + e1_dy * db1;
+                        let da0 = a0 - a2; let da1 = a1 - a2; let dadx = e0_dx * da0 + e1_dx * da1; let dady = e0_dy * da0 + e1_dy * da1;
+                        let mut row_w0 = rw0; let mut row_w1 = rw1;
+                        let mut row_z = z2 + rw0 * dz0 + rw1 * dz1;
+                        let mut row_r = r2 + rw0 * dr0 + rw1 * dr1;
+                        let mut row_g = g2 + rw0 * dg0 + rw1 * dg1;
+                        let mut row_b = b2 + rw0 * db0 + rw1 * db1;
+                        let mut row_a = a2 + rw0 * da0 + rw1 * da1;
                         for py in miny..=maxy {
-                            let fy = py as f32 + 0.5;
+                            let mut w0 = row_w0; let mut w1 = row_w1;
+                            let mut z = row_z; let mut r = row_r; let mut g = row_g; let mut bl = row_b; let mut a = row_a;
+                            let row_di = (py * w) as usize + minx as usize;
                             for px in minx..=maxx {
-                                let fx = px as f32 + 0.5;
-                                let w0 = ((x1 - fx) * (y2 - fy) - (x2 - fx) * (y1 - fy)) * inv;
-                                let w1 = ((x2 - fx) * (y0 - fy) - (x0 - fx) * (y2 - fy)) * inv;
-                                let w2 = 1.0 - w0 - w1;
-                                if w0 < -0.0005 || w1 < -0.0005 || w2 < -0.0005 { continue; }
-                                let z = w0 * z0 + w1 * z1 + w2 * z2;
-                                let di = (py * w + px) as usize;
-                                if z <= zb[di] { continue; }
-                                let a = w0 * a0 + w1 * a1 + w2 * a2;
-                                if a <= 0.5 { continue; }
-                                let sa = (a / 255.0).clamp(0.0, 1.0);
-                                if sa >= 0.998 || write_z { zb[di] = z; }
-                                let r = w0 * r0 + w1 * r1 + w2 * r2;
-                                let g = w0 * g0 + w1 * g1 + w2 * g2;
-                                let bl = w0 * b0 + w1 * b1 + w2 * b2;
-                                let o = di * 4;
-                                let inv_a = 1.0 - sa;
-                                let nr = (r * sa + pix[o] as f32 * inv_a).min(255.0) as u8;
-                                let ng = (g * sa + pix[o + 1] as f32 * inv_a).min(255.0) as u8;
-                                let nb = (bl * sa + pix[o + 2] as f32 * inv_a).min(255.0) as u8;
-                                let na = (a + pix[o + 3] as f32 * inv_a).min(255.0) as u8;
-                                pix[o] = nr; pix[o + 1] = ng; pix[o + 2] = nb; pix[o + 3] = na;
+                                if w0 >= -0.0005 && w1 >= -0.0005 && w0 + w1 <= 1.0005 {
+                                    let di = row_di + (px - minx) as usize;
+                                    if z > zb[di] {
+                                        let sa = (a * inv255).clamp(0.0, 1.0);
+                                        if sa > 0.0019 {
+                                            if sa >= 0.998 || write_z { zb[di] = z; }
+                                            let o = di * 4;
+                                            if sa >= 0.998 {
+                                                pix[o] = (r * sa).min(255.0) as u8;
+                                                pix[o + 1] = (g * sa).min(255.0) as u8;
+                                                pix[o + 2] = (bl * sa).min(255.0) as u8;
+                                                pix[o + 3] = (a * sa).min(255.0) as u8;
+                                            } else {
+                                                let inv_a = 1.0 - sa;
+                                                pix[o] = (r * sa + pix[o] as f32 * inv_a).min(255.0) as u8;
+                                                pix[o + 1] = (g * sa + pix[o + 1] as f32 * inv_a).min(255.0) as u8;
+                                                pix[o + 2] = (bl * sa + pix[o + 2] as f32 * inv_a).min(255.0) as u8;
+                                                pix[o + 3] = (a * sa + pix[o + 3] as f32 * inv_a).min(255.0) as u8;
+                                            }
+                                        }
+                                    }
+                                }
+                                w0 += e0_dx; w1 += e1_dx; z += dzdx; r += drdx; g += dgdx; bl += dbdx; a += dadx;
+                            }
+                            row_w0 += e0_dy; row_w1 += e1_dy;
+                            row_z += dzdy; row_r += drdy; row_g += dgdy; row_b += dbdy; row_a += dady;
+                        }
+                    }
+                    i += 2 + need;
+                }
+                // 21=3D textured mesh: ntri, flags(bit0 clearZ, bit1 writeZ), per tri 3 verts * [x,y,z,u,v,r,g,b,a]
+                // Texture = current atlas pixmap (whole image, UV 0..1); texture is premultiplied RGBA.
+                21 => {
+                    if i + 2 > n { break; }
+                    let ntri = buf[i] as i32; let flags = buf[i + 1] as i32;
+                    if ntri < 0 { break; }
+                    let need = (ntri as usize) * 30;
+                    if i + 2 + need > n { break; }
+                    let base_i = i + 2;
+                    let (w, h) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
+                    let total = (w * h) as usize;
+                    if self.zbuf.len() != total { self.zbuf.clear(); self.zbuf.resize(total, f32::NEG_INFINITY); }
+                    if (flags & 1) != 0 { self.zbuf.fill(f32::NEG_INFINITY); }
+                    let write_z = (flags & 2) != 0;
+                    if let Some(atlas) = self.atlas.take() {
+                        let (_tw, _th) = (atlas.pixmap.width() as usize, atlas.pixmap.height() as usize);
+                        let tex = atlas.pixmap.data();
+                        let twf = _tw as f32; let thf = _th as f32;
+                        let max_fx = (_tw as f32 - 2.0).max(0.0); let max_fy = (_th as f32 - 2.0).max(0.0);
+                        let stride = _tw * 4;
+                        let pix = self.pixmap.data_mut();
+                        let zb = &mut self.zbuf;
+                        let inv255 = 1.0f32 / 255.0;
+                        if _tw >= 2 && _th >= 2 {
+                            for t in 0..(ntri as usize) {
+                                let b = base_i + t * 30;
+                                let x0 = buf[b]; let y0 = buf[b + 1]; let z0 = buf[b + 2];
+                                let u0 = buf[b + 3]; let v0 = buf[b + 4];
+                                let r0 = buf[b + 5]; let g0 = buf[b + 6]; let b0 = buf[b + 7]; let a0 = buf[b + 8];
+                                let x1 = buf[b + 10]; let y1 = buf[b + 11]; let z1 = buf[b + 12];
+                                let u1 = buf[b + 13]; let v1 = buf[b + 14];
+                                let r1 = buf[b + 15]; let g1 = buf[b + 16]; let b1 = buf[b + 17]; let a1 = buf[b + 18];
+                                let x2 = buf[b + 20]; let y2 = buf[b + 21]; let z2 = buf[b + 22];
+                                let u2 = buf[b + 23]; let v2 = buf[b + 24];
+                                let r2 = buf[b + 25]; let g2 = buf[b + 26]; let b2 = buf[b + 27]; let a2 = buf[b + 28];
+                                let minx = x0.min(x1).min(x2).floor().max(0.0) as i32;
+                                let maxx = x0.max(x1).max(x2).ceil().min((w - 1) as f32) as i32;
+                                let miny = y0.min(y1).min(y2).floor().max(0.0) as i32;
+                                let maxy = y0.max(y1).max(y2).ceil().min((h - 1) as f32) as i32;
+                                if minx > maxx || miny > maxy { continue; }
+                                let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+                                if area.abs() < 1e-6 { continue; }
+                                let inv = 1.0 / area;
+                                let e0_dx = (y1 - y2) * inv; let e0_dy = (x2 - x1) * inv;
+                                let e1_dx = (y2 - y0) * inv; let e1_dy = (x0 - x2) * inv;
+                                let fx0 = minx as f32 + 0.5; let fy0 = miny as f32 + 0.5;
+                                let rw0 = ((x1 - fx0) * (y2 - fy0) - (x2 - fx0) * (y1 - fy0)) * inv;
+                                let rw1 = ((x2 - fx0) * (y0 - fy0) - (x0 - fx0) * (y2 - fy0)) * inv;
+                                let dz0 = z0 - z2; let dz1 = z1 - z2; let dzdx = e0_dx * dz0 + e1_dx * dz1; let dzdy = e0_dy * dz0 + e1_dy * dz1;
+                                let du0 = u0 - u2; let du1 = u1 - u2; let dudx = e0_dx * du0 + e1_dx * du1; let dudy = e0_dy * du0 + e1_dy * du1;
+                                let dv0 = v0 - v2; let dv1 = v1 - v2; let dvdx = e0_dx * dv0 + e1_dx * dv1; let dvdy = e0_dy * dv0 + e1_dy * dv1;
+                                let dr0 = r0 - r2; let dr1 = r1 - r2; let drdx = e0_dx * dr0 + e1_dx * dr1; let drdy = e0_dy * dr0 + e1_dy * dr1;
+                                let dg0 = g0 - g2; let dg1 = g1 - g2; let dgdx = e0_dx * dg0 + e1_dx * dg1; let dgdy = e0_dy * dg0 + e1_dy * dg1;
+                                let db0 = b0 - b2; let db1 = b1 - b2; let dbdx = e0_dx * db0 + e1_dx * db1; let dbdy = e0_dy * db0 + e1_dy * db1;
+                                let da0 = a0 - a2; let da1 = a1 - a2; let dadx = e0_dx * da0 + e1_dx * da1; let dady = e0_dy * da0 + e1_dy * da1;
+                                let mut row_w0 = rw0; let mut row_w1 = rw1;
+                                let mut row_z = z2 + rw0 * dz0 + rw1 * dz1;
+                                let mut row_u = u2 + rw0 * du0 + rw1 * du1;
+                                let mut row_v = v2 + rw0 * dv0 + rw1 * dv1;
+                                let mut row_r = r2 + rw0 * dr0 + rw1 * dr1;
+                                let mut row_g = g2 + rw0 * dg0 + rw1 * dg1;
+                                let mut row_b = b2 + rw0 * db0 + rw1 * db1;
+                                let mut row_a = a2 + rw0 * da0 + rw1 * da1;
+                                for py in miny..=maxy {
+                                    let mut w0 = row_w0; let mut w1 = row_w1;
+                                    let mut z = row_z; let mut u = row_u; let mut v = row_v;
+                                    let mut r = row_r; let mut g = row_g; let mut bl = row_b; let mut a = row_a;
+                                    let row_di = (py * w) as usize + minx as usize;
+                                    for px in minx..=maxx {
+                                        if w0 >= -0.0005 && w1 >= -0.0005 && w0 + w1 <= 1.0005 {
+                                            let di = row_di + (px - minx) as usize;
+                                            if z > zb[di] {
+                                                let uuc = (u.clamp(0.0, 1.0) * twf - 0.5).clamp(0.0, max_fx);
+                                                let vvc = (v.clamp(0.0, 1.0) * thf - 0.5).clamp(0.0, max_fy);
+                                                let tx = uuc as usize; let ty = vvc as usize;
+                                                let fx2 = uuc - tx as f32; let fy2 = vvc - ty as f32;
+                                                let off = ty * stride + tx * 4;
+                                                let o00 = off; let o10 = off + 4; let o01 = off + stride; let o11 = off + stride + 4;
+                                                let a00 = tex[o00 + 3] as f32; let a10 = tex[o10 + 3] as f32; let a01 = tex[o01 + 3] as f32; let a11 = tex[o11 + 3] as f32;
+                                                let top_a = a00 + (a10 - a00) * fx2; let bot_a = a01 + (a11 - a01) * fx2;
+                                                let ta = top_a + (bot_a - top_a) * fy2;
+                                                if ta > 0.5 {
+                                                    let va = a * inv255;
+                                                    let out_a = ta * va;
+                                                    if out_a > 0.5 {
+                                                        if va >= 0.998 || write_z { zb[di] = z; }
+                                                        let r00 = tex[o00] as f32; let r10 = tex[o10] as f32; let r01 = tex[o01] as f32; let r11 = tex[o11] as f32;
+                                                        let top_r = r00 + (r10 - r00) * fx2; let bot_r = r01 + (r11 - r01) * fx2; let tr = top_r + (bot_r - top_r) * fy2;
+                                                        let g00 = tex[o00 + 1] as f32; let g10 = tex[o10 + 1] as f32; let g01 = tex[o01 + 1] as f32; let g11 = tex[o11 + 1] as f32;
+                                                        let top_g = g00 + (g10 - g00) * fx2; let bot_g = g01 + (g11 - g01) * fx2; let tg = top_g + (bot_g - top_g) * fy2;
+                                                        let b00 = tex[o00 + 2] as f32; let b10 = tex[o10 + 2] as f32; let b01 = tex[o01 + 2] as f32; let b11 = tex[o11 + 2] as f32;
+                                                        let top_b = b00 + (b10 - b00) * fx2; let bot_b = b01 + (b11 - b01) * fx2; let tb = top_b + (bot_b - top_b) * fy2;
+                                                        let vr = r * inv255; let vg = g * inv255; let vb = bl * inv255;
+                                                        let sa = out_a * inv255;
+                                                        let o = di * 4;
+                                                        if sa >= 0.998 {
+                                                            pix[o] = (tr * vr * va).min(255.0) as u8;
+                                                            pix[o + 1] = (tg * vg * va).min(255.0) as u8;
+                                                            pix[o + 2] = (tb * vb * va).min(255.0) as u8;
+                                                            pix[o + 3] = out_a.min(255.0) as u8;
+                                                        } else {
+                                                            let inv_a = 1.0 - sa;
+                                                            pix[o] = (tr * vr * va + pix[o] as f32 * inv_a).min(255.0) as u8;
+                                                            pix[o + 1] = (tg * vg * va + pix[o + 1] as f32 * inv_a).min(255.0) as u8;
+                                                            pix[o + 2] = (tb * vb * va + pix[o + 2] as f32 * inv_a).min(255.0) as u8;
+                                                            pix[o + 3] = (out_a + pix[o + 3] as f32 * inv_a).min(255.0) as u8;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        w0 += e0_dx; w1 += e1_dx; z += dzdx; u += dudx; v += dvdx;
+                                        r += drdx; g += dgdx; bl += dbdx; a += dadx;
+                                    }
+                                    row_w0 += e0_dy; row_w1 += e1_dy;
+                                    row_z += dzdy; row_u += dudy; row_v += dvdy;
+                                    row_r += drdy; row_g += dgdy; row_b += dbdy; row_a += dady;
+                                }
                             }
                         }
+                        self.atlas = Some(atlas);
                     }
                     i += 2 + need;
                 }

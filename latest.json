@@ -1,12 +1,12 @@
 {
-  "version": "5.0.0",
-  "notes": "v5.0.0：小精灵 v6.0.0 真 3D 网格骨架——每帧程序化生成约 3000 三角面 3D 模型（头发/精灵耳/3D 眼/胸衣/裙摆/四肢 IK/半透明双翼/月牙权杖），helper 新增 opcode 20 逐像素 Z-buffer 3D 三角形光栅与 Gouraud 光照，支持 360° 真实 3D 转身、11 态 3D 动作与眨眼；配套上轮 v4.9.0 blit 优化、3D 猫 12 花色与 v4.8.0 UI/自升级链路。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.0.0/JadeCursorSetup.exe",
-  "setup_sha256": "7b3ab6b1bf9548390a39ca8431b43f85581492b1bd45aaf3e4cc2c0d57e9b1a2",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.0.0/JadeCursorTray.exe",
-  "tray_sha256": "58796610bd3c6988b07f15dc02730d00391b581316b650bd3ea18256cb1e7193",
-  "companion_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.0.0/JadeCursorCompanion.exe",
-  "companion_sha256": "33826daa55f36d8ee9b7b61bc1a215c9473bfd5cb5c35e89225cb48e0ed0f9aa",
-  "paw_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.0.0/JadeCursorPaw.exe",
+  "version": "5.1.0",
+  "notes": "v5.1.0：小精灵 v6.1.0 N2 真 3D 贴图版——helper 新增 opcode 21 纹理 Z-buffer 3D 网格（atlas 双线性采样 + 顶点色调/光照），opcode 20/21 重写为增量重心光栅（仿真 ~30→~55-58 fps）；N2 原画脸部/刘海/闭眼眼睑、翼脉、星夜渐变长裙、银蓝发丝贴图上身，并修复贴图缓冲跨帧累积导致的脸部僵直/闭眼失效；含 Setup/Tray 5.1.0、Companion（opcode 21）、Paw 1.5.4。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.1.0/JadeCursorSetup.exe",
+  "setup_sha256": "393d591c8ba17a105618d1a004903ccbd0d94b8ff90cafb26449d7caad9ece0f",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.1.0/JadeCursorTray.exe",
+  "tray_sha256": "11bc8412f00d7367c3d60d01afa71b5190070e80879a406de1640951da4111c0",
+  "companion_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.1.0/JadeCursorCompanion.exe",
+  "companion_sha256": "2670eaa845f60c13667b1b8df01fed7b07917badb641912a912fe29718b04fbf",
+  "paw_url": "https://github.com/Awenforever/cursor-butler/releases/download/v5.1.0/JadeCursorPaw.exe",
   "paw_sha256": "68d3e96e9217391fb8cad97651c026c9b676878bd6be300a612ffc3ecfdbecd7"
 }
