@@ -77,3 +77,13 @@
 | valentines 部署 | ✅ 安装 Release 4 exe（Tray 605,184 / Setup 152,064 / Companion 45,797,376 / Paw 817,152）；`--check-update latest=4.8.0 current=4.8.0 newer=False`；paw-orange 62 fps；`--self-check 17/17 ok`（证据 `evidence-local/r9v-20261226/deploy_rel/run.log`） |
 | 自升级实测 | ✅ 用仅含 Tray/Setup/Companion 的 `update` 目录运行 `JadeCursorSetup.exe --selfupdate --quiet`：托盘退出→备份→替换 3 exe→保留既有 `JadeCursorPaw.exe`→重启托盘（pid 37568）并自动拉起 paw-orange（pid 33872）；`--check-update` 4.8.0/4.8.0 newer=False、`--self-check 17/17 ok`；`update` 目录已清；证据 `evidence-local/r9v-20261226/deploy_rel/selfupdate.log`、`final.log` |
 | 清理 | ✅ `cc-reldeploy/cc-relselfupd/cc-relfinal` 任务与 `C:\Users\king_\cc-rel` 已删除；valentines 最终 Tray pid 37568 / Paw pid 33872（paw-orange），ustc-wmw 未触碰 |
+
+
+## 8. 小精灵 v4.1.0（头部分件）与替身库内置 3D 猫（2026-12-26 增补）
+
+| 项 | 结果 |
+|---|---|
+| 小精灵 v4.1.0 | ✅ `buildHead(idx)` 头部 ROI（cu≈∓0.06/侧视 ∓0.12, cv=-0.58, r0.30×0.28, pivot=-0.36）绕颈旋转：idle 呼吸、fly 随速度俯仰、cast 抬首施法、grabbed/tossed/dizzy 惊讶晃动、sleep/rest 垂头、wake 伸展；`drawN2Blink` 应用同一头部枢轴旋转使闭眼遮罩对齐；`fairy.js` 66,342 B；本地 `fairy-v4/sim2/` 212 帧 / 11 态（cast 15, dizzy 15, fly 46, grabbed 11, idle 45, rest 13, sleep 13, tossed 10, twinkle 6, twirl 26, wake 12），`sheets2/state_sleep.png` 闭眼对齐、`state_grabbed.png`/`state_cast.png` 无撕裂 |
+| 发布 v4.1.0 | ✅ `little-fairy-companion-v4.1.0.zip` 465,917 B sha256 `2d7614e93fc81182…`（asset 945695394 digest 校验一致）；`companions.json` 4,793 B `44959ffa…`（asset 945696297）；旧 v4.0.0 zip asset 已删；NAS 镜像手动同步（v4.1.0 zip + companions，移除 v4.0.0 zip，18090 HTTP 200、12 paw 项）；cursor-themes `2ee6a87` |
+| 替身库内置 3D 猫 | ✅ `companions.json` 注册 12 只 `paw-*`（builtin true / engine paw-3d / zip 空）；替身库对内置项显示「内置 / 使用中 · 内置」，按钮为「应用」（无安装/移除），应用走 `UiCompanionSetActive`；NAS/GitHub/mirror 三路均已包含 12 项 |
+| valentines 实机 | ✅ 部署 v4.1.0：helper pid 36212 `engineJs=66342B`、fly 59 fps、WS 34 MB、`--self-check 17/17 ok`；切回 paw-orange pid 39080 sit 59 fps WS 43 MB、`--self-check 17/17 ok`；任务 `cc-f41` 与 `C:\Users\king_\cc-f41` 已清（`evidence-local/r9v-20261226/deploy_f41/test.log`） |

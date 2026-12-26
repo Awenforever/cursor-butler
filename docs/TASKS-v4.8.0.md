@@ -83,3 +83,10 @@
 - [x] H2 GitHub Release v4.8.0（id 498259802）：Setup `94b2e416…` / Tray `5ac22675…` / Companion `3fea40c5…` / Paw `68d3e96e…` / latest.json `472c3749…` digest 校验一致；`releases/latest` = v4.8.0
 - [x] H3 NAS cursor-butler 镜像手动同步 v4.8.0（4 exe + 镜像 URL latest.json）；18090 HTTP 200 校验
 - [x] H4 valentines 部署 Release 4 exe + `--check-update 4.8.0/4.8.0 newer=False` + 自升级实测（保留 Paw、重启托盘拉起 paw-orange）+ `--self-check 17/17 ok`；任务/暂存目录已清
+
+
+## I. 小精灵 v4.1.0 + 替身库内置 3D 猫（2026-12-26）
+
+- [x] I1 小精灵 v4.1.0 头部分件（绕颈点头/歪头/惊讶/垂头，闭眼遮罩同步）；本地 sim2 212 帧/11 态 sheets2 目检通过
+- [x] I2 发布 v4.1.0 zip 465,917 B `2d7614e9…` + companions.json 4,793 B `44959ffa…` + NAS 镜像同步（移除 v4.0.0 zip）+ valentines 部署运行（engineJs=66342B, 59fps, 17/17 ok）
+- [x] I3 替身库登记 12 只内置 PawCursor 3D 猫（`paw-*` builtin）；cursor-themes `2ee6a87`；NAS/GitHub 同步
