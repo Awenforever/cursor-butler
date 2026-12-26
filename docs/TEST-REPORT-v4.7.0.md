@@ -55,6 +55,17 @@
 - 替身库「更新」按钮流程未构造版本号升级实测；卸载向导/锁屏挂起等沿用 v4.6.1 结论。
 - 未发布 cursor-butler GitHub Release / latest.json 仍为 v4.6.1（demo 候选：本批代码已推 main，待用户验收后决定是否发版）。
 
+## 8. 迭代 2（2026-12-26 15:00 +0800）：UI 重构 + 小精灵 v1.1.0 立绘图集 + 热点样式
+
+| 项 | 结果 |
+|---|---|
+| 主窗布局重构 | ✅ 两页统一：顶部当前卡片（真实 Logo：内置猫光标用引擎渲染嵌入 `cat_logo.png`，外部替身读包内 `preview.png`）→ 玻璃设置卡（`GlassCard`，子控件背景含卡片玻璃，消除深色块）→ 列表标题行（`自检/主题库(替身库)/检查更新` 两页对齐）→ 卡片列表（带 Logo）→ 底部总开关 + 向导；截图 `p13_theme.png`、`p13_main_fairy.png` |
+| 替身列表交互 | ✅ 列表卡片 Logo + 「应用/使用中」；点击卡片弹出交互预览窗 `CompanionPreviewForm`（800×650）：helper `--preview` 在 740×440 舞台实时运行（猫：`p11_preview.png`；小精灵 v1.1.0：`p13_preview_fairy.png`，预览日志 `kind=external:...fairy.js win=740x440`，打开时 helper=2、关闭后=1） |
+| 小精灵 N2 立绘 | ✅ Gemini 生成正常比例星夜长裙精灵少女（front/side/back + 4 对角补充）；Matte + 7 方向图集 `fairy_atlas.png`（1820×260，7 帧 260×260）；helper opcode 12 双线性精灵合成；`fairy.js` 按朝向切帧 + 尾迹/魔法；本地帧 `run2/fairy_star_cat.png`、`fairy_cast_cat.png` |
+| 替身库「更新」实测 | ✅ valentines：已装 v1.0.0 → 替身库显示「更新」→ 点击更新经 NAS 镜像安装 v1.1.0（`Version=1.1.0`、`fairy.js`、`fairy_atlas.png`、`preview.png` 到位，`p12_store_update_avail.png`/`p12_store_updated.png`）→ 应用（Active=little-fairy，helper 63.1 fps / WS 33.3 MB，`p12_store_applied.png`）；cursor-themes `c5734e1` + library 资产 `d845b5f0…`（457,572 B）+ NAS 同步 |
+| 热点样式 | ✅ `HintShape` 设置 + `GlassHintStyleForm`（9 样式：圆环 / 星芒彗尾 A-D / 仙女棒 A-D，`hint_dialog.png`）；helper 内嵌 8 张切片；本地帧验证 `star-a`（冰蓝彗尾）与 `wand-d`（冰蓝棱镜仙女棒）：`run2/fairy_star_cat.png`、`run2/fairy_cast_cat.png`；默认猫=圆环、小精灵=`wand-d` |
+| 限制 | 精灵样式为原画配色（轮廓/填充自定义色目前仅作用于圆环）；valentines 锁屏无法真鼠标点开样式窗（用独立 harness 截图验证）；图集为 7 方向（缺正前 0° 帧，Gemini 补充图与首图左上重复）；`p12_theme.png` 因未先开主窗缺失，已用 `p13_theme.png` 替代 |
+
 ## 7. 交付与最终态（2026-12-26 10:25 +0800）
 - cursor-butler `main` @ `89f8ded`（v4.7.0 demo 源码与文档；本报告回填另提）；候选产物：`JadeCursorCompanion.exe` 45,396,992 B `9b91e5b0…`、`JadeCursorTray.exe` 220,672 B `e5aafc9c…`、`JadeCursorSetup.exe` 151,040 B `8c49c299…`。**未创建 GitHub Release**，`latest.json` 保持 v4.6.1。
 - cursor-themes `main` @ `55fb0f8`（`companions/little-fairy/{companion.json,fairy.js}`、`companions.json` 898 B `c6db58a9…`；library Release 资产 `little-fairy-companion-v1.0.0.zip` 9,303 B `3dbf18a2…` + `companions.json`，digest 一致；NAS 镜像 `sync.py` 同步完成，镜像 URL 改写）。

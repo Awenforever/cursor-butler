@@ -27,6 +27,7 @@ namespace JadeCursor
         public string HintFill = "#FFFFFF";
         public string Toy = "yarn";          // cat-cursor: yarn | mouse | paper | none
         public string Trail = "normal";      // little-fairy: short | normal | long
+        public string HintShape = "default"; // default | ring | wand-a..d | star-a..d
     }
 
     public class CompanionStatus
@@ -146,11 +147,17 @@ namespace JadeCursor
                         if (t == "yarn" || t == "mouse" || t == "paper" || t == "none") s.Toy = t;
                         string tr = (k.GetValue("Prop_trail") as string ?? "").ToLowerInvariant();
                         if (tr == "short" || tr == "normal" || tr == "long") s.Trail = tr;
+                        string hsh = (k.GetValue("HintShape") as string ?? "").ToLowerInvariant();
+                        if (IsHintShape(hsh)) s.HintShape = hsh;
                     }
                 }
             }
             catch { }
             return s;
+        }
+        public static bool IsHintShape(string s)
+        {
+            return s == "default" || s == "ring" || s == "wand" || s == "wand-a" || s == "wand-b" || s == "wand-c" || s == "wand-d" || s == "star-a" || s == "star-b" || s == "star-c" || s == "star-d";
         }
         public static bool IsHexColor(string s)
         {
@@ -172,6 +179,7 @@ namespace JadeCursor
                 k.SetValue("HintFill", IsHexColor(s.HintFill) ? s.HintFill : "#FFFFFF", RegistryValueKind.String);
                 k.SetValue("Prop_toy", (s.Toy == "mouse" || s.Toy == "paper" || s.Toy == "none") ? s.Toy : "yarn", RegistryValueKind.String);
                 k.SetValue("Prop_trail", (s.Trail == "short" || s.Trail == "long") ? s.Trail : "normal", RegistryValueKind.String);
+                k.SetValue("HintShape", IsHintShape(s.HintShape) ? s.HintShape : "default", RegistryValueKind.String);
             }
         }
 
@@ -516,7 +524,8 @@ namespace JadeCursor
         List<Item> items = new List<Item>();
         int hover = -1, hoverBtn = 0; // hoverBtn 1 = apply button
         public event Action<int> ApplyRequested;
-        const int RowH = 60, Gap = 8;
+        public event Action<int> PreviewRequested;
+        const int RowH = 64, Gap = 8;
 
         public CompanionList()
         {
@@ -533,6 +542,12 @@ namespace JadeCursor
             Invalidate();
         }
         RectangleF RowRect(int i) { return new RectangleF(Ui.P(10), Ui.P(8 + i * (RowH + Gap)), Width - Ui.P(20), Ui.P(RowH)); }
+        RectangleF LogoRect(int i)
+        {
+            var r = RowRect(i);
+            float d = Ui.P(44);
+            return new RectangleF(r.X + Ui.P(12), r.Y + (r.Height - d) / 2f, d, d);
+        }
         RectangleF ApplyRect(int i)
         {
             var r = RowRect(i);
@@ -562,6 +577,10 @@ namespace JadeCursor
             {
                 if (ApplyRequested != null) ApplyRequested(i);
             }
+            else
+            {
+                if (PreviewRequested != null) PreviewRequested(i);
+            }
         }
         protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
         protected override void OnPaint(PaintEventArgs e)
@@ -576,13 +595,14 @@ namespace JadeCursor
                 Ui.Glass(g, r, Ui.P(14), 16, hov || it.Active, false);
                 if (it.Active) Ui.StrokeRound(g, r, Color.FromArgb(120, 52, 211, 153), Ui.P(14), Math.Max(1f, 1.2f * Ui.S));
                 float rx = r.X / Ui.S, ry = r.Y / Ui.S;
-                Ui.Text(g, it.Entry.Name, Ui.F(10.5f, true), Color.White, Ui.R(rx + 16, ry + 8, 260, 22), StringAlignment.Near);
-                float chipX = rx + 16 + Ui.Measure(g, it.Entry.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
+                CompanionLogos.Draw(g, it.Entry, LogoRect(i), Ui.P(11));
+                Ui.Text(g, it.Entry.Name, Ui.F(10.5f, true), Color.White, Ui.R(rx + 68, ry + 8, 260, 22), StringAlignment.Near);
+                float chipX = rx + 68 + Ui.Measure(g, it.Entry.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
                 if (it.Entry.Builtin)
                     Ui.Chip(g, "内置", Ui.F(7.5f, false), Ui.P(chipX), Ui.P(ry + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
                 else
                     Ui.Chip(g, "v" + it.Entry.Version, Ui.F(7.5f, false), Ui.P(chipX), Ui.P(ry + 11), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
-                Ui.Text(g, it.Entry.Summary ?? "", Ui.F(8.2f, false), Ui.TextMid, Ui.R(rx + 16, ry + 32, r.Width / Ui.S - 130, 18), StringAlignment.Near);
+                Ui.Text(g, it.Entry.Summary ?? "", Ui.F(8.2f, false), Ui.TextMid, Ui.R(rx + 68, ry + 33, r.Width / Ui.S - 180, 18), StringAlignment.Near);
                 if (it.Active)
                 {
                     Ui.Chip(g, "使用中", Ui.F(8f, true), Ui.P(rx + r.Width / Ui.S - 76), Ui.P(ry + 18), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));

@@ -9,6 +9,7 @@
   var toy = 'none', YA = null, prevCat = null;
   var frameScale = 0, frameYaw = 0, frameX = 0, frameY = 0, frameState = 'idle';
   var ballWin = 200;
+  var previewMode = false;
   function clampv(v, a, b) { return v < a ? a : v > b ? b : v; }
   function hasToy(){ return toy !== 'none'; }
 
@@ -406,6 +407,7 @@
   var ctrl = null, events = [];
   function init(opt){
     opt = opt || {};
+    previewMode = !!opt.preview;
     W = opt.w || 400; H = opt.h || 400;
     WW = opt.bw || W; WH = opt.bh || H;
     worldScale = opt.scale || 1.45;
@@ -473,8 +475,8 @@
         prevCat = null;
       }
     }
-    var ox = Math.round(fr.x - W * 0.5);
-    var oy = Math.round(fr.y - H * 0.66);
+    var ox = previewMode ? 0 : Math.round(fr.x - W * 0.5);
+    var oy = previewMode ? 0 : Math.round(fr.y - H * 0.66);
     catSink.reset();
     CatRig.draw(ctx, fr.pose, { x: fr.x - ox, y: fr.y - oy, scale: fr.scale, view: [0, 0, W, H] });
     var nCat = catSink.count();

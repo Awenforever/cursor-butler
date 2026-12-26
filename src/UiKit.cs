@@ -166,6 +166,14 @@ namespace JadeUi
                 int dx = pc.X - po.X, dy = pc.Y - po.Y;
                 g.TranslateTransform(-dx, -dy);
                 Backdrop(g, f.Width, f.Height);
+                var card = c.Parent as GlassCard;
+                if (card != null)
+                {
+                    Point pk = card.PointToScreen(Point.Empty);
+                    float kx = pk.X - po.X, ky = pk.Y - po.Y;
+                    var cr = new RectangleF(kx + 0.5f, ky + 0.5f, card.Width - 1f, card.Height - 1f);
+                    Glass(g, cr, P(18), card.Alpha, false, false);
+                }
                 g.TranslateTransform(dx, dy);
             }
             catch { g.Clear(Color.FromArgb(12, 17, 30)); }
@@ -263,6 +271,28 @@ namespace JadeUi
         protected void PaintGlass(Graphics g)
         {
             Ui.SetupGfx(g);
+        }
+    }
+
+    // Translucent glass section card that can host child controls (their backdrops include the card glass).
+    public class GlassCard : Control
+    {
+        public int Alpha = 14;
+        public Action<Graphics> PaintContent;
+        public GlassCard()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+            TabStop = false;
+        }
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.SetupGfx(g);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            Ui.Glass(g, r, Ui.P(18), Alpha, false, false);
+            if (PaintContent != null) PaintContent(g);
         }
     }
 
@@ -559,6 +589,7 @@ namespace JadeUi
     // Segmented capsule tabs (e.g. 鼠标主题 | 光标替身)
     public class GlassTabs : Control
     {
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
         string[] items = new string[0];
         int selected; int hoverIndex = -1;
         public event EventHandler SelectedChanged;
@@ -630,6 +661,7 @@ namespace JadeUi
     // Segmented chips (e.g. 替换光标 | 跟随光标, 关 | 自动 | 常开)
     public class GlassSegmented : Control
     {
+        protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
         string[] items = new string[0];
         int selected; int hoverIndex = -1;
         public event EventHandler SelectedChanged;

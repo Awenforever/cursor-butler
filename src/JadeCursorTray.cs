@@ -234,7 +234,7 @@ namespace JadeCursor
             {
                 var cst = Companion.ReadStatus();
                 var cse = Companion.ReadSettings(Companion.ActiveId);
-                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " hintColor=" + cse.HintColor + " outline=" + cse.HintOutline + " fill=" + cse.HintFill + " toy=" + cse.Toy + " trail=" + cse.Trail + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
+                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " hintColor=" + cse.HintColor + " hintShape=" + cse.HintShape + " outline=" + cse.HintOutline + " fill=" + cse.HintFill + " toy=" + cse.Toy + " trail=" + cse.Trail + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
                 Environment.Exit(0);
             }
             if (args.Any(delegate(string a) { return a == "--companion-list"; }))
@@ -263,11 +263,12 @@ namespace JadeCursor
                         else if (k == "scale") { int sc; if (int.TryParse(v, out sc)) cs.Scale = Math.Max(50, Math.Min(200, sc)); }
                         else if (k == "toy" && (v == "yarn" || v == "mouse" || v == "paper" || v == "none")) cs.Toy = v;
                         else if (k == "trail" && (v == "short" || v == "normal" || v == "long")) cs.Trail = v;
+                        else if (k == "hintshape" && Companion.IsHintShape(v)) cs.HintShape = v;
                     }
                     Companion.SaveSettings(cid, cs);
                     IntPtr hw = FindMsgWindow();
                     if (hw != IntPtr.Zero) Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_CHG, IntPtr.Zero, IntPtr.Zero);
-                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " hintColor=" + cs.HintColor + " outline=" + cs.HintOutline + " fill=" + cs.HintFill + " toy=" + cs.Toy + " trail=" + cs.Trail);
+                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " hintColor=" + cs.HintColor + " hintShape=" + cs.HintShape + " outline=" + cs.HintOutline + " fill=" + cs.HintFill + " toy=" + cs.Toy + " trail=" + cs.Trail);
                     Environment.Exit(0);
                 }
             }

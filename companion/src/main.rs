@@ -97,6 +97,7 @@ extern "system" {
     fn GetMonitorInfoW(hMonitor: HANDLE, lpmi: *mut MONITORINFO) -> BOOL;
     fn GetSystemMetrics(nIndex: i32) -> i32;
     fn IsWindowVisible(hWnd: HWND) -> BOOL;
+    fn IsWindow(hWnd: HWND) -> BOOL;
     fn SetWindowPos(hWnd: HWND, hWndInsertAfter: isize, X: i32, Y: i32, cx: i32, cy: i32, uFlags: u32) -> BOOL;
 }
 #[link(name = "gdi32")]
@@ -413,8 +414,88 @@ fn nf<'a>(it: &mut impl Iterator<Item = &'a str>) -> f32 {
     it.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0)
 }
 
+struct Atlas { pixmap: tiny_skia::Pixmap, cols: u32, rows: u32 }
+
+fn blit_atlas(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, sx0: f32, sy0: f32, sw: f32, sh: f32, cx: f32, cy: f32, dw: f32, dh: f32, alpha: f32, rot: f32) {
+    if dw <= 0.0 || dh <= 0.0 || alpha <= 0.0 { return; }
+    let (dw_px, dh_px) = (dst.width() as i32, dst.height() as i32);
+    let (sw_px, sh_px) = (src.width() as i32, src.height() as i32);
+    if sw_px <= 0 || sh_px <= 0 { return; }
+    let (sin_a, cos_a) = rot.sin_cos();
+    let rad = ((dw * dw + dh * dh).sqrt() * 0.5).ceil() as i32 + 1;
+    let x0 = ((cx as i32) - rad).max(0);
+    let x1 = ((cx as i32) + rad).min(dw_px - 1);
+    let y0 = ((cy as i32) - rad).max(0);
+    let y1 = ((cy as i32) + rad).min(dh_px - 1);
+    let a_mul = alpha.clamp(0.0, 1.0);
+    let max_sx = (sx0 + sw) as i32 - 1; let max_sy = (sy0 + sh) as i32 - 1;
+    let src_data: Vec<u8> = src.data().to_vec();
+    let dst_data = dst.data_mut();
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            let dx = px as f32 + 0.5 - cx;
+            let dy = py as f32 + 0.5 - cy;
+            let lx = dx * cos_a + dy * sin_a;
+            let ly = -dx * sin_a + dy * cos_a;
+            let u = (lx / dw + 0.5) * sw;
+            let v = (ly / dh + 0.5) * sh;
+            if u < 0.0 || v < 0.0 || u >= sw || v >= sh { continue; }
+            let fu = (sx0 + u - 0.5).max(sx0).min(max_sx as f32);
+            let fv = (sy0 + v - 0.5).max(sy0).min(max_sy as f32);
+            let xi = fu.floor() as i32; let yi = fv.floor() as i32;
+            let tx = fu - xi as f32; let ty = fv - yi as f32;
+            let xi0 = xi.clamp(0, sw_px - 1); let yi0 = yi.clamp(0, sh_px - 1);
+            let xi1 = (xi + 1).clamp(0, sw_px - 1).min(max_sx).max(0);
+            let yi1 = (yi + 1).clamp(0, sh_px - 1).min(max_sy).max(0);
+            let xi0 = xi0.min(max_sx).max(0); let yi0 = yi0.min(max_sy).max(0);
+            let i00 = ((yi0 * sw_px + xi0) * 4) as usize;
+            let i10 = ((yi0 * sw_px + xi1) * 4) as usize;
+            let i01 = ((yi1 * sw_px + xi0) * 4) as usize;
+            let i11 = ((yi1 * sw_px + xi1) * 4) as usize;
+            let w00 = (1.0 - tx) * (1.0 - ty); let w10 = tx * (1.0 - ty);
+            let w01 = (1.0 - tx) * ty; let w11 = tx * ty;
+            let sa = (src_data[i00 + 3] as f32 * w00 + src_data[i10 + 3] as f32 * w10 + src_data[i01 + 3] as f32 * w01 + src_data[i11 + 3] as f32 * w11) / 255.0 * a_mul;
+            if sa <= 0.002 { continue; }
+            let di = ((py * dw_px + px) * 4) as usize;
+            for ch in 0..3 {
+                let sv = src_data[i00 + ch] as f32 * w00 + src_data[i10 + ch] as f32 * w10 + src_data[i01 + ch] as f32 * w01 + src_data[i11 + ch] as f32 * w11;
+                let dv = dst_data[di + ch] as f32;
+                dst_data[di + ch] = (sv * a_mul + dv * (1.0 - sa)).min(255.0) as u8;
+            }
+            let da = dst_data[di + 3] as f32;
+            dst_data[di + 3] = ((src_data[i00 + 3] as f32 * w00 + src_data[i10 + 3] as f32 * w10 + src_data[i01 + 3] as f32 * w01 + src_data[i11 + 3] as f32 * w11) * a_mul + da * (1.0 - sa)).min(255.0) as u8;
+        }
+    }
+}
+
+fn draw_sprite_pm(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, idx: i32, cx: f32, cy: f32, dw: f32, dh: f32, alpha: f32, rot: f32, cols: u32, rows: u32) {
+    if cols == 0 || rows == 0 { return; }
+    let total = (cols * rows) as i32;
+    if total <= 0 { return; }
+    let fi = ((idx % total) + total) % total;
+    let fw = src.width() / cols; let fh = src.height() / rows;
+    if fw < 2 || fh < 2 { return; }
+    let fc = (fi % cols as i32) as u32; let fr = (fi / cols as i32) as u32;
+    blit_atlas(dst, src, (fc * fw) as f32, (fr * fh) as f32, fw as f32, fh as f32, cx, cy, dw, dh, alpha, rot);
+}
+
+fn hint_sprite(idx: usize) -> Option<&'static tiny_skia::Pixmap> {
+    static CELLS: std::sync::OnceLock<Vec<Option<tiny_skia::Pixmap>>> = std::sync::OnceLock::new();
+    let cells = CELLS.get_or_init(|| {
+        let raw: [&[u8]; 8] = [
+            include_bytes!("../assets/hint_wand_0.png"), include_bytes!("../assets/hint_wand_1.png"),
+            include_bytes!("../assets/hint_wand_2.png"), include_bytes!("../assets/hint_wand_3.png"),
+            include_bytes!("../assets/hint_star_0.png"), include_bytes!("../assets/hint_star_1.png"),
+            include_bytes!("../assets/hint_star_2.png"), include_bytes!("../assets/hint_star_3.png"),
+        ];
+        raw.iter().map(|b| tiny_skia::Pixmap::decode_png(b).ok()).collect()
+    });
+    cells.get(idx).and_then(|o| o.as_ref())
+}
+
 struct Raster {
     pixmap: tiny_skia::Pixmap,
+    atlas: Option<Atlas>,
     cmds: Vec<Cmd>,
     path_cache: Option<tiny_skia::Path>,
     path_dirty: bool,
@@ -425,7 +506,13 @@ struct Raster {
 }
 impl Raster {
     fn new(w: u32, h: u32) -> Self {
-        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new(), clip: None, clip_stack: Vec::new(), scratch: None }
+        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), atlas: None, cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new(), clip: None, clip_stack: Vec::new(), scratch: None }
+    }
+    fn set_atlas_png(&mut self, bytes: &[u8], cols: u32, rows: u32) -> bool {
+        match tiny_skia::Pixmap::decode_png(bytes) {
+            Ok(pm) => { self.atlas = Some(Atlas { pixmap: pm, cols: cols.max(1), rows: rows.max(1) }); true }
+            Err(_) => false,
+        }
     }
     fn resize(&mut self, w: u32, h: u32) {
         self.pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap();
@@ -548,6 +635,16 @@ impl Raster {
                 }
                 10 => { self.clip_stack.push(self.clip.clone()); }
                 11 => { self.clip = self.clip_stack.pop().unwrap_or(None); }
+                12 => {
+                    if i + 7 > n { break; }
+                    let idx = buf[i] as i32; let cx = buf[i + 1]; let cy = buf[i + 2];
+                    let dw = buf[i + 3]; let dh = buf[i + 4]; let al = buf[i + 5]; let rot = buf[i + 6];
+                    i += 7;
+                    if let Some(atlas) = self.atlas.take() {
+                        draw_sprite_pm(&mut self.pixmap, &atlas.pixmap, idx, cx, cy, dw, dh, al, rot, atlas.cols, atlas.rows);
+                        self.atlas = Some(atlas);
+                    }
+                }
                 _ => { break; }
             }
         }
@@ -588,6 +685,16 @@ fn json_str_field(json: &str, key: &str) -> Option<String> {
     let s = &after[1..];
     let end = s.find('"')?;
     Some(s[..end].to_string())
+}
+
+fn json_num_field(json: &str, key: &str) -> Option<f64> {
+    let pat = format!("\"{}\"", key);
+    let p = json.find(&pat)?;
+    let rest = &json[p + pat.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    let end = after.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+')).unwrap_or(after.len());
+    after[..end].parse().ok()
 }
 
 fn sample_bg(cx: i32, cy: i32) -> Option<(u8, u8, u8)> {
@@ -765,9 +872,9 @@ fn mem_info() -> (f64, f64) {
 
 // ================= Settings =================
 #[derive(Clone)]
-struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_color: String, hint_outline: String, hint_fill: String, trail: String }
+struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_color: String, hint_outline: String, hint_fill: String, trail: String, hint_shape: String }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string() } }
+    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string(), hint_shape: "".to_string() } }
 }
 fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     let sub = format!("Software\\JadeCursor\\Companion\\Settings\\{}", reg_id);
@@ -796,6 +903,10 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
         let tr = tr.trim().to_lowercase();
         if tr == "short" || tr == "normal" || tr == "long" { s.trail = tr; any = true; }
     }
+    if let Some(hs) = reg_str(&sub, "HintShape") {
+        let hs = hs.trim().to_lowercase();
+        if hs == "default" || hs == "ring" || hs == "wand" || hs == "wand-a" || hs == "wand-b" || hs == "wand-c" || hs == "wand-d" || hs == "star-a" || hs == "star-b" || hs == "star-c" || hs == "star-d" { s.hint_shape = hs; any = true; }
+    }
     if any { Some(s) } else { None }
 }
 
@@ -820,12 +931,15 @@ fn main() {
     let mut cli_outline: Option<String> = None;
     let mut cli_fill: Option<String> = None;
     let mut cli_trail: Option<String> = None;
+    let mut cli_hintshape: Option<String> = None;
     let mut cli_comp_dir: Option<String> = None;
     let mut start_x: Option<i32> = None;
     let mut start_y: Option<i32> = None;
     let mut restore_only = false;
     let mut dump_dir: Option<PathBuf> = None;
     let mut autocast_ms: u64 = 0;
+    let mut preview_rect: Option<(i32, i32, i32, i32)> = None;
+    let mut preview_hwnd: isize = 0;
     let args: Vec<String> = env::args().collect();
     let mut i = 1;
     while i < args.len() {
@@ -839,6 +953,7 @@ fn main() {
             "--outline" if i + 1 < args.len() => { cli_outline = Some(args[i + 1].clone()); i += 1; }
             "--fill" if i + 1 < args.len() => { cli_fill = Some(args[i + 1].clone()); i += 1; }
             "--trail" if i + 1 < args.len() => { cli_trail = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--hintshape" if i + 1 < args.len() => { cli_hintshape = Some(args[i + 1].to_lowercase()); i += 1; }
             "--comp-dir" if i + 1 < args.len() => { cli_comp_dir = Some(args[i + 1].clone()); i += 1; }
             "--reg-id" if i + 1 < args.len() => { reg_id = args[i + 1].clone(); i += 1; }
             "--status" if i + 1 < args.len() => { status_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
@@ -851,6 +966,14 @@ fn main() {
             "--restore" => { restore_only = true; }
             "--dump" if i + 1 < args.len() => { dump_dir = Some(PathBuf::from(&args[i + 1])); i += 1; }
             "--autocast" if i + 1 < args.len() => { autocast_ms = args[i + 1].parse().unwrap_or(0); i += 1; }
+            "--preview" if i + 4 < args.len() => {
+                let x = args[i + 1].parse::<i32>().unwrap_or(0);
+                let y = args[i + 2].parse::<i32>().unwrap_or(0);
+                let w = args[i + 3].parse::<i32>().unwrap_or(640).max(64);
+                let h = args[i + 4].parse::<i32>().unwrap_or(400).max(64);
+                preview_rect = Some((x, y, w, h)); i += 4;
+            }
+            "--preview-hwnd" if i + 1 < args.len() => { preview_hwnd = args[i + 1].parse::<isize>().unwrap_or(0); i += 1; }
             _ => {}
         }
         i += 1;
@@ -876,6 +999,10 @@ fn main() {
     if let Some(ref ho) = cli_outline { if parse_hex(ho).is_some() { settings.hint_outline = ho.trim().to_string(); } }
     if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
     if let Some(ref tr) = cli_trail { if tr == "short" || tr == "normal" || tr == "long" { settings.trail = tr.clone(); } }
+    if let Some(ref hs) = cli_hintshape { if hs == "default" || hs == "ring" || hs == "wand" || hs == "wand-a" || hs == "wand-b" || hs == "wand-c" || hs == "wand-d" || hs == "star-a" || hs == "star-b" || hs == "star-c" || hs == "star-d" { settings.hint_shape = hs.clone(); } }
+    let preview_mode = preview_rect.is_some();
+    let (stage_x, stage_y, stage_w, stage_h) = preview_rect.unwrap_or((0, 0, 1, 1));
+    if preview_mode { settings.mode = "follow".to_string(); }
 
     let screen_w = unsafe { GetSystemMetrics(0) }.max(640);
     let screen_h = unsafe { GetSystemMetrics(1) }.max(480);
@@ -886,8 +1013,8 @@ fn main() {
     let eff_scale = |pct: i32| -> f64 { 1.15 * dpi_scale * (pct as f64) / 100.0 };
     let win_size = |pct: i32| -> i32 { ((win_units * eff_scale(pct)).round() as i32).clamp(240, 900) };
     let mut cur_scale = eff_scale(settings.scale_pct);
-    let mut win_w = win_size(settings.scale_pct);
-    let mut win_h = win_w;
+    let mut win_w = if preview_mode { stage_w } else { win_size(settings.scale_pct) };
+    let mut win_h = if preview_mode { stage_h } else { win_w };
 
     // ---- V8 + original engine ----
     let platform = v8::new_default_platform(2, false).make_shared();
@@ -924,11 +1051,14 @@ fn main() {
     let t_v8 = Instant::now();
     let builtin_cat = reg_id.eq_ignore_ascii_case("cat-cursor");
     let comp_key = format!("Software\\JadeCursor\\Companions\\{}", reg_id);
-    let (src, src_kind, hint_style) = if builtin_cat {
+    let comp_root: String;
+    let (src, src_kind, hint_style, atlas_info) = if builtin_cat {
         let hs = reg_str(&comp_key, "HintStyle").unwrap_or_else(|| "ring".to_string());
-        (format!("{}\n;\n{}", include_str!("../js/engine.js"), include_str!("../js/runtime.js")), "builtin-cat".to_string(), hs)
+        comp_root = String::new();
+        (format!("{}\n;\n{}", include_str!("../js/engine.js"), include_str!("../js/runtime.js")), "builtin-cat".to_string(), hs, None)
     } else {
         let root = cli_comp_dir.clone().or_else(|| reg_str(&comp_key, "Root")).unwrap_or_default();
+        comp_root = root.clone();
         let manifest = fs::read_to_string(PathBuf::from(&root).join("companion.json")).unwrap_or_default();
         let main_name = reg_str(&comp_key, "Main").filter(|s| !s.trim().is_empty())
             .or_else(|| json_str_field(&manifest, "main"))
@@ -936,9 +1066,14 @@ fn main() {
         let hs = reg_str(&comp_key, "HintStyle").filter(|s| !s.trim().is_empty())
             .or_else(|| json_str_field(&manifest, "hint"))
             .unwrap_or_else(|| "ring".to_string());
+        let atl = json_str_field(&manifest, "atlas").map(|name| {
+            let cols = json_num_field(&manifest, "cols").unwrap_or(8.0).round().max(1.0) as u32;
+            let rows = json_num_field(&manifest, "rows").unwrap_or(1.0).round().max(1.0) as u32;
+            (PathBuf::from(&root).join(name), cols, rows)
+        });
         let p = PathBuf::from(&root).join(&main_name);
         match fs::read_to_string(&p) {
-            Ok(v) => (v, format!("external:{}", p.display()), hs),
+            Ok(v) => (v, format!("external:{}", p.display()), hs, atl),
             Err(e) => { log.log(&format!("companion js read failed: {} ({})", p.display(), e)); std::process::exit(5); }
         }
     };
@@ -968,10 +1103,15 @@ fn main() {
     let s_left: v8::Local<v8::Value> = v8::String::new(scope, "left").unwrap().into();
     let s_right: v8::Local<v8::Value> = v8::String::new(scope, "right").unwrap().into();
 
+    let init_x = start_x.unwrap_or(if preview_mode { stage_w / 2 } else { screen_w / 2 });
+    let init_y = start_y.unwrap_or(if preview_mode { (stage_h as f64 * 0.55) as i32 } else { (screen_h as f64 * 0.55) as i32 });
     let init_code = format!(
-        "globalThis.__rt.init({{x:{},y:{},scale:{},bw:{},bh:{},w:{},h:{}}}); 'ok'",
-        start_x.unwrap_or(screen_w / 2), start_y.unwrap_or((screen_h as f64 * 0.55) as i32),
-        cur_scale, screen_w, screen_h, win_w, win_h
+        "globalThis.__rt.init({{x:{},y:{},scale:{},bw:{},bh:{},w:{},h:{},preview:{}}}); 'ok'",
+        init_x, init_y,
+        cur_scale,
+        if preview_mode { stage_w } else { screen_w },
+        if preview_mode { stage_h } else { screen_h },
+        win_w, win_h, if preview_mode { 1 } else { 0 }
     );
     if eval!(scope, &init_code).is_none() { log.log("rt init failed"); std::process::exit(6); }
     let f_k = v8::String::new(scope, "f32buf").unwrap();
@@ -1013,6 +1153,19 @@ fn main() {
     };
 
     let mut raster = Raster::new(win_w as u32, win_h as u32);
+    let mut atlas_loaded = false;
+    if let Some((ref ap, cols, rows)) = atlas_info {
+        match fs::read(ap) {
+            Ok(bytes) => { atlas_loaded = raster.set_atlas_png(&bytes, cols, rows); if !atlas_loaded { log.log(&format!("atlas decode failed: {}", ap.display())); } }
+            Err(e) => { log.log(&format!("atlas read failed: {} ({})", ap.display(), e)); }
+        }
+    }
+    {
+        let k_v: v8::Local<v8::Value> = v8::String::new(scope, "atlas").unwrap().into();
+        let v_v: v8::Local<v8::Value> = v8::String::new(scope, if atlas_loaded { "1" } else { "0" }).unwrap().into();
+        let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
+    }
+    let _ = &comp_root;
     let mut dib = Dib::new(win_w, win_h).expect("dib");
     let mut tick_w = win_w; let mut tick_h = win_h;
 
@@ -1076,6 +1229,8 @@ fn main() {
     let mut hint_out_cache: ([u8; 3], [u8; 3]) = ([255, 255, 255], [255, 59, 48]);
     let mut hint_bg_at = Instant::now() - Duration::from_secs(5);
     let mut hint_bg_pos: (i32, i32) = (-99999, -99999);
+    let mut ptr_seen = false;
+    let mut last_preview_poll = Instant::now();
 
     while !quit {
         // pump messages
@@ -1090,6 +1245,11 @@ fn main() {
         }
         if quit { break; }
         if exit_after_ms > 0 && t_start.elapsed().as_millis() as u64 > exit_after_ms { break; }
+        if preview_mode && preview_hwnd != 0 && last_preview_poll.elapsed() >= Duration::from_millis(300) {
+            last_preview_poll = Instant::now();
+            if unsafe { IsWindow(preview_hwnd as HWND) } == 0 { log.log("preview window closed -> exit"); quit = true; }
+        }
+        if quit { break; }
 
         // periodic settings poll
         if watch_reg && last_reg_poll.elapsed() >= Duration::from_millis(500) {
@@ -1113,6 +1273,7 @@ fn main() {
                 if cli_outline.is_none() && rs.hint_outline != settings.hint_outline { settings.hint_outline = rs.hint_outline; changed = true; }
                 if cli_fill.is_none() && rs.hint_fill != settings.hint_fill { settings.hint_fill = rs.hint_fill; changed = true; }
                 if cli_trail.is_none() && rs.trail != settings.trail { settings.trail = rs.trail; changed = true; }
+                if cli_hintshape.is_none() && rs.hint_shape != settings.hint_shape { settings.hint_shape = rs.hint_shape; changed = true; }
                 if changed {
                     let ns = eff_scale(settings.scale_pct); let ws = win_size(settings.scale_pct);
                     if ws != win_w {
@@ -1132,7 +1293,7 @@ fn main() {
                         let v_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.trail).unwrap().into();
                         let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
                     }
-                    log.log(&format!("settings applied mode={} scale={}% hint={} toy={} hintColor={} trail={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, settings.toy, settings.hint_color, settings.trail, cur_scale, win_w));
+                    log.log(&format!("settings applied mode={} scale={}% hint={} toy={} hintColor={} trail={} hintShape={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, settings.toy, settings.hint_color, settings.trail, settings.hint_shape, cur_scale, win_w));
                 }
             }
         }
@@ -1147,8 +1308,8 @@ fn main() {
             fullscreen = is_fullscreen_foreground();
         }
         let lock_susp = unsafe { LOCK_SUSPENDED };
-        let now_susp = !desktop_ok || fullscreen || lock_susp;
-        let want_replace = settings.mode == "replace";
+        let now_susp = !preview_mode && (!desktop_ok || fullscreen || lock_susp);
+        let want_replace = !preview_mode && settings.mode == "replace";
         if now_susp {
             if !suspended {
                 suspended = true;
@@ -1202,13 +1363,20 @@ fn main() {
 
         // pointer polling
         let mut p = POINT { x: 0, y: 0 };
+        if preview_mode { has_cursor = false; }
         if unsafe { GetCursorPos(&mut p) } != 0 {
-            if !has_cursor {
-                cur_x = p.x; cur_y = p.y; has_cursor = true;
-                let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
-            } else if p.x != cur_x || p.y != cur_y {
-                cur_x = p.x; cur_y = p.y;
-                let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
+            let (mx, my) = if preview_mode { (p.x - stage_x, p.y - stage_y) } else { (p.x, p.y) };
+            let inside = !preview_mode || (mx >= 0 && mx < stage_w && my >= 0 && my < stage_h);
+            if inside {
+                if preview_mode { has_cursor = true; }
+                if !ptr_seen {
+                    ptr_seen = true; cur_x = mx; cur_y = my;
+                    if !preview_mode { has_cursor = true; }
+                    let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
+                } else if mx != cur_x || my != cur_y {
+                    cur_x = mx; cur_y = my;
+                    let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
+                }
             }
         }
         // hook events
@@ -1218,7 +1386,12 @@ fn main() {
             for k in 0..n_ev { evs[k] = unsafe { EVQ[k] }; }
             unsafe { EVN = 0; }
             for k in 0..n_ev {
-                let e = evs[k];
+                let mut e = evs[k];
+                if preview_mode {
+                    let ex = e.x - stage_x; let ey = e.y - stage_y;
+                    if ex < 0 || ey < 0 || ex >= stage_w || ey >= stage_h { continue; }
+                    e.x = ex; e.y = ey;
+                }
                 match e.kind {
                     1 => { // LBUTTONDOWN
                         left_down = true; dragging = false; down_x = e.x; down_y = e.y;
@@ -1301,17 +1474,41 @@ fn main() {
                         let moved = (cur_x - hint_bg_pos.0).abs() > 3 || (cur_y - hint_bg_pos.1).abs() > 3;
                         if moved || hint_bg_at.elapsed() >= Duration::from_millis(150) {
                             hint_bg_at = Instant::now(); hint_bg_pos = (cur_x, cur_y);
-                            let bg = sample_bg(cur_x, cur_y).unwrap_or((0, 0, 0));
+                            let bg = sample_bg(if preview_mode { stage_x + cur_x } else { cur_x }, if preview_mode { stage_y + cur_y } else { cur_y }).unwrap_or((0, 0, 0));
                             hint_out_cache = contrast_pair(bg);
                         }
                         hint_out_cache
                     }
                     _ => ([255, 59, 48], [255, 255, 255]),
                 };
-                if hint_style == "wand" {
-                    draw_hint_wand_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
-                } else {
-                    draw_hint_ring_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
+                let eff_shape = if settings.hint_shape.is_empty() || settings.hint_shape == "default" {
+                    if hint_style == "wand" { "wand-d" } else { "ring" }
+                } else { settings.hint_shape.as_str() };
+                let sprite_idx: Option<usize> = match eff_shape {
+                    "wand-a" => Some(0), "wand-b" => Some(1), "wand-c" => Some(2), "wand-d" => Some(3),
+                    "star-a" => Some(4), "star-b" => Some(5), "star-c" => Some(6), "star-d" => Some(7),
+                    _ => None,
+                };
+                let mut drawn = false;
+                if let Some(si) = sprite_idx {
+                    if let Some(pm) = hint_sprite(si) {
+                        let sz = 58.0f32 * if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
+                        let scx = hx as f32 + (0.5 - 0.30) * sz;
+                        let scy = hy as f32 + (0.5 - 0.30) * sz;
+                        blit_atlas(&mut raster.pixmap, pm, 0.0, 0.0, pm.width() as f32, pm.height() as f32, scx, scy, sz, sz, 0.95, 0.0);
+                        drawn = true;
+                    }
+                }
+                if !drawn {
+                    if eff_shape == "wand" || eff_shape == "ring" {
+                        if eff_shape == "wand" {
+                            draw_hint_wand_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
+                        } else {
+                            draw_hint_ring_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
+                        }
+                    } else {
+                        draw_hint_ring_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
+                    }
                 }
             }
             let bgra = raster.to_bgra();
@@ -1319,7 +1516,7 @@ fn main() {
                 if !dib.bits.is_null() && bgra.len() == (tick_w as usize) * (tick_h as usize) * 4 {
                     ptr::copy_nonoverlapping(bgra.as_ptr(), dib.bits, bgra.len());
                 }
-                let dst = POINT { x: ox, y: oy };
+                let dst = POINT { x: if preview_mode { stage_x + ox } else { ox }, y: if preview_mode { stage_y + oy } else { oy } };
                 let size = SIZE { cx: tick_w, cy: tick_h };
                 let srcp = POINT { x: 0, y: 0 };
                 let bf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
@@ -1353,7 +1550,7 @@ fn main() {
                             if !ball_dib.bits.is_null() && bbgra.len() == (ball_w as usize) * (ball_h2 as usize) * 4 {
                                 ptr::copy_nonoverlapping(bbgra.as_ptr(), ball_dib.bits, bbgra.len());
                             }
-                            let bdst = POINT { x: tbx, y: tby };
+                            let bdst = POINT { x: if preview_mode { stage_x + tbx } else { tbx }, y: if preview_mode { stage_y + tby } else { tby } };
                             let bsize = SIZE { cx: ball_w, cy: ball_h2 };
                             let bsrc = POINT { x: 0, y: 0 };
                             let bbf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };

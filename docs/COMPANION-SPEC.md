@@ -1,5 +1,6 @@
-# 光标替身协议（Companion Spec v0.4 · 2026-12-26 增补）
+# 光标替身协议（Companion Spec v0.5 · 2026-12-26 增补）
 
+> v0.5（v4.7.0 demo 迭代 2）：精灵图集 opcode 12 + `companion.json` `atlas/cols/rows/preview`；`--preview x y w h --preview-hwnd` 舞台预览模式（runtime `preview:1` 固定 ox/oy=0，坐标相对舞台，不隐藏光标）；`HintShape=default|ring|wand-a..d|star-a..d`（内嵌 8 张 Gemini 切片 PNG，默认猫 ring / 小精灵 wand-d）；界面分区与交互预览窗。
 > v0.4（v4.7.0 demo）：外部替身包（`companion.json` + 入口 JS，`main`/`hint` 字段）与「小精灵 little-fairy」；`Prop_toy = yarn|mouse|paper|none`；提示配色 `HintColor=default|custom|contrast` + `HintOutline/HintFill`；小精灵 `Prop_trail=short|normal|long`；`HintStyle = ring|wand`（tiny-skia 矢量渲染）；设置按当前生效替身绑定（通用继承）。
 > v0.3（v4.6.1）：原版站点「毛线球」玩具（oA 物理球、第二叠层窗口、`Prop_toy`、Canvas2D `ellipse/clip` 与 opcode 9/10/11、12 段 header）。
 > 架构决策（G1 拍板）：采用「迷你原版运行时」——Rust helper 内嵌 V8 + tiny-skia 运行原版 cat-cursor 引擎（100% 原版交互逻辑），放弃 WebView2 与精灵图集方案。本文档是 v4.6.0/v4.6.1 实现所遵循的协议。
@@ -78,12 +79,15 @@
 
 - **包结构**：zip 根（或子目录）含 `companion.json` + 入口 JS；`companion.json`：`{id,name,version,summary,engine,main,hint}`。`main` 默认 `companion.js`；`hint` 为 `ring|wand`（默认 `ring`）。安装到 `%LOCALAPPDATA%\JadeCursor\Companions\<id>\`，注册表 `Companions\<id>` 写入 `Name/Version/Summary/Engine/Root/Main/HintStyle/Builtin=0`。
 - **加载**：helper 启动参数 `--reg-id <id>`；`id == "cat-cursor"` 用内嵌 `engine.js+runtime.js`；否则从注册表 `Companions\<id>\Root` + `Main`（缺失时回退读 `<Root>\companion.json` 的 `main`/`hint`；`--comp-dir` 可覆盖 Root）读取 JS 并在 V8 执行。外部 JS 必须实现与 `runtime.js` 相同的 `globalThis.__rt` 合约：`f32buf/btoybuf/init/resize/next/setToy/setSetting/move/press/scroll/grabH/drop/pointerDown/pointerUp/events/state`。外部替身窗口基准 340（猫为 300）→ 100%@125% DPI 约 587 px。
-- **小精灵 little-fairy（v1.0.0，演示包）**：`cursor-themes/companions/little-fairy/{companion.json,fairy.js}`，发布资产 `little-fairy-companion-v1.0.0.zip`。程序化矢量绘制（尖耳、双对半透明翼、紫发小裙、星杖、眨眼/浮动）；弹簧跟随光标并环绕悬停；流光粒子尾迹（`Prop_trail=short|normal|long`）；`press('left')` 释放魔法：光点沿贝塞尔路径 + 螺旋偏移飞向精灵，到达爆裂星环/星屑；`hint:wand`。
+- **小精灵 little-fairy（v1.1.0，演示包）**：`cursor-themes/companions/little-fairy/{companion.json,fairy.js,fairy_atlas.png,preview.png}`，发布资产 `little-fairy-companion-v1.1.0.zip`。`companion.json` 增 `atlas/cols/rows/preview`（7 方向图集 260×260×7，`atlas` PNG 由 tiny-skia 解码为 `Raster.atlas`；JS 通过 `setSetting('atlas','1')` 切换精灵绘制）。程序化矢量回退（无图集时）仍保留；流光粒子尾迹（`Prop_trail=short|normal|long`）、`press('left')` 魔法光点路径/爆裂、`hint:wand`（默认 `wand-d`）。
+- **命令流 opcode 12（精灵合成）**：`12, idx, cx, cy, w, h, alpha, rot`；`Raster` 从 `atlas` 取 `idx` 格（`cols×rows`），双线性采样 + 旋转/缩放/alpha 预乘合成到 `pixmap`；未知 idx 取模回绕；无 atlas 时忽略。
+- **预览模式**：helper `--preview <screenX> <screenY> <w> <h> --preview-hwnd <hwnd>`；`runtime.init({...,preview:1})`（`ox/oy` 固定 0，世界坐标=舞台像素），helper 强制 follow 不隐藏光标、窗口定位到舞台矩形并顶层显示；仅处理舞台内指针/按键，窗口销毁(每 300ms `IsWindow`)或托盘关闭时退出。
 
 ### 2.3 设置归属（v4.7.0）
 
 - **通用设置**（常驻、所有替身可见）：`Mode` / `Scale` / `HotspotHint` / `HintColor` / `HintOutline` / `HintFill`。
 - **专用设置**（与当前生效替身绑定，仅该替身显示）：`cat-cursor` → `Prop_toy`；`little-fairy` → `Prop_trail`；其他外部替身 → 无专用项。
+- **热点样式 `HintShape`**（通用，v0.5）：`default`（按替身 metadata：ring→圆环、wand→`wand-d`）/ `ring` / `wand-a..d`（4 款仙女棒）/ `star-a..d`（4 款星芒彗尾）；8 张切片 PNG 内嵌于 helper（`companion/assets/hint_*.png`，160×160，星体在左上约 (0.30,0.30) 作为热点锚点，画布尺寸 `58 × max(1,dpiScale)` px）；`HintColor/HintOutline/HintFill` 仍用于圆环与反差色。主窗「热点样式」按钮打开 `GlassHintStyleForm`（9 样式可视化 + 配色 默认/自定义/反差色 + 轮廓/填充取色器）。
 - 存储仍按 `Settings\<id>` 分键；托盘 `SetActive` 切换到尚无 `Settings\<id>` 的替身时，自动把当前生效替身的通用设置复制过去（专用键取该替身默认值）；UI 只读写当前生效替身。
 
 ## 3. 配置与状态
