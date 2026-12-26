@@ -664,6 +664,7 @@ namespace JadeCursorSetup
                 Directory.CreateDirectory(AppDir);
                 var names = new List<string> { "JadeCursorTray.exe", "JadeCursorSetup.exe" };
                 if (File.Exists(Path.Combine(PackageDir, "JadeCursorCompanion.exe"))) names.Add("JadeCursorCompanion.exe");
+                if (File.Exists(Path.Combine(PackageDir, "JadeCursorPaw.exe"))) names.Add("JadeCursorPaw.exe");
                 foreach (string name in names)
                 {
                     string dst = Path.Combine(AppDir, name);
@@ -716,6 +717,13 @@ namespace JadeCursorSetup
                         string compDst = Path.Combine(AppDir, "JadeCursorCompanion.exe");
                         if (!SamePath(compSrc, compDst)) File.Copy(compSrc, compDst, true);
                         log("已部署替身引擎 JadeCursorCompanion.exe 到 " + AppDir);
+                    }
+                    string pawSrc = Path.Combine(PackageDir, "JadeCursorPaw.exe");
+                    if (File.Exists(pawSrc))
+                    {
+                        string pawDst = Path.Combine(AppDir, "JadeCursorPaw.exe");
+                        if (!SamePath(pawSrc, pawDst)) File.Copy(pawSrc, pawDst, true);
+                        log("已部署 3D 猫伴生引擎 JadeCursorPaw.exe 到 " + AppDir);
                     }
                 }
                 catch (Exception ex) { log("!复制程序文件失败：" + ex.Message); return false; }
@@ -957,6 +965,7 @@ namespace JadeCursorSetup
             catch { }
 
             try { foreach (var p in Process.GetProcessesByName("JadeCursorCompanion")) { try { p.Kill(); } catch { } } } catch { }
+            try { foreach (var p in Process.GetProcessesByName("JadeCursorPaw")) { try { p.Kill(); } catch { } } } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\JadeCursor\Companion", false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\JadeCursor\Companions", false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(CfgKey, false); } catch { }

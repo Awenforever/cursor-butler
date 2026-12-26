@@ -161,6 +161,7 @@ namespace JadeCursor
         {
             public string Version = "", Notes = "", SetupUrl = "", SetupSha = "", TrayUrl = "", TraySha = "";
             public string CompanionUrl = "", CompanionSha = "";
+            public string PawUrl = "", PawSha = "";
         }
 
         public static UpdateInfo FetchLatest()
@@ -176,6 +177,8 @@ namespace JadeCursor
                 TraySha = JStr(json, "tray_sha256"),
                 CompanionUrl = JStr(json, "companion_url"),
                 CompanionSha = JStr(json, "companion_sha256"),
+                PawUrl = JStr(json, "paw_url"),
+                PawSha = JStr(json, "paw_sha256"),
             };
             if (string.IsNullOrEmpty(u.Version)) throw new Exception("latest.json 缺少 version 字段");
             return u;
@@ -230,6 +233,12 @@ namespace JadeCursor
                         string comp = Path.Combine(dir, "JadeCursorCompanion.exe");
                         Download(u.CompanionUrl, comp, 420000);
                         if (!string.IsNullOrEmpty(u.CompanionSha) && !Sha256Of(comp).Equals(u.CompanionSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorCompanion.exe 校验失败（sha256 不符）");
+                    }
+                    if (!string.IsNullOrEmpty(u.PawUrl))
+                    {
+                        string paw = Path.Combine(dir, "JadeCursorPaw.exe");
+                        Download(u.PawUrl, paw, 180000);
+                        if (!string.IsNullOrEmpty(u.PawSha) && !Sha256Of(paw).Equals(u.PawSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("JadeCursorPaw.exe 校验失败（sha256 不符）");
                     }
                     Post(delegate
                     {

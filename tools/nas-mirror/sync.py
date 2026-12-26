@@ -117,6 +117,11 @@ def sync_butler():
         if install_asset(doc["companion_url"], os.path.join(BUTLER_DIR, cname), doc.get("companion_sha256", ""), None, 420):
             changed.append(cname)
         mirrored["companion_url"] = MIRROR_BASE + "/cursor-butler/" + cname
+    if doc.get("paw_url"):
+        pname = basename(doc["paw_url"])
+        if install_asset(doc["paw_url"], os.path.join(BUTLER_DIR, pname), doc.get("paw_sha256", ""), None, 180):
+            changed.append(pname)
+        mirrored["paw_url"] = MIRROR_BASE + "/cursor-butler/" + pname
     want = (json.dumps(mirrored, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     lj = os.path.join(BUTLER_DIR, "latest.json")
     cur = open(lj, "rb").read() if os.path.isfile(lj) else b""
@@ -126,6 +131,8 @@ def sync_butler():
     keep_exe = {basename(mirrored["setup_url"]), basename(mirrored["tray_url"])}
     if mirrored.get("companion_url"):
         keep_exe.add(basename(mirrored["companion_url"]))
+    if mirrored.get("paw_url"):
+        keep_exe.add(basename(mirrored["paw_url"]))
     for fn in os.listdir(BUTLER_DIR):
         if fn.lower().endswith(".exe") and fn not in keep_exe:
             os.remove(os.path.join(BUTLER_DIR, fn))

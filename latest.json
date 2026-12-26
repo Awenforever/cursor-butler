@@ -1,10 +1,12 @@
 {
-  "version": "4.6.1",
-  "notes": "v4.6.1：光标替身新增「毛线球」玩具（原版站点灵魂玩法完整移植：猫爪拍击推球、身体带球、按住拖拽抓走并甩抛、球在猫前/猫后自动切遮挡层级）；主窗口「光标替身」页新增「玩具」行（毛线球 / 无，热生效）；修复 toy 关闭时球叠层窗口残留显示。",
-  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.6.1/JadeCursorSetup.exe",
-  "setup_sha256": "8f82ffc1a4eb61e2eedc23da11ffd75fe28558a067332f5b1064929715a808ff",
-  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.6.1/JadeCursorTray.exe",
-  "tray_sha256": "555c06c55833a2679cbc2b56134756a3e223124eb013165a1a055d51c809d236",
-  "companion_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.6.1/JadeCursorCompanion.exe",
-  "companion_sha256": "18674389e62d1a267fe0e38c5e828ee585a5e8176f084aea05e9820c81cdff33"
+  "version": "4.8.0",
+  "notes": "v4.8.0：UI 全面重构（human-craft-ui v5.0 栅格/字阶）；删「自动守护」开关、内置猫改名「猫」、页签/标题「主题」「替身」；热点提示仅 关/开 两态且开启覆盖鼠标主题；小精灵 v4.0.0（N2 原画 + 肢体级分件形变：抬臂施法/摆腿/垂手，11 态）；新增 12 只 PawCursor 3D 猫（MIT，花色/声音/毛线球/大小热更新，伴生引擎 JadeCursorPaw.exe）；更新/安装/卸载/镜像链路支持 JadeCursorPaw.exe。",
+  "setup_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.8.0/JadeCursorSetup.exe",
+  "setup_sha256": "94b2e416add8d11ae39f0bf2ce6bd434c0acc78ad0599f7c2d537ebc94404263",
+  "tray_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.8.0/JadeCursorTray.exe",
+  "tray_sha256": "5ac2267586747056d753fee789b9d99e93b6580bb320a9f4855010b78b7907d6",
+  "companion_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.8.0/JadeCursorCompanion.exe",
+  "companion_sha256": "3fea40c568e64e08c4c77e042114755c74b72993c35daad1e8aa8e2bb99cbd2d",
+  "paw_url": "https://github.com/Awenforever/cursor-butler/releases/download/v4.8.0/JadeCursorPaw.exe",
+  "paw_sha256": "68d3e96e9217391fb8cad97651c026c9b676878bd6be300a612ffc3ecfdbecd7"
 }
