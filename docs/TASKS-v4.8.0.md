@@ -36,7 +36,7 @@
 - [ ] R14 空闲 CPU 优化：状态分档降帧（sleep 8fps / sit 15 / idle 30 / active 60）；当前 helper 仅 sleep 隔帧（小精灵 sleep 30fps / 43MB），猫 sleep 仍约 23.6% 单核
 - [~] R15 engine.js 版权：原版 cat-cursor 引擎仅限个人使用，已按用户拍板公开发布 v4.6.0；无书面授权，遇异议需撤包/替换
 - [~] R16 玩具：毛线球仅 100% 缩放实测；挂起瞬间球窗可见性未单独采样；音效未接入；小老鼠/纸团未在 valentines 逐个鼠标实测
-- [~] R17 发布与验证欠账：v4.8.0 候选未发 cursor-butler GitHub Release（latest.json 仍 4.6.1，待验收）；取色器/热点样式窗仅 harness 验证（样式图未嵌资源不显示）；小精灵 50%/200% 缩放与多屏未实测；3D 小鸟暂缓
+- [~] R17 发布与验证欠账：v4.8.0 已发 GitHub Release（id 498259802、latest.json 4.8.0、NAS 镜像同步、valentines 部署+自升级实测 17/17 ok）；其余：取色器/热点样式窗仅 harness 验证（样式图未嵌资源不显示）；小精灵 50%/200% 缩放与多屏未实测；3D 小鸟暂缓
 - [~] R18 主窗以外 UI：ThemeStoreForm/ThemeDetailForm/PreviewForm/HintStyleForm/GlassDialog/Setup 已完成字阶与对齐统一，但 ThemeDetailForm 未在真机单独截图；预览窗 topmost 不可拖动
 - [~] R20 小精灵 v4.0.0 已实现肢体级分件形变（opcode 18：权杖手臂绕肩抬臂/垂手/双腿踢蹬，见 TEST-REPORT §6）；头部/躯干/独立裙片仍为整图形变，未做完全切割分件；真鼠标逐动作体验待人工
 - [~] R19 新残余：星芒/仙女棒热点 sprite 仍为原画配色（custom 仅圆环生效）；预览窗 stage 为 helper 独立分层窗口，PrintWindow 截不到 stage 内容（已用 helper=2→1 与日志佐证运行）；valentines 上小精灵 2.0.0 实机拖拽/点击/滚轮逐帧录屏仅用本地 `--sim` 验证，真鼠标逐动作待人工体验
@@ -75,3 +75,11 @@
 - [x] G3 逐帧验证：`evidence-local/r9v-20261226/fairy-v4/sim1/` 218 帧 / 11 态（cast 14, dizzy 15, fly 48, grabbed 10, idle 47, rest 13, sleep 15, tossed 11, twinkle 7, twirl 26, wake 12）；对比 v3 baseline `sim_base/`：每态 changedPx 4,256–21,640、avgDelta 0.70–7.16/255；`compare_cast/grabbed/fly/twirl.png` 并排目检无撕裂
 - [x] G4 发布：`little-fairy-companion-v4.0.0.zip` 465,581 B sha256 `1b0b2803…`；Release asset 945593153 digest 校验通过；`companions.json` 888 B `260d724d…`（asset 945594242）；旧 v3 zip/v2 companions asset 已删除；NAS 镜像已同步：sync.py 因 GitHub TLS EOF 失败 → ssh 直传 v4 zip + 重写本地 URL 的 companions.json（sha256 校验一致、18090 HTTP 200、移除 v3 zip），R21 closed
 - [x] G5 valentines：helper 45,797,376 B 部署；切 little-fairy v4 → pid 24048 engineJs=64968B 62fps fly WS34MB self-check 17/17 ok；切回 paw-orange → pid 25904 coat=1 sit 44fps WS43MB self-check 17/17 ok
+
+
+## H. v4.8.0 正式发布与自升级（2026-12-26）
+
+- [x] H1 自升级/安装/卸载/NAS 镜像链路支持 `JadeCursorPaw.exe`（`paw_url/paw_sha256`）；提交 `176d036`
+- [x] H2 GitHub Release v4.8.0（id 498259802）：Setup `94b2e416…` / Tray `5ac22675…` / Companion `3fea40c5…` / Paw `68d3e96e…` / latest.json `472c3749…` digest 校验一致；`releases/latest` = v4.8.0
+- [x] H3 NAS cursor-butler 镜像手动同步 v4.8.0（4 exe + 镜像 URL latest.json）；18090 HTTP 200 校验
+- [x] H4 valentines 部署 Release 4 exe + `--check-update 4.8.0/4.8.0 newer=False` + 自升级实测（保留 Paw、重启托盘拉起 paw-orange）+ `--self-check 17/17 ok`；任务/暂存目录已清

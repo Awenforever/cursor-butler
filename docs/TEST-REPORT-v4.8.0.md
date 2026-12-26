@@ -1,7 +1,7 @@
-# 光标管家 v4.8.0（初步交付候选）测试报告
+# 光标管家 v4.8.0（已发布）测试报告
 
 测试机：valentines（Win11 x64，2560×1440@125%，交互会话 1）；本地帧渲染与逐帧验证在 invictus（helper `--mode follow` / `--sim fairy`，不隐藏光标、不改系统光标）。
-候选产物（未发 GitHub Release；latest.json 仍 v4.6.1）：`JadeCursorCompanion.exe` 45,784,576 B `87d993a6…`、`JadeCursorTray.exe` 452,096 B `7c18eb30…`、`JadeCursorSetup.exe` 151,552 B `6430711f…`。
+发布产物（GitHub Release v4.8.0，id `498259802`；latest.json v4.8.0）：`JadeCursorCompanion.exe` 45,784,576 B `87d993a6…`、`JadeCursorTray.exe` 452,096 B `7c18eb30…`、`JadeCursorSetup.exe` 151,552 B `6430711f…`。
 证据：`evidence-local/r9u-20261226/`（`valentines15/`、`valentines16/`、`preview/hint_dialog.png`、`fairy-run5/`、`hint-on/`、`hint-view/`、`little-fairy-companion-v2.0.0.zip`）。
 
 ## 1. UI 重构与视觉验证（反馈 1–5、8）
@@ -65,3 +65,15 @@
 | 逐帧验证（本地 `--reg-id little-fairy --sim fairy --exit-after 20700`） | ✅ `fairy-v4/sim1/` 218 帧 / 11 态（cast14/dizzy15/fly48/grabbed10/idle47/rest13/sleep15/tossed11/twinkle7/twirl26/wake12）；v3 baseline `sim_base/` 同时间线对照：changedPx/帧 cast 21,640、fly 19,745、twinkle 19,932、tossed 16,775、dizzy 15,890、wake 15,290、grabbed 14,572、twirl 14,058、idle 11,586、rest 6,068、sleep 4,256；avgDelta 0.70–7.16/255；`compare_cast/grabbed/fly/twirl.png` 并排目检：抬臂施法（权杖旋正上举）、拖拽踢腿、飞行腿摆清晰且无撕裂/破洞；sheets `fairy-v4/sheets1/`（14 sheet + 11 state PNG） |
 | 发布 | ✅ `little-fairy-companion-v4.0.0.zip` 465,581 B sha256 `1b0b28032a569e48…`（GitHub release asset 945593153 digest 校验一致）；`companions.json` 888 B sha256 `260d724d…`（asset 945594242）；cursor-themes `e16fbf5`；旧 v3 zip asset 已删；NAS 镜像手动同步（sync.py 遇 GitHub TLS EOF → ssh 直传 zip + 重写 URL 的 companions.json `1000ab2c…`，移除 v3 zip，18090 HTTP 200，R21 closed） |
 | valentines 真机 | ✅ helper 45,797,376 B 部署；切 `little-fairy` → pid 24048 `external:fairy.js engineJs=64968B`、fly 62 fps、WS 34 MB、`--self-check 17/17 ok`；切回 `paw-orange` → pid 25904 coat=1 sit 44 fps WS 43 MB、`--self-check 17/17 ok`；证据 `evidence-local/r9v-20261226/deploy_paw/deploy5.log` |
+
+
+## 7. v4.8.0 正式发布与自升级链路（2026-12-26 增补）
+
+| 项 | 结果 |
+|---|---|
+| GitHub Release | ✅ `v4.8.0`（id 498259802，latest）：`JadeCursorSetup.exe` 152,064 B `94b2e416…`、`JadeCursorTray.exe` 605,184 B `5ac22675…`、`JadeCursorCompanion.exe` 45,797,376 B `3fea40c5…`、`JadeCursorPaw.exe` 817,152 B `68d3e96e…`、`latest.json` 1,315 B `472c3749…`；上传响应 digest 与本地/清单 sha256 全部一致；API `releases/latest` 返回 `v4.8.0`（证据 `evidence-local/r9v-20261226/rel_v480.json`、`rel_latest.json`、`assets_v480.txt`） |
+| 更新/安装/卸载链路 | ✅ `JadeCursorNet.UpdateInfo` 解析 `paw_url/paw_sha256` 并下载校验 `JadeCursorPaw.exe`；`JadeCursorSetup` 自升级/安装部署 `JadeCursorPaw.exe`（存在时）、卸载查杀 `JadeCursorPaw` 进程；`tools/nas-mirror/sync.py` 同步 `paw_url` 并保留该 exe；提交 `176d036` |
+| NAS 镜像（cursor-butler） | ✅ `sync.py` 仍受 NAS 出境 TLS 限制 → 手动 ssh 直传 4 exe + 镜像 URL 改写 `latest.json`（1,259 B `9663e54…`）；SHA256 校验一致；18090 验证 `latest.json`/`JadeCursorPaw.exe` HTTP 200、version=4.8.0 |
+| valentines 部署 | ✅ 安装 Release 4 exe（Tray 605,184 / Setup 152,064 / Companion 45,797,376 / Paw 817,152）；`--check-update latest=4.8.0 current=4.8.0 newer=False`；paw-orange 62 fps；`--self-check 17/17 ok`（证据 `evidence-local/r9v-20261226/deploy_rel/run.log`） |
+| 自升级实测 | ✅ 用仅含 Tray/Setup/Companion 的 `update` 目录运行 `JadeCursorSetup.exe --selfupdate --quiet`：托盘退出→备份→替换 3 exe→保留既有 `JadeCursorPaw.exe`→重启托盘（pid 37568）并自动拉起 paw-orange（pid 33872）；`--check-update` 4.8.0/4.8.0 newer=False、`--self-check 17/17 ok`；`update` 目录已清；证据 `evidence-local/r9v-20261226/deploy_rel/selfupdate.log`、`final.log` |
+| 清理 | ✅ `cc-reldeploy/cc-relselfupd/cc-relfinal` 任务与 `C:\Users\king_\cc-rel` 已删除；valentines 最终 Tray pid 37568 / Paw pid 33872（paw-orange），ustc-wmw 未触碰 |
