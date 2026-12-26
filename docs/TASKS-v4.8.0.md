@@ -38,6 +38,7 @@
 - [~] R16 玩具：毛线球仅 100% 缩放实测；挂起瞬间球窗可见性未单独采样；音效未接入；小老鼠/纸团未在 valentines 逐个鼠标实测
 - [~] R17 发布与验证欠账：v4.8.0 候选未发 cursor-butler GitHub Release（latest.json 仍 4.6.1，待验收）；取色器/热点样式窗仅 harness 验证（样式图未嵌资源不显示）；小精灵 50%/200% 缩放与多屏未实测；3D 小鸟暂缓
 - [~] R18 主窗以外 UI：ThemeStoreForm/ThemeDetailForm/PreviewForm/HintStyleForm/GlassDialog/Setup 已完成字阶与对齐统一，但 ThemeDetailForm 未在真机单独截图；预览窗 topmost 不可拖动
+- [ ] R20 小精灵形象已恢复 N2 原画（v3.0.0），但肢体级/分件 Live2D 式动作（施法抬手/拖拽踢腿/独立手臂与腿部分件）仍未实现，目前为整图形变（翼/发丝/裙摆/弯曲）+ 特效；详见 `docs/PAWCURSOR-COMPARISON.md` §4/§6
 - [~] R19 新残余：星芒/仙女棒热点 sprite 仍为原画配色（custom 仅圆环生效）；预览窗 stage 为 helper 独立分层窗口，PrintWindow 截不到 stage 内容（已用 helper=2→1 与日志佐证运行）；valentines 上小精灵 2.0.0 实机拖拽/点击/滚轮逐帧录屏仅用本地 `--sim` 验证，真鼠标逐动作待人工体验
 
 ## E. 交付收尾
@@ -55,3 +56,13 @@
   1. 旧版按钮行与设置卡仅余 ~2 逻辑像素、与卡片阴影粘连；底部 62px 死空白 —— 改为统一 24px 外边距 + 12/16px 模块间距，列表吃掉剩余高度。
   2. 旧版主题卡片 3 列固定 264px，右侧 52px 空带；字 8–9.4pt —— 改为动态列宽填满、CardH=104、标题 11.5pt、标签 9pt+、按钮 30px 高独立成行。
   3. 旧版替身设置随意摆位、页脚开关距文字 ~200px —— 改为 3 行 2 列栅格与开关紧随文本（10px 间距）。
+
+
+## F. PawCursor 开源猫引入与对比（2026-12-26 第二轮需求）
+
+- [x] F1 审计 PawCursor（github.com/miniongk/PawCursor，MIT，v1.5.4）：源码 420KB/7,959 行、12 花色、16 动作、11 wav、Studio/5 语言/逗猫指针/截图隐身；git 历史 5c14d85 曾含原版 Animation.js 7,832 行，5889129 起纯 C# 3D 自研；检索收费版：Bitan 原版 Cat Cursor 官网 $5 买断（禁未授权复制转售），Steam「Cat Cursor by Travellin Cats」为同名不同产品（猫爪指针，¥15/DLC）
+- [x] F2 对比文档 `docs/PAWCURSOR-COMPARISON.md`：原版 vs 我们复刻 vs PawCursor 逐项（画风/顺滑/动作/猫数/音效/系统集成/体积/许可）+ 结论 + 可学习优点清单
+- [x] F3 引入 `paw-companion/`（PawCursor 1.5.4 MIT 源码 + sounds + LICENSE + build.ps1）；`src/Desktop.cs` 增加 `--companion --coat N --scale P --sound 0|1 --yarn 0|1 --reg-id --owner-pid --status --log` 伴生模式（status.txt、400ms 注册表热更新、owner watchdog、关闭 tray/Studio/热键/逗猫指针/截图隐身）；编译 `JadeCursorPaw.exe` 817,152 B；`build.ps1 -Test` PASS
+- [x] F4 cursor-butler 接入 12 花色：`paw-black/orange/white/calico/silver-tabby/mackerel/siamese/tuxedo/ragdoll/blue/golden/silver`（黑猫/橘猫/白猫·灰心/三花/美短·银虎斑/狸花/暹罗猫/奶牛猫/布偶猫/英短蓝猫/金渐层/银渐层），PawSound/PawYarn 设置，StartActive 启 JadeCursorPaw.exe，AvailableFor，Remove 保护；列表顺序 猫→已装替身→12 只 3D 猫；蓝色「3D」chip + 12 张内嵌 192px logo；Paw 设置两行（声音/毛线球/大小）；预览窗静态页（跳过 helper 预览）；CLI `--companion-use <id>`（经托盘消息，owner-pid 正确）与 `--companion-setting sound/yarn`
+- [x] F5 valentines 真机验证：14 项列表、预览、应用 paw-black、热更新 scale 140→100 / sound off→on / yarn off→on、切回小精灵（JadeCursorCompanion 63.5fps follow hint=on）、paw-orange（coat=1）、paw-siamese（coat=6）、最终 paw-orange 55–61fps WS 41–46MB、`--self-check 17/17 ok`；证据 `evidence-local/r9v-20261226/valentines-paw/`（`p_paw_list_top/mid/end`、`p_paw_preview`、`p_paw_applied`、`p_paw_top2/mid2`、deploy*.log、probe*.log）
+- [ ] F6 后续吸收：内置猫音效（R16）、小精灵分件/肢体动画（R20）、内置猫橘色花色开放（依赖 R15）、3D 猫独立 Studio 模式（可选）

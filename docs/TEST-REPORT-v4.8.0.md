@@ -41,3 +41,16 @@
 
 - 最终态（2026-12-26 16:30 +0800）：valentines 部署 4.8.0 候选（Tray pid 35888 / Companion pid 38492），小精灵 v2.0.0 Active（follow / hint=on / 63 fps / WS 43 MB），`--self-check` 17/17 ok；cc-ui2/cc-ui3/cc-p16/cc-final/cc-probe10/cc-probe11 与 `C:Userskingcc-test` 已清理；ustc-wmw 未触碰。
 - R11 真实锁屏/解锁与全屏独占游戏挂起（WTS 已实现，需人工验收）；R12 多显示器混合 DPI / UWP 全屏；R13 卸载向导破坏性回归；R14 空闲 CPU 分档降帧（只做 sleep 隔帧）；R15 engine.js 版权无书面授权；R16 玩具缩放/挂起瞬间/音效；R17 v4.8.0 未发 cursor-butler Release；小精灵 50%/200% 缩放与多屏未测；R18 详情窗未真机截图、预览窗 topmost 不可拖动；R19 星芒/仙女棒 sprite 不可重着色（custom 仅圆环生效）、valentines 真鼠标逐动作验收待人工。
+
+
+## 5. PawCursor 3D 猫 12 花色（2026-12-26 增补）
+
+| 项 | 结果 |
+|---|---|
+| 编译与自测 | ✅ `paw-companion/bin/JadeCursorPaw.exe` 817,152 B sha256 `68d3e96e9217391f…`；`build.ps1 -Test`：800 帧 / 12 花色 / 16 动作 / 3 拍击 / 11 音效 / 5 语言 PASS |
+| 产物 | `JadeCursorTray.exe` 604,672 B `5224a99d…`；`JadeCursorSetup.exe` 151,552 B `2c5728f7…`；`JadeCursorCompanion.exe` 45,790,208 B `591979cd…`（未变） |
+| valentines 真机 UI | ✅ `p_paw_list_top/mid/end.png`：14 项列表（猫 + 小精灵 v3.0.0 + 12 只 3D 猫，Logo+3D 徽标）；`p_paw_preview.png`：预览页 800×680 静态 Logo + 说明；`p_paw_applied.png`：应用黑猫后「使用中」，主角卡显示 3D 徽标/状态 `sit · 57 fps · 43 MB`；`p_paw_top2/mid2.png`：橘猫运行中，Paw 设置「声音/毛线球」第一行、「大小」第二行 |
+| 设置热更新 | ✅ `--companion-setting sound=off,yarn=off,scale=140` → 状态 `scale=140`、`ox/oy` 随缩放变化（1409,683→1364,589）；改回 100/on/on 生效；`paw-companion.log` 记录 `settings scale=140/sound=0/yarn=0` 与回升 100/1/1（400ms 轮询） |
+| 切换/生命周期 | ✅ 应用黑猫（UI Apply，coat=0）→ 切小精灵（`--companion-use little-fairy`：JadeCursorCompanion.exe pid 37732，state=fly 63.5fps，hint=on，Paw 退出）→ 切橘猫（coat=1，Paw pid 38860）→ 切暹罗（coat=6，pid 16344）→ 回橘猫（coat=1，pid 28120）；最终 `--companion-status`：active=paw-orange running=1 state=sit 55fps WS 41.4MB |
+| 自检与光标 | ✅ `--self-check result=17/17 ok`（follow 模式不持有光标）；`paw-companion.log` 启动记录 pid/coat/scale；ustc-wmw 未触碰；valentines 上无其他 agent 残留窗口/任务（`cc-paw*` 已清） |
+| 证据 | `evidence-local/r9v-20261226/valentines-paw/`（p_paw_*.png、p_paw_top2/mid2.png、deploy.log、deploy2.log、probe-paw.log、probe-orange.log）、`evidence-local/r9v-20261226/deploy_paw/`（部署脚本/二进制/Probe 源）、`evidence-local/r9v-20261226/PawCursor-src`/`PawCursor-git` |

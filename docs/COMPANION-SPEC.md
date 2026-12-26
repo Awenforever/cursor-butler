@@ -1,5 +1,7 @@
 # 光标替身协议（Companion Spec v0.7 · 2026-12-26 增补）
 
+> v0.8（2026-12-26 增补）：PawCursor 3D 猫（MIT）以 `JadeCursorPaw.exe --companion --coat N --scale P --sound 0|1 --yarn 0|1 --reg-id <id> --owner-pid <pid> --status <file> --log <file>` 接入；替身 id `paw-black/paw-orange/paw-white/paw-calico/paw-silver-tabby/paw-mackerel/paw-siamese/paw-tuxedo/paw-ragdoll/paw-blue/paw-golden/paw-silver`（12 花色），`Mode` 强制 follow、`hint=off`、`holdsCursor=0`，status 字段同现有 CompanionStatus（含 state/frames/fps/wsMB）；PawSound/PawYarn 每 400ms 轮询注册表热生效，`--companion-setting` 支持 `sound=on|off,yarn=on|off`；CLI `--companion-use <id>` 经托盘 WM_APP_COMPANION_SWITCH 在托盘进程内启停；列表顺序 猫→已装替身→12 只 3D 猫；对比报告 `docs/PAWCURSOR-COMPARISON.md`
+
 > v0.7（v4.8.0）：小精灵 v3.0.0 恢复 N2 原画图集（`atlas/cols/rows`，7×260×260）并使用 helper 新 opcode 17 `warped sprite`（idx,cx,cy,w,h,alpha,rot,flap,sweep,wingOpen,sway,swayPhase,skirt,skirtPhase,bend）做翼/发丝/裙摆/弯曲形变；opcode 13–16 渐变保留；v2.0.0 纯矢量形象废弃。
 
 > v0.6（v4.8.0）：`HotspotHint = on|off`（默认 on，旧 auto/always→on，开启即覆盖鼠标主题，与 Mode 解耦）；Canvas2D 渐变 opcode 13/14（线性/径向填充）与 15/16（线性/径向描边）—— `createLinearGradient/createRadialGradient/addColorStop`；小精灵 v2.0.0 改为程序化 2.5D 骨架 + 11 态动作控制器；helper 调试 `--sim fairy --dump-frames <dir> --dump-interval <ms>`（确定性 19.7s 交互时间线）；UI 栅格/字阶与内置名称「猫」。
