@@ -559,9 +559,11 @@ namespace JadeCursor
         GlassTabs tabs;
         CompanionList compList;
         GlassToggle compEnable;
-        GlassSegmented segMode, segHint, segToy;
+        GlassButton btnCompStore;
+        GlassSegmented segMode, segHint, segHintColor, segToy, segTrail;
         GlassRangeSlider compScale;
-        string compSelId = Companion.BuiltinId;
+        GlassColorSwatch swOutline, swFill;
+        string compActId = Companion.BuiltinId;
         readonly int DW = 900, DH = 680;
         float xMin, yMin, xClose, yClose;
         bool hoverMin, hoverClose;
@@ -664,47 +666,71 @@ namespace JadeCursor
             Controls.Add(tabs);
 
             compList = new CompanionList();
-            compList.Bounds = Ui.Ri(20, 74, DW - 40, 166);
-            compList.SelectRequested += delegate(int idx)
-            {
-                var items = compList.ItemsSnapshot();
-                if (idx >= 0 && idx < items.Count) { compSelId = items[idx].Entry.Id; RefreshState(); }
-            };
-            compList.ToggleRequested += delegate(int idx)
+            compList.Bounds = Ui.Ri(20, 72, DW - 40, 160);
+            compList.ApplyRequested += delegate(int idx)
             {
                 var items = compList.ItemsSnapshot();
                 if (idx < 0 || idx >= items.Count) return;
-                var it = items[idx];
-                compSelId = it.Entry.Id;
-                if (it.On) Program.UiCompanionSetEnabled(false);
-                else Program.UiCompanionSetActive(it.Entry.Id);
+                Program.UiCompanionSetActive(items[idx].Entry.Id);
                 RefreshState();
+                ShowToast("已应用：" + items[idx].Entry.Name);
             };
             Controls.Add(compList);
 
+            btnCompStore = new GlassButton();
+            btnCompStore.Kind = GlassButton.Kinds.Ghost;
+            btnCompStore.Text = "替身库";
+            btnCompStore.Bounds = Ui.Ri(DW - 212, 15, 96, 26);
+            btnCompStore.Click += delegate { ThemeStoreForm.ShowStore(1); };
+            Controls.Add(btnCompStore);
+
             segMode = new GlassSegmented();
             segMode.Items = new string[] { "替换光标", "跟随光标" };
-            segMode.Bounds = Ui.Ri(180, 300, 250, 34);
+            segMode.Bounds = Ui.Ri(180, 290, 250, 34);
             segMode.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             Controls.Add(segMode);
 
             compScale = new GlassRangeSlider();
             compScale.Min = 50; compScale.Max = 200; compScale.Step = 5; compScale.Suffix = "%";
-            compScale.Bounds = Ui.Ri(168, 348, 520, 52);
+            compScale.Bounds = Ui.Ri(168, 332, 520, 52);
             compScale.ValueChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             Controls.Add(compScale);
 
             segHint = new GlassSegmented();
             segHint.Items = new string[] { "关", "自动", "常开" };
-            segHint.Bounds = Ui.Ri(180, 418, 250, 34);
+            segHint.Bounds = Ui.Ri(180, 396, 250, 34);
             segHint.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             Controls.Add(segHint);
 
+            segHintColor = new GlassSegmented();
+            segHintColor.Items = new string[] { "默认", "自定义", "反差色" };
+            segHintColor.Bounds = Ui.Ri(180, 450, 240, 34);
+            segHintColor.SelectedChanged += delegate { if (!Program.UiSyncing) { SaveCompanionSettings(); ApplyCompanionSpecificVisibility(); } };
+            Controls.Add(segHintColor);
+
+            swOutline = new GlassColorSwatch();
+            swOutline.Label = "轮廓";
+            swOutline.Bounds = Ui.Ri(432, 450, 74, 34);
+            swOutline.Click += delegate { PickHintColor(true); };
+            Controls.Add(swOutline);
+
+            swFill = new GlassColorSwatch();
+            swFill.Label = "填充";
+            swFill.Bounds = Ui.Ri(514, 450, 74, 34);
+            swFill.Click += delegate { PickHintColor(false); };
+            Controls.Add(swFill);
+
             segToy = new GlassSegmented();
-            segToy.Items = new string[] { "毛线球", "无" };
-            segToy.Bounds = Ui.Ri(180, 480, 250, 34);
+            segToy.Items = new string[] { "毛线球", "小老鼠", "纸团", "无" };
+            segToy.Bounds = Ui.Ri(180, 504, 330, 34);
             segToy.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             Controls.Add(segToy);
+
+            segTrail = new GlassSegmented();
+            segTrail.Items = new string[] { "短", "标准", "长" };
+            segTrail.Bounds = Ui.Ri(180, 504, 250, 34);
+            segTrail.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
+            Controls.Add(segTrail);
 
             compEnable = new GlassToggle();
             compEnable.Text = "启用光标替身";
@@ -723,15 +749,48 @@ namespace JadeCursor
             RefreshState();
             ApplyPageVisibility();
         }
+        static Color ParseHexColor(string s, Color fb)
+        {
+            try { if (Companion.IsHexColor(s)) return ColorTranslator.FromHtml(s[0] == '#' ? s : "#" + s); } catch { }
+            return fb;
+        }
+        static string HexOfColor(Color c) { return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2"); }
+        void PickHintColor(bool outline)
+        {
+            if (Program.UiSyncing) return;
+            Color picked;
+            if (!GlassColorPicker.Pick(this, outline ? swOutline.Value : swFill.Value, out picked)) return;
+            if (outline) swOutline.Value = picked; else swFill.Value = picked;
+            if (segHintColor.SelectedIndex != 1) segHintColor.SetSelectedSilent(1);
+            SaveCompanionSettings();
+            ApplyCompanionSpecificVisibility();
+        }
         void SaveCompanionSettings()
         {
-            string id = compSelId ?? Companion.BuiltinId;
-            var s = new CompanionSettings();
+            string id = compActId ?? Companion.ActiveId;
+            var s = Program.UiCompanionSettings(id);
             s.Mode = segMode.SelectedIndex == 1 ? "follow" : "replace";
             s.Scale = compScale.Value;
             s.Hint = segHint.SelectedIndex == 0 ? "off" : (segHint.SelectedIndex == 2 ? "always" : "auto");
-            s.Toy = segToy.SelectedIndex == 1 ? "none" : "yarn";
+            s.HintColor = segHintColor.SelectedIndex == 1 ? "custom" : (segHintColor.SelectedIndex == 2 ? "contrast" : "default");
+            s.HintOutline = HexOfColor(swOutline.Value);
+            s.HintFill = HexOfColor(swFill.Value);
+            if (string.Equals(id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase))
+                s.Toy = segToy.SelectedIndex == 0 ? "yarn" : (segToy.SelectedIndex == 1 ? "mouse" : (segToy.SelectedIndex == 2 ? "paper" : "none"));
+            if (string.Equals(id, "little-fairy", StringComparison.OrdinalIgnoreCase))
+                s.Trail = segTrail.SelectedIndex == 0 ? "short" : (segTrail.SelectedIndex == 2 ? "long" : "normal");
             Program.UiCompanionSaveSettings(id, s);
+        }
+        void ApplyCompanionSpecificVisibility()
+        {
+            bool p1 = page == 1;
+            bool cat = p1 && string.Equals(compActId, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
+            bool fairy = p1 && string.Equals(compActId, "little-fairy", StringComparison.OrdinalIgnoreCase);
+            segToy.Visible = cat;
+            segTrail.Visible = fairy;
+            bool custom = p1 && segHintColor.SelectedIndex == 1;
+            swOutline.Visible = custom;
+            swFill.Visible = custom;
         }
         void ApplyPageVisibility()
         {
@@ -746,32 +805,39 @@ namespace JadeCursor
             btnSelf.Visible = p0;
             btnSetup.Visible = true;
             compList.Visible = !p0;
+            btnCompStore.Visible = !p0;
             segMode.Visible = !p0;
             compScale.Visible = !p0;
             segHint.Visible = !p0;
-            segToy.Visible = !p0;
+            segHintColor.Visible = !p0;
             compEnable.Visible = !p0;
+            if (!p0) ApplyCompanionSpecificVisibility();
+            else { segToy.Visible = false; segTrail.Visible = false; swOutline.Visible = false; swFill.Visible = false; }
         }
         void PaintCompanionPage(Graphics g)
         {
-            string selName = "猫光标";
+            string actName = "猫光标";
             try
             {
                 foreach (var e in Program.UiCompanionList())
-                    if (string.Equals(e.Id, compSelId, StringComparison.OrdinalIgnoreCase)) { selName = e.Name; }
+                    if (string.Equals(e.Id, compActId, StringComparison.OrdinalIgnoreCase)) { actName = e.Name; }
             }
             catch { }
-            Ui.Text(g, "替身设置", Ui.F(11f, true), Color.White, Ui.R(24, 262, 100, 24), StringAlignment.Near);
-            Ui.Text(g, selName, Ui.F(9f, false), Ui.TextMid, Ui.R(112, 265, 300, 20), StringAlignment.Near);
-            Ui.Text(g, "运行模式", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 306, 120, 22), StringAlignment.Near);
-            Ui.Text(g, "大小", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 362, 120, 22), StringAlignment.Near);
-            Ui.Text(g, "热点提示", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 424, 120, 22), StringAlignment.Near);
-            Ui.Text(g, "玩具", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 486, 120, 22), StringAlignment.Near);
+            Ui.Text(g, "替身设置", Ui.F(11f, true), Color.White, Ui.R(24, 256, 100, 24), StringAlignment.Near);
+            Ui.Text(g, actName, Ui.F(9f, false), Ui.TextMid, Ui.R(112, 259, 300, 20), StringAlignment.Near);
+            Ui.Text(g, "运行模式", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 296, 120, 22), StringAlignment.Near);
+            Ui.Text(g, "大小", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 346, 120, 22), StringAlignment.Near);
+            Ui.Text(g, "热点提示", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 402, 120, 22), StringAlignment.Near);
+            Ui.Text(g, "提示配色", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 456, 120, 22), StringAlignment.Near);
+            bool cat = string.Equals(compActId, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
+            bool fairy = string.Equals(compActId, "little-fairy", StringComparison.OrdinalIgnoreCase);
+            if (cat) Ui.Text(g, "玩具", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 510, 120, 22), StringAlignment.Near);
+            else if (fairy) Ui.Text(g, "尾迹", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 510, 120, 22), StringAlignment.Near);
             bool en = Program.UiCompanionEnabled();
             bool avail = Program.UiCompanionHelperAvailable();
             string st = avail ? Program.UiCompanionStatusLine() : "未找到替身引擎 JadeCursorCompanion.exe";
             Color stc = !avail ? Ui.Danger : (en ? Ui.Accent : Ui.TextLo);
-            Ui.Text(g, st, Ui.F(8.8f, false), stc, Ui.R(44, 542, DW - 100, 22), StringAlignment.Near);
+            Ui.Text(g, st, Ui.F(8.8f, false), stc, Ui.R(44, 548, DW - 100, 22), StringAlignment.Near);
         }
         void ShowToast(string s)
         {
@@ -792,29 +858,31 @@ namespace JadeCursor
                 btnSetup.Visible = true;
                 list.SetItems(Program.UiListSchemes(), Program.ReadRolesPublic());
                 btnRestore.Enabled = Program.UiCanRestore();
-                // v4.6.0 companion page state
+                // v4.7.0 companion page state (common settings + per-companion settings bound to active companion)
                 try
                 {
                     var cl = Program.UiCompanionList();
                     bool cEn = Program.UiCompanionEnabled();
                     string cAct = Program.UiCompanionActive();
+                    compActId = cAct;
                     var items = new List<CompanionList.Item>();
-                    int selIdx = 0, idx = 0;
                     foreach (var e in cl)
                     {
                         var it = new CompanionList.Item();
                         it.Entry = e;
-                        it.On = cEn && string.Equals(e.Id, cAct, StringComparison.OrdinalIgnoreCase);
+                        it.Active = cEn && string.Equals(e.Id, cAct, StringComparison.OrdinalIgnoreCase);
                         items.Add(it);
-                        if (string.Equals(e.Id, compSelId, StringComparison.OrdinalIgnoreCase)) selIdx = idx;
-                        idx++;
                     }
-                    compList.SetItems(items, selIdx);
+                    compList.SetItems(items);
                     compEnable.SetCheckedSilent(cEn);
                     var cs = Program.UiCompanionSettings(cAct);
                     segMode.SetSelectedSilent(cs.Mode == "follow" ? 1 : 0);
                     segHint.SetSelectedSilent(cs.Hint == "off" ? 0 : (cs.Hint == "always" ? 2 : 1));
-                    segToy.SetSelectedSilent(cs.Toy == "none" ? 1 : 0);
+                    segHintColor.SetSelectedSilent(cs.HintColor == "custom" ? 1 : (cs.HintColor == "contrast" ? 2 : 0));
+                    swOutline.Value = ParseHexColor(cs.HintOutline, Color.FromArgb(255, 59, 48));
+                    swFill.Value = ParseHexColor(cs.HintFill, Color.White);
+                    segToy.SetSelectedSilent(cs.Toy == "yarn" ? 0 : (cs.Toy == "mouse" ? 1 : (cs.Toy == "paper" ? 2 : 3)));
+                    segTrail.SetSelectedSilent(cs.Trail == "short" ? 0 : (cs.Trail == "long" ? 2 : 1));
                     compScale.SetValueSilent(cs.Scale);
                     ApplyPageVisibility();
                 }

@@ -234,7 +234,7 @@ namespace JadeCursor
             {
                 var cst = Companion.ReadStatus();
                 var cse = Companion.ReadSettings(Companion.ActiveId);
-                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " toy=" + cse.Toy + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
+                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " hintColor=" + cse.HintColor + " outline=" + cse.HintOutline + " fill=" + cse.HintFill + " toy=" + cse.Toy + " trail=" + cse.Trail + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
                 Environment.Exit(0);
             }
             if (args.Any(delegate(string a) { return a == "--companion-list"; }))
@@ -257,13 +257,17 @@ namespace JadeCursor
                         string k = kv.Substring(0, eq).Trim().ToLowerInvariant(), v = kv.Substring(eq + 1).Trim().ToLowerInvariant();
                         if (k == "mode" && (v == "replace" || v == "follow")) cs.Mode = v;
                         else if (k == "hint" && (v == "off" || v == "auto" || v == "always")) cs.Hint = v;
+                        else if (k == "hintcolor" && (v == "default" || v == "custom" || v == "contrast")) cs.HintColor = v;
+                        else if (k == "outline" && Companion.IsHexColor(v)) cs.HintOutline = v;
+                        else if (k == "fill" && Companion.IsHexColor(v)) cs.HintFill = v;
                         else if (k == "scale") { int sc; if (int.TryParse(v, out sc)) cs.Scale = Math.Max(50, Math.Min(200, sc)); }
-                        else if (k == "toy" && (v == "yarn" || v == "none")) cs.Toy = v;
+                        else if (k == "toy" && (v == "yarn" || v == "mouse" || v == "paper" || v == "none")) cs.Toy = v;
+                        else if (k == "trail" && (v == "short" || v == "normal" || v == "long")) cs.Trail = v;
                     }
                     Companion.SaveSettings(cid, cs);
                     IntPtr hw = FindMsgWindow();
                     if (hw != IntPtr.Zero) Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_CHG, IntPtr.Zero, IntPtr.Zero);
-                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " toy=" + cs.Toy);
+                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " hintColor=" + cs.HintColor + " outline=" + cs.HintOutline + " fill=" + cs.HintFill + " toy=" + cs.Toy + " trail=" + cs.Trail);
                     Environment.Exit(0);
                 }
             }
@@ -1253,6 +1257,7 @@ namespace JadeCursor
         public static string UiCompanionStatusLine() { return Companion.StatusLine(); }
         public static bool UiCompanionHelperAvailable() { return Companion.HelperAvailable; }
         public static void UiCompanionSetActive(string id) { Companion.SetActive(id); TrayUi.NotifyChanged(); }
+        public static void UiCompanionAfterInstall(string id) { Companion.RestartIfActive(id); TrayUi.NotifyChanged(); }
         public static void UiCompanionSetEnabled(bool on) { Companion.SetEnabled(on); TrayUi.NotifyChanged(); }
         public static void UiCompanionSaveSettings(string id, CompanionSettings s) { Companion.SaveSettings(id, s); TrayUi.NotifyChanged(); }
         public static bool UiCompanionRemove(string id) { bool ok = Companion.Remove(id); TrayUi.NotifyChanged(); return ok; }

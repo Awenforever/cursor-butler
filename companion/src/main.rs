@@ -106,6 +106,7 @@ extern "system" {
     fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
     fn DeleteObject(ho: HGDIOBJ) -> BOOL;
     fn DeleteDC(hdc: HDC) -> BOOL;
+    fn GetPixel(hdc: HDC, x: i32, y: i32) -> u32;
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -568,30 +569,157 @@ impl Raster {
     }
 }
 
-fn draw_hint_ring(buf: &mut [u8], w: i32, h: i32, cx: i32, cy: i32) {
-    // premultiplied BGRA ring: radius 6, thickness 2, amber (255,196,64)
-    let rr = 7.0f32;
-    let x0 = (cx as f32 - rr).floor() as i32; let x1 = (cx as f32 + rr).ceil() as i32;
-    let y0 = (cy as f32 - rr).floor() as i32; let y1 = (cy as f32 + rr).ceil() as i32;
-    for y in y0..=y1 {
-        if y < 0 || y >= h { continue; }
-        for x in x0..=x1 {
-            if x < 0 || x >= w { continue; }
-            let dx = x as f32 + 0.5 - cx as f32; let dy = y as f32 + 0.5 - cy as f32;
-            let d = (dx * dx + dy * dy).sqrt();
-            let cov = ((1.0 + 0.6) - (d - 6.0).abs()).clamp(0.0, 1.0);
-            if cov <= 0.0 { continue; }
-            let sa = 0.95 * cov;
-            let idx = ((y * w + x) * 4) as usize;
-            let da = buf[idx + 3] as f32 / 255.0;
-            let oa = sa + da * (1.0 - sa);
-            if oa <= 0.0 { continue; }
-            let sb = (64.0 * sa) as f32; let sg = (196.0 * sa) as f32; let sr = (255.0 * sa) as f32;
-            let nb = (sb + buf[idx] as f32 * (1.0 - sa)).min(255.0);
-            let ng = (sg + buf[idx + 1] as f32 * (1.0 - sa)).min(255.0);
-            let nr = (sr + buf[idx + 2] as f32 * (1.0 - sa)).min(255.0);
-            buf[idx] = nb as u8; buf[idx + 1] = ng as u8; buf[idx + 2] = nr as u8; buf[idx + 3] = (oa * 255.0) as u8;
+fn parse_hex(s: &str) -> Option<[u8; 3]> {
+    let t = s.trim().trim_start_matches('#');
+    if t.len() != 6 { return None; }
+    let r = u8::from_str_radix(&t[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&t[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&t[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
+fn json_str_field(json: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\"", key);
+    let p = json.find(&pat)?;
+    let rest = &json[p + pat.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    if !after.starts_with('"') { return None; }
+    let s = &after[1..];
+    let end = s.find('"')?;
+    Some(s[..end].to_string())
+}
+
+fn sample_bg(cx: i32, cy: i32) -> Option<(u8, u8, u8)> {
+    unsafe {
+        let hdc = GetDC(ptr::null_mut());
+        if hdc.is_null() { return None; }
+        let mut r = 0u64; let mut g = 0u64; let mut b = 0u64; let mut n = 0u64;
+        let rad = 15.0f32;
+        for k in 0..12 {
+            let a = k as f32 * (std::f32::consts::TAU / 12.0) + 0.26;
+            let x = cx + (rad * a.cos()).round() as i32;
+            let y = cy + (rad * a.sin()).round() as i32;
+            let c = GetPixel(hdc, x, y);
+            if c != 0xFFFFFFFF {
+                b += (c & 0xFF) as u64; g += ((c >> 8) & 0xFF) as u64; r += ((c >> 16) & 0xFF) as u64; n += 1;
+            }
         }
+        ReleaseDC(ptr::null_mut(), hdc);
+        if n == 0 { None } else { Some(((r / n) as u8, (g / n) as u8, (b / n) as u8)) }
+    }
+}
+
+// Windows-style adaptive contrast: dark bg -> white, light bg -> black ring + white core,
+// colored bg -> inverted color (+ black/white outline for edge contrast).
+fn contrast_pair(bg: (u8, u8, u8)) -> ([u8; 3], [u8; 3]) {
+    let (r, g, b) = (bg.0 as f32, bg.1 as f32, bg.2 as f32);
+    let mx = r.max(g).max(b); let mn = r.min(g).min(b);
+    let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    let sat = mx - mn;
+    if luma < 90.0 && sat < 70.0 {
+        ([255, 255, 255], [255, 255, 255])
+    } else if luma > 170.0 && sat < 70.0 {
+        ([0, 0, 0], [255, 255, 255])
+    } else {
+        let inv = [(255.0 - r) as u8, (255.0 - g) as u8, (255.0 - b) as u8];
+        let fl = 0.299 * inv[0] as f32 + 0.587 * inv[1] as f32 + 0.114 * inv[2] as f32;
+        let ol = if fl > 128.0 { [0, 0, 0] } else { [255, 255, 255] };
+        (ol, inv)
+    }
+}
+
+fn draw_hint_ring_sk(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, outline: [u8; 3], fill: [u8; 3]) {
+    let w = pm.width() as f32; let h = pm.height() as f32;
+    if cx < -16.0 || cy < -16.0 || cx > w + 16.0 || cy > h + 16.0 { return; }
+    let tr = tiny_skia::Transform::identity();
+    if let Some(halo) = tiny_skia::PathBuilder::from_circle(cx, cy, 5.8) {
+        let paint = paint_rgba(outline[0], outline[1], outline[2], 0.16);
+        let stroke = tiny_skia::Stroke { width: 5.2, ..Default::default() };
+        pm.stroke_path(&halo, &paint, &stroke, tr, None);
+    }
+    if let Some(dot) = tiny_skia::PathBuilder::from_circle(cx, cy, 5.8) {
+        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.94);
+        pm.fill_path(&dot, &fp, tiny_skia::FillRule::Winding, tr, None);
+        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
+        let ostroke = tiny_skia::Stroke { width: 2.1, ..Default::default() };
+        pm.stroke_path(&dot, &op, &ostroke, tr, None);
+    }
+}
+
+// Magic-wand hotspot for the fairy companion: the sparkle tip sits exactly on the cursor hotspot.
+fn draw_hint_wand_sk(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, outline: [u8; 3], fill: [u8; 3]) {
+    let w = pm.width() as f32; let h = pm.height() as f32;
+    if cx < -56.0 || cy < -56.0 || cx > w + 56.0 || cy > h + 56.0 { return; }
+    let tr = tiny_skia::Transform::identity();
+    for (rad, col, a) in [(14.0f32, outline, 0.14f32), (8.0f32, fill, 0.30f32)] {
+        if let Some(g) = tiny_skia::PathBuilder::from_circle(cx, cy, rad) {
+            let p = paint_rgba(col[0], col[1], col[2], a);
+            pm.fill_path(&g, &p, tiny_skia::FillRule::Winding, tr, None);
+        }
+    }
+    // rod (tip-adjacent to lower-right)
+    let x0 = cx + 6.5; let y0 = cy + 7.5; let x1 = cx + 28.0; let y1 = cy + 35.0;
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x0, y0); pb.line_to(x1, y1);
+    if let Some(rod) = pb.finish() {
+        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
+        let os = tiny_skia::Stroke { width: 4.4, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+        pm.stroke_path(&rod, &op, &os, tr, None);
+        let ip = paint_rgba(fill[0], fill[1], fill[2], 0.97);
+        let is = tiny_skia::Stroke { width: 1.9, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+        pm.stroke_path(&rod, &ip, &is, tr, None);
+    }
+    if let Some(cap) = tiny_skia::PathBuilder::from_circle(x1, y1, 2.7) {
+        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.98);
+        pm.fill_path(&cap, &fp, tiny_skia::FillRule::Winding, tr, None);
+        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
+        let os = tiny_skia::Stroke { width: 1.5, ..Default::default() };
+        pm.stroke_path(&cap, &op, &os, tr, None);
+    }
+    // tiny bow loops near 1/3 along the rod
+    let bx = x0 + (x1 - x0) * 0.34; let by = y0 + (y1 - y0) * 0.34;
+    let dx = (x1 - x0); let dy = (y1 - y0); let dl = (dx * dx + dy * dy).sqrt().max(1.0);
+    let nx = -dy / dl; let ny = dx / dl;
+    for sgn in [-1.0f32, 1.0f32] {
+        if let Some(loopp) = tiny_skia::PathBuilder::from_circle(bx + nx * 5.2 * sgn, by + ny * 5.2 * sgn, 3.4) {
+            let fp = paint_rgba(outline[0], outline[1], outline[2], 0.95);
+            pm.fill_path(&loopp, &fp, tiny_skia::FillRule::Winding, tr, None);
+        }
+    }
+    if let Some(knot) = tiny_skia::PathBuilder::from_circle(bx, by, 2.2) {
+        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.98);
+        pm.fill_path(&knot, &fp, tiny_skia::FillRule::Winding, tr, None);
+    }
+    // 4-point sparkle at the hotspot tip
+    let mut sp = tiny_skia::PathBuilder::new();
+    for i in 0..8 {
+        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 4.0;
+        let rad = if i % 2 == 0 { 9.8 } else { 2.9 };
+        let px = cx + a.cos() * rad; let py = cy + a.sin() * rad;
+        if i == 0 { sp.move_to(px, py); } else { sp.line_to(px, py); }
+    }
+    sp.close();
+    if let Some(star) = sp.finish() {
+        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.98);
+        pm.fill_path(&star, &fp, tiny_skia::FillRule::Winding, tr, None);
+        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
+        let os = tiny_skia::Stroke { width: 1.6, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+        pm.stroke_path(&star, &op, &os, tr, None);
+    }
+    // small companion sparkle
+    let mut sp2 = tiny_skia::PathBuilder::new();
+    let (sx, sy) = (cx - 11.0, cy - 9.0);
+    for i in 0..8 {
+        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 4.0;
+        let rad = if i % 2 == 0 { 4.2 } else { 1.3 };
+        let px = sx + a.cos() * rad; let py = sy + a.sin() * rad;
+        if i == 0 { sp2.move_to(px, py); } else { sp2.line_to(px, py); }
+    }
+    sp2.close();
+    if let Some(star) = sp2.finish() {
+        let fp = paint_rgba(outline[0], outline[1], outline[2], 0.85);
+        pm.fill_path(&star, &fp, tiny_skia::FillRule::Winding, tr, None);
     }
 }
 
@@ -637,9 +765,9 @@ fn mem_info() -> (f64, f64) {
 
 // ================= Settings =================
 #[derive(Clone)]
-struct Settings { mode: String, scale_pct: i32, hint: String, toy: String }
+struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_color: String, hint_outline: String, hint_fill: String, trail: String }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string(), toy: "yarn".to_string() } }
+    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string() } }
 }
 fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     let sub = format!("Software\\JadeCursor\\Companion\\Settings\\{}", reg_id);
@@ -656,7 +784,17 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     }
     if let Some(t) = reg_str(&sub, "Prop_toy") {
         let t = t.trim().to_lowercase();
-        if t == "yarn" || t == "none" { s.toy = t; any = true; }
+        if t == "yarn" || t == "mouse" || t == "paper" || t == "none" { s.toy = t; any = true; }
+    }
+    if let Some(hc) = reg_str(&sub, "HintColor") {
+        let hc = hc.trim().to_lowercase();
+        if hc == "default" || hc == "custom" || hc == "contrast" { s.hint_color = hc; any = true; }
+    }
+    if let Some(ho) = reg_str(&sub, "HintOutline") { if parse_hex(&ho).is_some() { s.hint_outline = ho.trim().to_string(); any = true; } }
+    if let Some(hf) = reg_str(&sub, "HintFill") { if parse_hex(&hf).is_some() { s.hint_fill = hf.trim().to_string(); any = true; } }
+    if let Some(tr) = reg_str(&sub, "Prop_trail") {
+        let tr = tr.trim().to_lowercase();
+        if tr == "short" || tr == "normal" || tr == "long" { s.trail = tr; any = true; }
     }
     if any { Some(s) } else { None }
 }
@@ -678,10 +816,16 @@ fn main() {
     let mut cli_scale: Option<i32> = None;
     let mut cli_hint: Option<String> = None;
     let mut cli_toy: Option<String> = None;
+    let mut cli_hint_color: Option<String> = None;
+    let mut cli_outline: Option<String> = None;
+    let mut cli_fill: Option<String> = None;
+    let mut cli_trail: Option<String> = None;
+    let mut cli_comp_dir: Option<String> = None;
     let mut start_x: Option<i32> = None;
     let mut start_y: Option<i32> = None;
     let mut restore_only = false;
     let mut dump_dir: Option<PathBuf> = None;
+    let mut autocast_ms: u64 = 0;
     let args: Vec<String> = env::args().collect();
     let mut i = 1;
     while i < args.len() {
@@ -691,6 +835,11 @@ fn main() {
             "--scale" if i + 1 < args.len() => { cli_scale = args[i + 1].parse::<i32>().ok().map(|v| v.clamp(50, 200)); i += 1; }
             "--hint" if i + 1 < args.len() => { cli_hint = Some(args[i + 1].to_lowercase()); i += 1; }
             "--toy" if i + 1 < args.len() => { cli_toy = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--hintcolor" if i + 1 < args.len() => { cli_hint_color = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--outline" if i + 1 < args.len() => { cli_outline = Some(args[i + 1].clone()); i += 1; }
+            "--fill" if i + 1 < args.len() => { cli_fill = Some(args[i + 1].clone()); i += 1; }
+            "--trail" if i + 1 < args.len() => { cli_trail = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--comp-dir" if i + 1 < args.len() => { cli_comp_dir = Some(args[i + 1].clone()); i += 1; }
             "--reg-id" if i + 1 < args.len() => { reg_id = args[i + 1].clone(); i += 1; }
             "--status" if i + 1 < args.len() => { status_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
             "--log" if i + 1 < args.len() => { log_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
@@ -701,6 +850,7 @@ fn main() {
             "--watch-reg" => { watch_reg = true; }
             "--restore" => { restore_only = true; }
             "--dump" if i + 1 < args.len() => { dump_dir = Some(PathBuf::from(&args[i + 1])); i += 1; }
+            "--autocast" if i + 1 < args.len() => { autocast_ms = args[i + 1].parse().unwrap_or(0); i += 1; }
             _ => {}
         }
         i += 1;
@@ -721,15 +871,20 @@ fn main() {
     if let Some(ref m) = cli_mode { if m == "replace" || m == "follow" { settings.mode = m.clone(); } }
     if let Some(sc) = cli_scale { settings.scale_pct = sc; }
     if let Some(ref h) = cli_hint { if h == "off" || h == "auto" || h == "always" { settings.hint = h.clone(); } }
-    if let Some(ref t) = cli_toy { if t == "yarn" || t == "none" { settings.toy = t.clone(); } }
+    if let Some(ref t) = cli_toy { if t == "yarn" || t == "mouse" || t == "paper" || t == "none" { settings.toy = t.clone(); } }
+    if let Some(ref hc) = cli_hint_color { if hc == "default" || hc == "custom" || hc == "contrast" { settings.hint_color = hc.clone(); } }
+    if let Some(ref ho) = cli_outline { if parse_hex(ho).is_some() { settings.hint_outline = ho.trim().to_string(); } }
+    if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
+    if let Some(ref tr) = cli_trail { if tr == "short" || tr == "normal" || tr == "long" { settings.trail = tr.clone(); } }
 
     let screen_w = unsafe { GetSystemMetrics(0) }.max(640);
     let screen_h = unsafe { GetSystemMetrics(1) }.max(480);
     let dpi = unsafe { GetDpiForSystem() } as f64;
     let dpi_scale = dpi / 96.0;
 
+    let win_units = if reg_id.eq_ignore_ascii_case("cat-cursor") { 300.0 } else { 340.0 };
     let eff_scale = |pct: i32| -> f64 { 1.15 * dpi_scale * (pct as f64) / 100.0 };
-    let win_size = |pct: i32| -> i32 { ((300.0 * eff_scale(pct)).round() as i32).clamp(240, 900) };
+    let win_size = |pct: i32| -> i32 { ((win_units * eff_scale(pct)).round() as i32).clamp(240, 900) };
     let mut cur_scale = eff_scale(settings.scale_pct);
     let mut win_w = win_size(settings.scale_pct);
     let mut win_h = win_w;
@@ -767,9 +922,31 @@ fn main() {
     }
 
     let t_v8 = Instant::now();
-    let src = format!("{}\n;\n{}", include_str!("../js/engine.js"), include_str!("../js/runtime.js"));
+    let builtin_cat = reg_id.eq_ignore_ascii_case("cat-cursor");
+    let comp_key = format!("Software\\JadeCursor\\Companions\\{}", reg_id);
+    let (src, src_kind, hint_style) = if builtin_cat {
+        let hs = reg_str(&comp_key, "HintStyle").unwrap_or_else(|| "ring".to_string());
+        (format!("{}\n;\n{}", include_str!("../js/engine.js"), include_str!("../js/runtime.js")), "builtin-cat".to_string(), hs)
+    } else {
+        let root = cli_comp_dir.clone().or_else(|| reg_str(&comp_key, "Root")).unwrap_or_default();
+        let manifest = fs::read_to_string(PathBuf::from(&root).join("companion.json")).unwrap_or_default();
+        let main_name = reg_str(&comp_key, "Main").filter(|s| !s.trim().is_empty())
+            .or_else(|| json_str_field(&manifest, "main"))
+            .unwrap_or_else(|| "companion.js".to_string());
+        let hs = reg_str(&comp_key, "HintStyle").filter(|s| !s.trim().is_empty())
+            .or_else(|| json_str_field(&manifest, "hint"))
+            .unwrap_or_else(|| "ring".to_string());
+        let p = PathBuf::from(&root).join(&main_name);
+        match fs::read_to_string(&p) {
+            Ok(v) => (v, format!("external:{}", p.display()), hs),
+            Err(e) => { log.log(&format!("companion js read failed: {} ({})", p.display(), e)); std::process::exit(5); }
+        }
+    };
     let source = v8::String::new(scope, &src).unwrap();
-    let script = v8::Script::compile(scope, source, None).unwrap();
+    let script = match v8::Script::compile(scope, source, None) {
+        Some(v) => v,
+        None => { log.log("engine compile failed"); std::process::exit(4); }
+    };
     if script.run(scope).is_none() {
         log.log("engine eval failed");
         std::process::exit(5);
@@ -787,6 +964,7 @@ fn main() {
     let fn_settoy = get_fn!(scope, rt_obj, "setToy");
     let fn_pdown = get_fn!(scope, rt_obj, "pointerDown");
     let fn_pup = get_fn!(scope, rt_obj, "pointerUp");
+    let fn_setopt = get_fn!(scope, rt_obj, "setSetting");
     let s_left: v8::Local<v8::Value> = v8::String::new(scope, "left").unwrap().into();
     let s_right: v8::Local<v8::Value> = v8::String::new(scope, "right").unwrap().into();
 
@@ -809,8 +987,11 @@ fn main() {
     {
         let toy_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.toy).unwrap().into();
         let _ = call_fn!(scope, fn_settoy, recv_val, toy_v);
+        let k_v: v8::Local<v8::Value> = v8::String::new(scope, "trail").unwrap().into();
+        let v_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.trail).unwrap().into();
+        let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
     }
-    log.log(&format!("v8 ready initMs={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={} toy={}", t_v8.elapsed().as_millis(), src.len(), win_w, win_h, cur_scale, f_cap, settings.toy));
+    log.log(&format!("v8 ready initMs={} kind={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={} toy={} hintStyle={} trail={}", t_v8.elapsed().as_millis(), src_kind, src.len(), win_w, win_h, cur_scale, f_cap, settings.toy, hint_style, settings.trail));
 
     // ---- window ----
     let hwnd = unsafe {
@@ -891,6 +1072,10 @@ fn main() {
     let t_start = Instant::now();
     let mut reg_fail_logged = false;
     let mut sleep_skip = false;
+    let mut autocast_done = false;
+    let mut hint_out_cache: ([u8; 3], [u8; 3]) = ([255, 255, 255], [255, 59, 48]);
+    let mut hint_bg_at = Instant::now() - Duration::from_secs(5);
+    let mut hint_bg_pos: (i32, i32) = (-99999, -99999);
 
     while !quit {
         // pump messages
@@ -924,6 +1109,10 @@ fn main() {
                 if cli_scale.is_none() && rs.scale_pct != settings.scale_pct { settings.scale_pct = rs.scale_pct; changed = true; }
                 if cli_hint.is_none() && rs.hint != settings.hint { settings.hint = rs.hint; changed = true; }
                 if cli_toy.is_none() && rs.toy != settings.toy { settings.toy = rs.toy; changed = true; }
+                if cli_hint_color.is_none() && rs.hint_color != settings.hint_color { settings.hint_color = rs.hint_color; changed = true; }
+                if cli_outline.is_none() && rs.hint_outline != settings.hint_outline { settings.hint_outline = rs.hint_outline; changed = true; }
+                if cli_fill.is_none() && rs.hint_fill != settings.hint_fill { settings.hint_fill = rs.hint_fill; changed = true; }
+                if cli_trail.is_none() && rs.trail != settings.trail { settings.trail = rs.trail; changed = true; }
                 if changed {
                     let ns = eff_scale(settings.scale_pct); let ws = win_size(settings.scale_pct);
                     if ws != win_w {
@@ -939,8 +1128,11 @@ fn main() {
                     {
                         let toy_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.toy).unwrap().into();
                         let _ = call_fn!(scope, fn_settoy, recv_val, toy_v);
+                        let k_v: v8::Local<v8::Value> = v8::String::new(scope, "trail").unwrap().into();
+                        let v_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.trail).unwrap().into();
+                        let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
                     }
-                    log.log(&format!("settings applied mode={} scale={}% hint={} toy={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, settings.toy, cur_scale, win_w));
+                    log.log(&format!("settings applied mode={} scale={}% hint={} toy={} hintColor={} trail={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, settings.toy, settings.hint_color, settings.trail, cur_scale, win_w));
                 }
             }
         }
@@ -1061,6 +1253,10 @@ fn main() {
             }
         }
         // drag detection (cat stretch drag; skipped while dragging the yarn toy)
+        if autocast_ms > 0 && !autocast_done && t_start.elapsed().as_millis() as u64 >= autocast_ms {
+            autocast_done = true;
+            let _ = call_fn!(scope, fn_press, recv_val, s_left, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
+        }
         if left_down && !dragging && !left_is_toy {
             let dx = (cur_x - down_x) as f64; let dy = (cur_y - down_y) as f64;
             if dx * dx + dy * dy > 36.0 {
@@ -1094,10 +1290,31 @@ fn main() {
             let ops: &[f32] = unsafe { std::slice::from_raw_parts(f_ptr, n_ops) };
             raster.rasterize(ops);
             let hint_on = match settings.hint.as_str() { "always" => true, "auto" => settings.mode == "replace", _ => false };
-            let bgra = raster.to_bgra();
             if hint_on && has_cursor {
-                draw_hint_ring(bgra, tick_w, tick_h, cur_x - ox, cur_y - oy);
+                let hx = cur_x - ox; let hy = cur_y - oy;
+                let (h_out, h_fill) = match settings.hint_color.as_str() {
+                    "custom" => (
+                        parse_hex(&settings.hint_outline).unwrap_or([255, 59, 48]),
+                        parse_hex(&settings.hint_fill).unwrap_or([255, 255, 255]),
+                    ),
+                    "contrast" => {
+                        let moved = (cur_x - hint_bg_pos.0).abs() > 3 || (cur_y - hint_bg_pos.1).abs() > 3;
+                        if moved || hint_bg_at.elapsed() >= Duration::from_millis(150) {
+                            hint_bg_at = Instant::now(); hint_bg_pos = (cur_x, cur_y);
+                            let bg = sample_bg(cur_x, cur_y).unwrap_or((0, 0, 0));
+                            hint_out_cache = contrast_pair(bg);
+                        }
+                        hint_out_cache
+                    }
+                    _ => ([255, 59, 48], [255, 255, 255]),
+                };
+                if hint_style == "wand" {
+                    draw_hint_wand_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
+                } else {
+                    draw_hint_ring_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
+                }
             }
+            let bgra = raster.to_bgra();
             unsafe {
                 if !dib.bits.is_null() && bgra.len() == (tick_w as usize) * (tick_h as usize) * 4 {
                     ptr::copy_nonoverlapping(bgra.as_ptr(), dib.bits, bgra.len());
@@ -1114,7 +1331,7 @@ fn main() {
             // yarn ball overlay (second layered window)
             if parts.len() >= 12 && !ball_hwnd.is_null() {
                 let tf: Vec<&str> = parts[11].split(',').collect();
-                if tf.len() >= 7 && tf[0] == "yarn" {
+                if tf.len() >= 7 && (tf[0] == "toy" || tf[0] == "yarn") {
                     let tbx: i32 = tf[1].parse().unwrap_or(0);
                     let tby: i32 = tf[2].parse().unwrap_or(0);
                     let tbw: i32 = tf[3].parse().unwrap_or(0);
