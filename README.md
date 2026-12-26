@@ -1,9 +1,9 @@
 # 光标管家 · Cursor Butler
 
-Windows 11 鼠标光标主题管理器（v4.6.0）· C# / .NET Framework 4.8 · `csc.exe` 直编、零第三方依赖 · 液态玻璃自绘 UI
+Windows 11 鼠标光标主题管理器（v4.6.1）· C# / .NET Framework 4.8 · `csc.exe` 直编、零第三方依赖 · 液态玻璃自绘 UI
 
 - **JadeCursorTray.exe**（光标管家 · 托盘 + 主窗口）：多主题管理 / 一键切换 / 15 档大小 / 自动守护 / **自升级** / **主题库** / **光标替身**
-- **JadeCursorCompanion.exe**（光标替身引擎，v4.6.0）：Rust 单文件，内嵌 V8 + tiny-skia，直接运行「猫光标」原版 JS 动画/物理引擎（100% 原版交互逻辑）；单进程、约 40–45 MB 内存、启动 ~0.15 s、约 63 fps；负责透明叠层渲染、鼠标钩子、17 槽光标隐藏与恢复、锁屏/全屏挂起、托盘退出自恢复
+- **JadeCursorCompanion.exe**（光标替身引擎，v4.6.1）：Rust 单文件，内嵌 V8 + tiny-skia，直接运行「猫光标」原版 JS 动画/物理引擎（100% 原版交互逻辑）+ 原版毛线球玩具；单进程、约 40–45 MB 内存、启动 ~0.15 s、约 63 fps；负责透明叠层渲染、鼠标钩子、17 槽光标隐藏与恢复、锁屏/全屏挂起、托盘退出自恢复
 - **JadeCursorSetup.exe**（通用安装向导）：读取主题包里的 `theme.json`，安装 / 更新 / 卸载任意主题包，可与已装主题共存；装完自动建桌面 + 开始菜单快捷方式「光标管家」
 
 > 名称：产品名「光标管家」，英文名 **Cursor Butler**（仓库 `cursor-butler`）。exe 文件名与注册表键仍沿用 `JadeCursor*` / `HKCU\Software\JadeCursor`，以兼容历史安装。
@@ -19,11 +19,12 @@ Windows 11 鼠标光标主题管理器（v4.6.0）· C# / .NET Framework 4.8 · 
 - **统一玻璃弹窗 + 文案精简（v4.5.0）**：全部系统弹窗换为 `GlassDialog`；UI 去掉冗长解释文案。
 - **热载与显式操作（v4.4.0）**：主题库 / 方案卡片上每个主题有明确按钮（安装 / 更新 / 应用 / 移除），全部热操作不重启管家；「更新」不再切换当前方案；点卡片其余区域打开「主题详情 · 全形态预览」（17 形态实拍）。
 - **Win11 光标回归兜底 + 主题手形（v4.3.0）**：`SystemParametersInfo(SPI_SETCURSORSIZE)` 被 Windows 11 回归吞掉时（KB5120998 起），实时校验系统光标槽位并自动用 `SetSystemCursor` 按目标尺寸重载全部 17 角色（守护每秒巡检、自动恢复）；界面手形光标改为 `LoadCursor(IDC_HAND)` 跟随当前光标方案。
-- **光标替身（v4.6.0）**：主窗口标题行新增「鼠标主题 | 光标替身」分段标签。替身页：替身列表（内置「猫光标」+ 已装替身，单一生效，开关即切换）+ 精细设置（运行模式 替换光标/跟随光标、大小 50–200%、热点提示 关/自动/常开）+ 状态行（运行中/状态/帧率/内存）。替身生效时：守护与 `--self-check` 自动让位（`holdsCursor` 协作，不再把隐藏光标改回主题光标）；关闭/切换 → 替身自动恢复 17 槽主题光标；托盘被杀 → 替身自动恢复光标并退出；锁屏/安全桌面/全屏前台 → 自动挂起并恢复光标，回桌面自动恢复。快捷面板新增「光标替身」开关；主题库顶部新增「鼠标主题 | 光标替身」分区（读取 `cursor-themes/companions.json` 三路并发）。
+- **光标替身（v4.6.0）**：主窗口标题行新增「鼠标主题 | 光标替身」分段标签。替身页：替身列表（内置「猫光标」+ 已装替身，单一生效，开关即切换）+ 精细设置（运行模式 替换光标/跟随光标、大小 50–200%、热点提示 关/自动/常开、玩具 毛线球/无）+ 状态行（运行中/状态/帧率/内存）。替身生效时：守护与 `--self-check` 自动让位（`holdsCursor` 协作，不再把隐藏光标改回主题光标）；关闭/切换 → 替身自动恢复 17 槽主题光标；托盘被杀 → 替身自动恢复光标并退出；锁屏/安全桌面/全屏前台 → 自动挂起并恢复光标，回桌面自动恢复。快捷面板新增「光标替身」开关；主题库顶部新增「鼠标主题 | 光标替身」分区（读取 `cursor-themes/companions.json` 三路并发）。
+- **毛线球玩具（v4.6.1）**：原版站点灵魂玩法完整移植——桌面上的毛线球可用左键拍击（猫爪）推走、猫走动会带球、按住/拖动可从猫爪里抓走并甩抛、球在猫前/猫后自动切换遮挡层级；主窗「玩具」行可切换 毛线球 / 无（热生效，默认毛线球）。
 - **迷你原版运行时**：`JadeCursorCompanion.exe` 把原版 cat-cursor 的 138 KB 引擎（CatRig 2.5D 骨架绘制 / CatClips / CatController 弹簧物理与动画混合）从浏览器里拆出来，用 Rust 内嵌 V8 执行、tiny-skia 光栅化（与原版浏览器逐帧对比平均绝对差 0.26/255），交互完全由原版控制器驱动：移动追逐、左键/右键拍击、滚轮翻滚、双击喵叫、按住拖动（grab/drop）、快速摇晃（转圈/晕倒）、静止坐下→睡觉。
 - **自升级（v4.0.0）**：启动 ~6s 后自动检查（之后每 24h）+ 主窗口「检查更新」按钮。读 [`latest.json`](https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json)（Release 资产，主通道；raw 兜底；**v4.2.0 起并发 NAS tailnet 镜像**）（`version / notes / setup_url / setup_sha256 / tray_url / tray_sha256`）→ 有新版本弹窗询问 → 一键升级：下载新 exe（sha256 校验）→ `JadeCursorSetup.exe --selfupdate --quiet`（等托盘退出 → 备份旧 exe 为 `.bak` → 替换 → 重启托盘；顺带补齐桌面/开始菜单快捷方式）。
 - **主题库（v4.0.0）**：主窗口「主题库」按钮（或快捷面板「主题库…」）→ 读取 [cursor-themes](https://github.com/Awenforever/cursor-themes) 的 [`themes.json`](https://github.com/Awenforever/cursor-themes/releases/download/library/themes.json)（**v4.2.0 起三路并发：GitHub Release / raw / NAS tailnet 镜像 `http://ugreen-nas.taila121a7.ts.net:18082/cursor-themes/themes.json`，先成功者胜**）→ 列表（名称 / 版本 / 大小 / 已装状态）→ 一键「安装 / 更新」：下载 zip → sha256 校验 → 解压 → 运行包内 `JadeCursorSetup.exe --install --size <当前档> --quiet`。
-- 命令行：`--tray [--apply]`、`--window`、`--flyout`、`--set <32…256>`、`--theme <slug|方案名>`、`--remove <slug|方案名>`、`--check-update`、`--theme-list`、`--theme-install <id|name>`、`--companion-on`、`--companion-off`、`--companion-status`、`--companion-list`、`--companion-setting mode=replace|follow,scale=50..200,hint=off|auto|always`。
+- 命令行：`--tray [--apply]`、`--window`、`--flyout`、`--set <32…256>`、`--theme <slug|方案名>`、`--remove <slug|方案名>`、`--check-update`、`--theme-list`、`--theme-install <id|name>`、`--companion-on`、`--companion-off`、`--companion-status`、`--companion-list`、`--companion-setting mode=replace|follow,scale=50..200,hint=off|auto|always,toy=yarn|none`。
 
 **通用安装向导（Setup）**
 - 读取所运行主题包里的 `theme.json`（`name / slug / schemeName / version / installRootName / roles`）安装任意主题；全局「原始备份」`%LOCALAPPDATA%\JadeCursor\backup-original.json`；单一卸载登记；`SHA256SUMS.txt` 完整性校验（先校验再安装）。
@@ -44,7 +45,7 @@ cursor-butler/
 │  ├─ JadeCursorSetup.cs  通用安装向导（含 --selfupdate）
 │  ├─ cursor.ico / jade-bunny-icon-src.png / make_icon.py
 │  └─ build.ps1
-├─ companion/            光标替身引擎（Rust：src/main.rs + js/engine.js 原版 138 KB 引擎 + js/runtime.js Canvas2D shim）
+├─ companion/            光标替身引擎（Rust：src/main.rs + js/engine.js 原版 138 KB 引擎 + js/runtime.js Canvas2D shim + 毛线球玩具 oA）
 ├─ latest.json            自升级清单（version / notes / 三个 exe 的 url + sha256；companion_url/companion_sha256 可选）
 ├─ CHANGELOG.md
 └─ LICENSE (MIT)

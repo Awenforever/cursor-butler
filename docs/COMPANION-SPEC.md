@@ -1,6 +1,7 @@
-# 光标替身协议（Companion Spec v0.2 · 2026-12-26 定稿）
+# 光标替身协议（Companion Spec v0.3 · 2026-12-26 增补）
 
-> 架构决策（G1 拍板）：采用「迷你原版运行时」——Rust helper 内嵌 V8 + tiny-skia 运行原版 cat-cursor 引擎（100% 原版交互逻辑），放弃 WebView2 与精灵图集方案。本文档是 v4.6.0 实现所遵循的协议。
+> v0.3（v4.6.1）：移植原版站点「毛线球」玩具（oA 物理球、第二叠层窗口、`Prop_toy` 设置、Canvas2D `ellipse/clip` 与 opcode 9/10/11、12 段 header）。
+> 架构决策（G1 拍板）：采用「迷你原版运行时」——Rust helper 内嵌 V8 + tiny-skia 运行原版 cat-cursor 引擎（100% 原版交互逻辑），放弃 WebView2 与精灵图集方案。本文档是 v4.6.0/v4.6.1 实现所遵循的协议。
 
 ## 1. 总体架构
 
@@ -8,7 +9,7 @@
 ┌───────────────────── Cursor Butler (JadeCursorTray.exe, C#) ─────────────────────┐
 │ MainForm: [鼠标主题 | 光标替身]    Flyout: 光标替身开关                             │
 │  ├ 替身列表（CompanionList：内置「猫光标」+ 已装替身；单一生效，开关即切换）          │
-│  ├ 精细设置：运行模式(替换光标|跟随光标) / 大小(50–200%) / 热点提示(关|自动|常开)     │
+│  ├ 精细设置：运行模式(替换光标|跟随光标) / 大小(50–200%) / 热点提示(关|自动|常开) / 玩具(毛线球|无)│
 │  ├ ThemeStoreForm: [鼠标主题 | 光标替身]（companions.json 三路并发）                 │
 │  └ CompanionService（JadeCursorCompanion.cs）                                      │
 │      ├ 配置：HKCU\Software\JadeCursor\Companion                                    │
@@ -23,8 +24,9 @@
 ┌────────────── JadeCursorCompanion.exe (Rust 单文件, 45 MB, 零运行时依赖) ───────────┐
 │ V8 158 (JS 2.5–3.9 ms/帧)                                                           │
 │  ├ js/engine.js  原版 cat-cursor 138 KB 引擎块（CatPose/CatRig/CatClips/CatController）│
-│  └ js/runtime.js Canvas2D shim（15 方法 + 6 属性）→ 预分配 Float32Array 命令流      │
-│ tiny-skia 光栅器（fill/stroke/变换/全局 alpha；与原版浏览器逐帧平均绝对差 0.26/255）│
+│  ├ js/runtime.js Canvas2D shim（18 方法 + 6 属性 + clip mask）→ 预分配 Float32Array 命令流 │
+│  ├ 毛线球玩具（v4.6.1）：原版站点 oA 物理球移植，第二叠层窗口 JadeCursorCompanionBall      │
+│  └ tiny-skia 光栅器（fill/stroke/变换/全局 alpha/clip mask；与原版浏览器逐帧平均绝对差 0.26/255）│
 │ 透明叠层 WS_EX_LAYERED|TRANSPARENT|TOOLWINDOW|NOACTIVATE|TOPMOST + UpdateLayeredWindow│
 │ 输入：WH_MOUSE_LL（左键/右键/滚轮/横滚）+ 60 Hz GetCursorPos 轮询 → 原版控制器方法  │
 │ 系统：17 槽光标隐藏/恢复（HKCU 方案 + DPI 桶）、安全桌面/锁屏(LockApp/LogonUI+WTS)  │
@@ -45,9 +47,26 @@
   - 滚轮 → `ctrl.scroll(0, delta, t)`；横滚 → `ctrl.scroll(delta, 0, t)`
   - 每帧（~60 Hz，dt ∈ [1/240, 1/20] s）→ `ctrl.update(dt)` → `CatRig.draw(ctx, fr.pose, {x: fr.x−ox, y: fr.y−oy, scale: fr.scale, view:[0,0,W,H]})`
   - 摇晃（purr360/spinFall）、双击等由原版控制器内部检测（`pointerMove` 历史）；`meow` 可通过 `ctrl.meow()` 扩展。
-- **Canvas2D 子集**（全 13 动作×8 方向实测仅此）：`save restore translate scale rotate transform beginPath closePath moveTo lineTo quadraticCurveTo bezierCurveTo arc fill stroke getTransform`；属性 `fillStyle strokeStyle lineWidth lineCap lineJoin globalAlpha`；颜色 `#hex`/`rgb()`/`rgba()`/基础命名色。
-- **命令流（零分配）**：`Float32Array(131072)`；opcode：`1=M x y, 2=L x y, 3=Q cx cy x y, 4=C 6 值, 5=Z, 6=B, 7=F r g b a rule, 8=K r g b a width cap join`；`next(dt, draw)` 返回 `state|x|y|scale|hsx|hsy|ox|oy|W|H|n`（draw=false 时返回 `skip`，仅调用 update 不重绘——sleep 状态隔帧重绘降 CPU）。
+- **Canvas2D 子集**：`save restore translate scale rotate transform beginPath closePath moveTo lineTo quadraticCurveTo bezierCurveTo arc ellipse fill stroke clip getTransform`；属性 `fillStyle strokeStyle lineWidth lineCap lineJoin globalAlpha`；颜色 `#hex`/`rgb()`/`rgba()`/基础命名色。`ellipse`/`clip`/`save`/`restore` 为 v4.6.1 毛线球绘制新增（猫本体不依赖）。
+- **命令流（零分配）**：猫 `Float32Array(131072)`、毛线球 `Float32Array(32768)`；opcode：`1=M x y, 2=L x y, 3=Q cx cy x y, 4=C 6 值, 5=Z, 6=B, 9=clip(rule), 7=F r g b a rule, 8=K r g b a width cap join, 10=save, 11=restore`（clip 激活时填充/描边先画到 scratch 再按 mask 合成）。
+- **帧 header（v4.6.1，12 段）**：`next(dt, draw)` 返回
+  `state|x|y|scale|hsx|hsy|ox|oy|W|H|nCat|toyFields`；
+  `toyFields` = `yarn,bx,by,bw,bh,inFront,nBall` 或 `none,0,0,0,0,0,0`（`bx/by/bw/bh` 为球叠层窗口矩形，`inFront` 决定球窗口相对猫窗口的 z-order，`nBall` 为球命令流浮点数个数）。
+  `draw===false` 时仅执行 `ctrl.update(dt)`（并推进未抓取球的物理），返回 `skip`，不产出任何绘制命令（sleep 隔帧降 CPU 用）。
 - **提示环**：`HotspotHint`（off | auto=replace 模式显示 | always）在指针屏幕位置绘制琥珀色圆环（r=6, 2px, α=0.95）。
+
+### 2.1 毛线球玩具（v4.6.1）
+
+- **来源**：原版站点 Play 页的毛线球物理（`oA`）逐行移植到 `runtime.js`，非引擎块内容。常量 `VA = sin(CatRig.ELEVATION)=0.37460659`、`COZ = cos(ELEVATION)=0.92718385`；球态 `{x,z,y,vx,vz,vy,r,tail[15],m[9]}`。
+- **世界与边界**：`oA.bounds(0, WW, 0, WH, worldScale, reset)`，初始 `x=0.74W, z=0.78H/VA`，`r=17×scale`（100% 时 ≈24.4 px）；`resize` 时按 `reset=false` 重算边界；球窗口边长 `ballWin = ceil(r×6.5+40)`（100% 时 199 px，窗口 `JadeCursorCompanionBall`，同一窗口类，独立 layared 窗口 + 独立 `UpdateLayeredWindow`）。
+- **物理**：`oA.step(dt, held)`（摩擦、边界反弹、重力、尾部约束）、`oA.carry(x,z,dt)`（被拖动时跟随猫 grip）、`oA.center()`、`oA.draw(ctx)`（ellipse/arc/quadratic/lineTo/clip）。
+- **交互**（左键按下/抬起由 helper 路由到 `__rt.pointerDown/pointerUp`，命中返回 `'toy'`，则不进入抓猫拉伸检测）：
+  - **拍击推球**：原版控制器 `hit` 事件 → `toyHit`（按屏幕空间距离 `dpx ≤ r+26×scale` 命中；球受推力 `(760+160×scale)`，both 方向 ×1.4；点击球附近未拖动 → `ctrl.press('left')`）。
+  - **身体带球**：`toyDribble(dt)`（猫移动碰到球时推球）。
+  - **抓取拖动**：指针命中（球心 `r+14` / 移动球 `r+130` / 尾部 ≤12）→ 按住 220 ms 或移动 >4 px 触发 `ctrl.grab({height:r×1.45/scale, dy:r×COZ})`；拖动中按 grip 用 `oA.carry` 硬跟 + 0.3 s 过渡；松手 `ctrl.drop()` 并按速度限幅（<60 清零、>1100 缩放）抛球。
+  - **前后层级**：`inFront = !held && (ball.z×VA > cat.y)`；helper 用 `SetWindowPos` 在球窗口置顶/置底间切换。
+- **开关**：设置 `Prop_toy = yarn|none`（默认 `yarn`，见 §3）。`yarn→none`：立即 `ShowWindow(ball,0)` 隐藏球窗口；`none→yarn`：`oA.bounds(..., true)` 重置球位并重新显示。启动即 `toy=none` 时球窗口创建后保持隐藏（不得预览/显示）。挂起（锁屏/全屏/安全桌面）时球窗口与猫窗口一同隐藏，恢复后按需重新显示。
+- **调试**：helper CLI 新增 `--toy yarn|none`（覆盖注册表）、`--dump <dir>`（退出前输出 `cat.bgra/cat.txt` 与 `ball.bgra/ball.txt` 原始帧，用于离线转 PNG 验证渲染）。
 
 ## 3. 配置与状态
 
@@ -59,9 +78,11 @@ HKCU\Software\JadeCursor\Companion
     Mode        REG_SZ    replace|follow   （默认 replace）
     Scale       REG_DWORD 50..200          （默认 100）
     HotspotHint REG_SZ    off|auto|always  （默认 auto）
+    Prop_toy    REG_SZ    yarn|none        （默认 yarn；v4.6.1 毛线球玩具）
   Companions\<id>  Name, Version, Summary, Engine, Root, Builtin(0|1)
 ```
-- helper 每 500 ms 轮询 `Settings\<id>` 热生效（Mode 切换立即隐藏/恢复光标；Scale 重建画布与叠层尺寸）。
+- helper 每 500 ms 轮询 `Settings\<id>` 热生效（Mode 切换立即隐藏/恢复光标；Scale 重建画布与叠层尺寸；Toy 切换立即隐藏/显示并重置球）。
+- CLI：`JadeCursorTray.exe --companion-setting <id> mode=..,scale=..,hint=..,toy=..`；`--companion-status` 输出含 `toy=..`。
 - helper 轮询 `Enabled`/`Active`：`Enabled=0` 或 `Active` 变为其他 id → 优雅退出（恢复光标）。CLI 也可从会话外安全关闭。
 - 状态文件 `%LOCALAPPDATA%\JadeCursor\companion-status.txt`（400 ms 刷新；挂起时也写入）：
   `pid, mode, scale, hint, holdsCursor, suspended, state, frames, fps, uptimeMs, ox, oy, wsMB`。
@@ -86,6 +107,6 @@ HKCU\Software\JadeCursor\Companion
 
 ## 6. 已知边界与版权
 
-- 原版控制器不含「道具槽 / 方向 / 距离 / 键盘交互」；原版站点的毛线球玩具属于站点代码（不在 138 KB 引擎块内），如需可后续移植并扩展 controller 契约。
+- v4.6.1 已移植原版站点的毛线球玩具（`oA`）并纳入 `Prop_toy` 设置与主窗「玩具」行；音效（喵叫 mp3）仍未接入；原版控制器仍不含「道具槽 / 方向 / 距离 / 键盘交互」设置（这些是早期精灵方案的概念，未采用）。
 - `engine.js` 为 cat-cursor（@bitan_builds）原版代码；**仅个人使用**，公开发布需授权或替换自绘引擎（G3 门禁）。
 - 多显示器混合 DPI、UWP 全屏为尽力项（valentines 单屏未覆盖）。

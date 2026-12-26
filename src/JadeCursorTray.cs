@@ -234,7 +234,7 @@ namespace JadeCursor
             {
                 var cst = Companion.ReadStatus();
                 var cse = Companion.ReadSettings(Companion.ActiveId);
-                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
+                CliLogLine("companion enabled=" + (Companion.Enabled ? 1 : 0) + " active=" + Companion.ActiveId + " helper=" + (Companion.HelperAvailable ? 1 : 0) + " running=" + (cst.Running ? 1 : 0) + " holdsCursor=" + (Companion.HoldsCursor ? 1 : 0) + " mode=" + cse.Mode + " scale=" + cse.Scale + " hint=" + cse.Hint + " toy=" + cse.Toy + " state=" + cst.State + " fps=" + cst.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " wsMB=" + cst.WsMB.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " suspended=" + (cst.Suspended ? 1 : 0));
                 Environment.Exit(0);
             }
             if (args.Any(delegate(string a) { return a == "--companion-list"; }))
@@ -258,11 +258,12 @@ namespace JadeCursor
                         if (k == "mode" && (v == "replace" || v == "follow")) cs.Mode = v;
                         else if (k == "hint" && (v == "off" || v == "auto" || v == "always")) cs.Hint = v;
                         else if (k == "scale") { int sc; if (int.TryParse(v, out sc)) cs.Scale = Math.Max(50, Math.Min(200, sc)); }
+                        else if (k == "toy" && (v == "yarn" || v == "none")) cs.Toy = v;
                     }
                     Companion.SaveSettings(cid, cs);
                     IntPtr hw = FindMsgWindow();
                     if (hw != IntPtr.Zero) Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_CHG, IntPtr.Zero, IntPtr.Zero);
-                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint);
+                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " toy=" + cs.Toy);
                     Environment.Exit(0);
                 }
             }

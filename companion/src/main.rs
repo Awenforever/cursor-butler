@@ -97,6 +97,7 @@ extern "system" {
     fn GetMonitorInfoW(hMonitor: HANDLE, lpmi: *mut MONITORINFO) -> BOOL;
     fn GetSystemMetrics(nIndex: i32) -> i32;
     fn IsWindowVisible(hWnd: HWND) -> BOOL;
+    fn SetWindowPos(hWnd: HWND, hWndInsertAfter: isize, X: i32, Y: i32, cx: i32, cy: i32, uFlags: u32) -> BOOL;
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -417,20 +418,51 @@ struct Raster {
     path_cache: Option<tiny_skia::Path>,
     path_dirty: bool,
     bgra: Vec<u8>,
+    clip: Option<tiny_skia::Mask>,
+    clip_stack: Vec<Option<tiny_skia::Mask>>,
+    scratch: Option<tiny_skia::Pixmap>,
 }
 impl Raster {
     fn new(w: u32, h: u32) -> Self {
-        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new() }
+        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new(), clip: None, clip_stack: Vec::new(), scratch: None }
     }
     fn resize(&mut self, w: u32, h: u32) {
         self.pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap();
         self.cmds.clear(); self.path_cache = None; self.path_dirty = true;
+        self.clip = None; self.clip_stack.clear(); self.scratch = None;
+    }
+    fn composite_clip(&mut self) {
+        let mask_opt = self.clip.take();
+        if let Some(mask) = mask_opt {
+            if let Some(ref sc) = self.scratch {
+                let w = self.pixmap.width() as usize;
+                let h = self.pixmap.height() as usize;
+                let dst = self.pixmap.data_mut();
+                let src = sc.data();
+                let md = mask.data();
+                let total = w * h;
+                for idx in 0..total {
+                    let cov = md[idx] as u32;
+                    if cov == 0 { continue; }
+                    let si = idx * 4;
+                    if src[si] == 0 && src[si + 1] == 0 && src[si + 2] == 0 && src[si + 3] == 0 { continue; }
+                    let inv = 255 - cov;
+                    dst[si] = ((src[si] as u32 * cov + dst[si] as u32 * inv) / 255) as u8;
+                    dst[si + 1] = ((src[si + 1] as u32 * cov + dst[si + 1] as u32 * inv) / 255) as u8;
+                    dst[si + 2] = ((src[si + 2] as u32 * cov + dst[si + 2] as u32 * inv) / 255) as u8;
+                    dst[si + 3] = ((src[si + 3] as u32 * cov + dst[si + 3] as u32 * inv) / 255) as u8;
+                }
+            }
+            self.clip = Some(mask);
+        }
     }
     fn rasterize(&mut self, buf: &[f32]) {
         self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
         self.cmds.clear();
         self.path_cache = None;
         self.path_dirty = true;
+        self.clip = None;
+        self.clip_stack.clear();
         let mut i = 0usize;
         let n = buf.len();
         while i < n {
@@ -452,7 +484,18 @@ impl Raster {
                     if let Some(ref path) = self.path_cache {
                         let paint = paint_rgba(r, g, b, a);
                         let fr = if rule == 1 { tiny_skia::FillRule::EvenOdd } else { tiny_skia::FillRule::Winding };
-                        self.pixmap.fill_path(path, &paint, fr, tiny_skia::Transform::identity(), None);
+                        if self.clip.is_some() {
+                            let (w, h) = (self.pixmap.width(), self.pixmap.height());
+                            let need = match self.scratch { Some(ref p) => p.width() != w || p.height() != h, None => true };
+                            if need { self.scratch = tiny_skia::Pixmap::new(w, h); }
+                            if let Some(ref mut sc) = self.scratch {
+                                sc.fill(tiny_skia::Color::TRANSPARENT);
+                                sc.fill_path(path, &paint, fr, tiny_skia::Transform::identity(), None);
+                            }
+                            self.composite_clip();
+                        } else {
+                            self.pixmap.fill_path(path, &paint, fr, tiny_skia::Transform::identity(), None);
+                        }
                     }
                 }
                 8 => {
@@ -469,9 +512,41 @@ impl Raster {
                             line_join: match join { 1 => tiny_skia::LineJoin::Round, 2 => tiny_skia::LineJoin::Bevel, _ => tiny_skia::LineJoin::Miter },
                             miter_limit: 10.0, ..Default::default()
                         };
-                        self.pixmap.stroke_path(path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+                        if self.clip.is_some() {
+                            let (pw, ph) = (self.pixmap.width(), self.pixmap.height());
+                            let need = match self.scratch { Some(ref p) => p.width() != pw || p.height() != ph, None => true };
+                            if need { self.scratch = tiny_skia::Pixmap::new(pw, ph); }
+                            if let Some(ref mut sc) = self.scratch {
+                                sc.fill(tiny_skia::Color::TRANSPARENT);
+                                sc.stroke_path(path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+                            }
+                            self.composite_clip();
+                        } else {
+                            self.pixmap.stroke_path(path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+                        }
                     }
                 }
+                9 => {
+                    if i + 1 > n { break; }
+                    let rule = buf[i] as i32;
+                    i += 1;
+                    if self.path_dirty { self.path_cache = build_path(&self.cmds); self.path_dirty = false; }
+                    if let Some(ref path) = self.path_cache {
+                        let fr = if rule == 1 { tiny_skia::FillRule::EvenOdd } else { tiny_skia::FillRule::Winding };
+                        if self.clip.is_some() {
+                            let m = self.clip.as_mut().unwrap();
+                            m.intersect_path(path, fr, true, tiny_skia::Transform::identity());
+                        } else {
+                            let (w, h) = (self.pixmap.width(), self.pixmap.height());
+                            if let Some(mut m) = tiny_skia::Mask::new(w, h) {
+                                m.fill_path(path, fr, true, tiny_skia::Transform::identity());
+                                self.clip = Some(m);
+                            }
+                        }
+                    }
+                }
+                10 => { self.clip_stack.push(self.clip.clone()); }
+                11 => { self.clip = self.clip_stack.pop().unwrap_or(None); }
                 _ => { break; }
             }
         }
@@ -562,9 +637,9 @@ fn mem_info() -> (f64, f64) {
 
 // ================= Settings =================
 #[derive(Clone)]
-struct Settings { mode: String, scale_pct: i32, hint: String }
+struct Settings { mode: String, scale_pct: i32, hint: String, toy: String }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string() } }
+    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string(), toy: "yarn".to_string() } }
 }
 fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     let sub = format!("Software\\JadeCursor\\Companion\\Settings\\{}", reg_id);
@@ -578,6 +653,10 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     if let Some(h) = reg_str(&sub, "HotspotHint") {
         let h = h.trim().to_lowercase();
         if h == "off" || h == "auto" || h == "always" { s.hint = h; any = true; }
+    }
+    if let Some(t) = reg_str(&sub, "Prop_toy") {
+        let t = t.trim().to_lowercase();
+        if t == "yarn" || t == "none" { s.toy = t; any = true; }
     }
     if any { Some(s) } else { None }
 }
@@ -598,9 +677,11 @@ fn main() {
     let mut cli_mode: Option<String> = None;
     let mut cli_scale: Option<i32> = None;
     let mut cli_hint: Option<String> = None;
+    let mut cli_toy: Option<String> = None;
     let mut start_x: Option<i32> = None;
     let mut start_y: Option<i32> = None;
     let mut restore_only = false;
+    let mut dump_dir: Option<PathBuf> = None;
     let args: Vec<String> = env::args().collect();
     let mut i = 1;
     while i < args.len() {
@@ -609,6 +690,7 @@ fn main() {
             "--mode" if i + 1 < args.len() => { cli_mode = Some(args[i + 1].to_lowercase()); i += 1; }
             "--scale" if i + 1 < args.len() => { cli_scale = args[i + 1].parse::<i32>().ok().map(|v| v.clamp(50, 200)); i += 1; }
             "--hint" if i + 1 < args.len() => { cli_hint = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--toy" if i + 1 < args.len() => { cli_toy = Some(args[i + 1].to_lowercase()); i += 1; }
             "--reg-id" if i + 1 < args.len() => { reg_id = args[i + 1].clone(); i += 1; }
             "--status" if i + 1 < args.len() => { status_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
             "--log" if i + 1 < args.len() => { log_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
@@ -618,11 +700,19 @@ fn main() {
             "--y" if i + 1 < args.len() => { start_y = args[i + 1].parse().ok(); i += 1; }
             "--watch-reg" => { watch_reg = true; }
             "--restore" => { restore_only = true; }
+            "--dump" if i + 1 < args.len() => { dump_dir = Some(PathBuf::from(&args[i + 1])); i += 1; }
             _ => {}
         }
         i += 1;
     }
     let log = Logger::new(log_path);
+    {
+        let lp = log.path.clone();
+        std::panic::set_hook(Box::new(move |info| {
+            let l = Logger::new(lp.clone());
+            l.log(&format!("PANIC {}", info));
+        }));
+    }
     log.log(&format!("start pid={} args={}", pid_self, args[1..].join(" ")));
     if restore_only { restore_all(&log); return; }
 
@@ -631,6 +721,7 @@ fn main() {
     if let Some(ref m) = cli_mode { if m == "replace" || m == "follow" { settings.mode = m.clone(); } }
     if let Some(sc) = cli_scale { settings.scale_pct = sc; }
     if let Some(ref h) = cli_hint { if h == "off" || h == "auto" || h == "always" { settings.hint = h.clone(); } }
+    if let Some(ref t) = cli_toy { if t == "yarn" || t == "none" { settings.toy = t.clone(); } }
 
     let screen_w = unsafe { GetSystemMetrics(0) }.max(640);
     let screen_h = unsafe { GetSystemMetrics(1) }.max(480);
@@ -693,6 +784,9 @@ fn main() {
     let fn_scroll = get_fn!(scope, rt_obj, "scroll");
     let fn_grab = get_fn!(scope, rt_obj, "grabH");
     let fn_drop = get_fn!(scope, rt_obj, "drop");
+    let fn_settoy = get_fn!(scope, rt_obj, "setToy");
+    let fn_pdown = get_fn!(scope, rt_obj, "pointerDown");
+    let fn_pup = get_fn!(scope, rt_obj, "pointerUp");
     let s_left: v8::Local<v8::Value> = v8::String::new(scope, "left").unwrap().into();
     let s_right: v8::Local<v8::Value> = v8::String::new(scope, "right").unwrap().into();
 
@@ -707,7 +801,16 @@ fn main() {
     let f_ab: v8::Local<v8::ArrayBuffer> = f_val.try_into().unwrap();
     let f_ptr = f_ab.data().unwrap().as_ptr() as *const f32;
     let f_cap = f_ab.byte_length() / 4;
-    log.log(&format!("v8 ready initMs={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={}", t_v8.elapsed().as_millis(), src.len(), win_w, win_h, cur_scale, f_cap));
+    let b_k = v8::String::new(scope, "btoybuf").unwrap();
+    let b_val = rt_obj.get(scope, b_k.into()).unwrap();
+    let b_ab: v8::Local<v8::ArrayBuffer> = b_val.try_into().unwrap();
+    let b_ptr = b_ab.data().unwrap().as_ptr() as *const f32;
+    let b_cap = b_ab.byte_length() / 4;
+    {
+        let toy_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.toy).unwrap().into();
+        let _ = call_fn!(scope, fn_settoy, recv_val, toy_v);
+    }
+    log.log(&format!("v8 ready initMs={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={} toy={}", t_v8.elapsed().as_millis(), src.len(), win_w, win_h, cur_scale, f_cap, settings.toy));
 
     // ---- window ----
     let hwnd = unsafe {
@@ -731,6 +834,20 @@ fn main() {
     let mut raster = Raster::new(win_w as u32, win_h as u32);
     let mut dib = Dib::new(win_w, win_h).expect("dib");
     let mut tick_w = win_w; let mut tick_h = win_h;
+
+    // second layered window for the yarn-ball toy
+    let ball_hwnd = unsafe {
+        let hinst = GetModuleHandleW(ptr::null());
+        let class_name = wide("JadeCursorCompanionW");
+        let title = wide("JadeCursorCompanionBall");
+        let ex = 0x00080000u32 | 0x00000020u32 | 0x00000080u32 | 0x08000000u32 | 0x00000008u32;
+        let h = CreateWindowExW(ex, class_name.as_ptr(), title.as_ptr(), 0x80000000u32, -32000, -32000, 200, 200, ptr::null_mut(), ptr::null_mut(), hinst, ptr::null_mut());
+        h
+    };
+    let mut ball_raster = Raster::new(200, 200);
+    let mut ball_dib = Dib::new(200, 200).expect("ball dib");
+    let mut ball_w = 200i32; let mut ball_h2 = 200i32;
+    let mut ball_shown = false; let mut ball_front = false; let mut left_is_toy = false;
 
     let hook = unsafe { SetWindowsHookExW(14, Some(mouse_hook), GetModuleHandleW(ptr::null()), 0) };
     log.log(&format!("hook={}", if hook.is_null() { 0 } else { 1 }));
@@ -806,6 +923,7 @@ fn main() {
                 if cli_mode.is_none() && rs.mode != settings.mode { settings.mode = rs.mode; changed = true; }
                 if cli_scale.is_none() && rs.scale_pct != settings.scale_pct { settings.scale_pct = rs.scale_pct; changed = true; }
                 if cli_hint.is_none() && rs.hint != settings.hint { settings.hint = rs.hint; changed = true; }
+                if cli_toy.is_none() && rs.toy != settings.toy { settings.toy = rs.toy; changed = true; }
                 if changed {
                     let ns = eff_scale(settings.scale_pct); let ws = win_size(settings.scale_pct);
                     if ws != win_w {
@@ -818,7 +936,11 @@ fn main() {
                         cur_scale = ns;
                     }
                     let _ = call_fn!(scope, fn_resize, recv_val, v8::Number::new(scope, win_w as f64).into(), v8::Number::new(scope, win_h as f64).into(), v8::Number::new(scope, cur_scale).into());
-                    log.log(&format!("settings applied mode={} scale={}% hint={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, cur_scale, win_w));
+                    {
+                        let toy_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.toy).unwrap().into();
+                        let _ = call_fn!(scope, fn_settoy, recv_val, toy_v);
+                    }
+                    log.log(&format!("settings applied mode={} scale={}% hint={} toy={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, settings.toy, cur_scale, win_w));
                 }
             }
         }
@@ -839,7 +961,11 @@ fn main() {
             if !suspended {
                 suspended = true;
                 if held { restore_all(&log); held = false; }
-                unsafe { ShowWindow(hwnd, 0); }
+                unsafe {
+                    ShowWindow(hwnd, 0);
+                    if ball_shown && !ball_hwnd.is_null() { ShowWindow(ball_hwnd, 0); }
+                }
+                ball_shown = false; ball_front = false;
                 log.log(&format!("suspended (desktopOk={} fullscreen={} lock={})", desktop_ok, fullscreen, lock_susp));
             }
             if let Some(ref sp) = status_path {
@@ -904,9 +1030,14 @@ fn main() {
                 match e.kind {
                     1 => { // LBUTTONDOWN
                         left_down = true; dragging = false; down_x = e.x; down_y = e.y;
+                        let rv = call_fn!(scope, fn_pdown, recv_val, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                        left_is_toy = match rv { Some(v) => v.to_rust_string_lossy(scope) == "toy", None => false };
                     }
                     2 => { // LBUTTONUP
-                        if left_down {
+                        if left_is_toy {
+                            let _ = call_fn!(scope, fn_pup, recv_val, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                            left_is_toy = false;
+                        } else if left_down {
                             if dragging {
                                 let _ = call_fn!(scope, fn_drop, recv_val,);
                                 dragging = false;
@@ -929,8 +1060,8 @@ fn main() {
                 }
             }
         }
-        // drag detection
-        if left_down && !dragging {
+        // drag detection (cat stretch drag; skipped while dragging the yarn toy)
+        if left_down && !dragging && !left_is_toy {
             let dx = (cur_x - down_x) as f64; let dy = (cur_y - down_y) as f64;
             if dx * dx + dy * dy > 36.0 {
                 dragging = true;
@@ -979,6 +1110,55 @@ fn main() {
             }
             frames += 1;
             fps_win_frames += 1;
+
+            // yarn ball overlay (second layered window)
+            if parts.len() >= 12 && !ball_hwnd.is_null() {
+                let tf: Vec<&str> = parts[11].split(',').collect();
+                if tf.len() >= 7 && tf[0] == "yarn" {
+                    let tbx: i32 = tf[1].parse().unwrap_or(0);
+                    let tby: i32 = tf[2].parse().unwrap_or(0);
+                    let tbw: i32 = tf[3].parse().unwrap_or(0);
+                    let tbh: i32 = tf[4].parse().unwrap_or(0);
+                    let tfront = tf[5] == "1";
+                    let mut nb: usize = tf[6].parse().unwrap_or(0);
+                    if nb > 0 && tbw > 0 && tbh > 0 {
+                        if tbw != ball_w || tbh != ball_h2 {
+                            ball_w = tbw; ball_h2 = tbh;
+                            ball_raster.resize(tbw as u32, tbh as u32);
+                            ball_dib.free();
+                            ball_dib = Dib::new(tbw, tbh).expect("ball dib resize");
+                        }
+                        if nb > b_cap { nb = b_cap; }
+                        let bops: &[f32] = unsafe { std::slice::from_raw_parts(b_ptr, nb) };
+                        ball_raster.rasterize(bops);
+                        let bbgra = ball_raster.to_bgra();
+                        unsafe {
+                            if !ball_dib.bits.is_null() && bbgra.len() == (ball_w as usize) * (ball_h2 as usize) * 4 {
+                                ptr::copy_nonoverlapping(bbgra.as_ptr(), ball_dib.bits, bbgra.len());
+                            }
+                            let bdst = POINT { x: tbx, y: tby };
+                            let bsize = SIZE { cx: ball_w, cy: ball_h2 };
+                            let bsrc = POINT { x: 0, y: 0 };
+                            let bbf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
+                            UpdateLayeredWindow(ball_hwnd, ptr::null_mut(), &bdst, &bsize, ball_dib.mem_dc, &bsrc, 0, &bbf, 2);
+                        }
+                        if !ball_shown { unsafe { ShowWindow(ball_hwnd, 8); } ball_shown = true; }
+                        if tfront != ball_front {
+                            ball_front = tfront;
+                            unsafe {
+                                if tfront { SetWindowPos(ball_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                                else { SetWindowPos(ball_hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                            }
+                        }
+                    } else if ball_shown {
+                        ball_shown = false;
+                        unsafe { ShowWindow(ball_hwnd, 0); }
+                    }
+                } else if ball_shown {
+                    ball_shown = false;
+                    unsafe { ShowWindow(ball_hwnd, 0); }
+                }
+            }
         }
         // fps calc
         let fw = fps_win_start.elapsed().as_secs_f64();
@@ -1016,6 +1196,26 @@ fn main() {
         }
     }
 
+    // optional debug frame dump (BGRA premultiplied) before freeing DIBs
+    if let Some(ref dd) = dump_dir {
+        let _ = fs::create_dir_all(dd);
+        unsafe {
+            if !dib.bits.is_null() && tick_w > 0 && tick_h > 0 {
+                let len = (tick_w as usize) * (tick_h as usize) * 4;
+                let sl = std::slice::from_raw_parts(dib.bits, len);
+                let _ = fs::write(dd.join("cat.bgra"), sl);
+                let _ = fs::write(dd.join("cat.txt"), format!("{} {}", tick_w, tick_h));
+            }
+            if !ball_dib.bits.is_null() && ball_w > 0 && ball_h2 > 0 {
+                let len = (ball_w as usize) * (ball_h2 as usize) * 4;
+                let sl = std::slice::from_raw_parts(ball_dib.bits, len);
+                let _ = fs::write(dd.join("ball.bgra"), sl);
+                let _ = fs::write(dd.join("ball.txt"), format!("{} {}", ball_w, ball_h2));
+            }
+        }
+        log.log("frame dump written");
+    }
+    ball_dib.free();
     // cleanup
     if held { restore_all(&log); }
     unsafe {

@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.6.1 (2026-12-26)
+- **毛线球玩具（光标替身 · 原版站点灵魂玩法）**：把原版 cat-cursor 站点的毛线球（`oA` 物理球）逐行移植进迷你原版运行时——拍击推球、身体带球、按住/拖动抓取并抛球、球在猫前/猫后自动切层级；渲染新增 Canvas2D `ellipse` / `save` / `restore` / `clip`（opcode 9/10/11 + clip mask 合成）与第二个透明叠层窗口 `JadeCursorCompanionBall`；帧 header 扩为 12 段（第 12 段 `toyFields`）。
+- **设置与 UI**：`Settings\<id>\Prop_toy = yarn|none`（默认 `yarn`，500 ms 热生效）；主窗口「光标替身」页新增「玩具」行（毛线球 / 无）；CLI `--companion-setting ... toy=yarn|none`、`--companion-status` 输出 `toy=..`；helper 新增 `--toy`、`--dump <dir>` 调试参数。
+- **修复**：`toy=none` 全新启动时球叠层窗口不再初始显示（此前创建后会留在屏外可见）；挂起/未启用时球窗口隐藏。
+- **研究**：新增 `docs/COMPANION-IDLE-CPU-RESEARCH.md`（空闲 CPU 优化方案：状态分档降帧等；仅研究，未改产品行为）。
+- 版本号 4.6.0 → 4.6.1；引擎/版权说明延续 v4.6.0（cat-cursor @bitan_builds）。
+
 ## v4.6.0 (2026-12-26)
 - **光标替身（Companion）**：主窗口新增「鼠标主题 | 光标替身」分段标签；「光标替身」页提供替身列表（内置「猫光标」，单一生效，开关即切换）与精细设置（运行模式：替换光标/跟随光标；大小 50–200%；热点提示：关/自动/常开）及运行状态行；快捷面板新增「光标替身」开关；主题库顶部新增「鼠标主题 | 光标替身」分区（`companions.json` 三路并发）。
 - **迷你原版运行时（JadeCursorCompanion.exe，Rust 单文件）**：内嵌 V8 + tiny-skia 运行原版 cat-cursor 的 138 KB 引擎（CatRig/CatClips/CatController），交互 100% 由原版控制器驱动（追逐/拍击/翻滚/喵叫/拖动/摇晃/睡醒）；实测启动 ~0.15 s、63 fps、WS ~44 MB / 私有 ~28–37 MB（比 WebView2 原版省 ~1/10 内存与 ~2/3 CPU，单进程）。Canvas2D 子集光栅器与原版浏览器逐帧像素对比平均绝对差 0.26/255。命令流采用预分配 Float32Array（零逐帧分配）；sleep 状态隔帧重绘省 CPU。

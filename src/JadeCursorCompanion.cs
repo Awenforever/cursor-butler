@@ -22,6 +22,7 @@ namespace JadeCursor
         public string Mode = "replace";
         public int Scale = 100;
         public string Hint = "auto";
+        public string Toy = "yarn";
     }
 
     public class CompanionStatus
@@ -131,6 +132,8 @@ namespace JadeCursor
                         if (sc != null) { int v = Convert.ToInt32(sc); if (v >= 50 && v <= 200) s.Scale = v; }
                         string h = (k.GetValue("HotspotHint") as string ?? "").ToLowerInvariant();
                         if (h == "off" || h == "auto" || h == "always") s.Hint = h;
+                        string t = (k.GetValue("Prop_toy") as string ?? "").ToLowerInvariant();
+                        if (t == "yarn" || t == "none") s.Toy = t;
                     }
                 }
             }
@@ -144,6 +147,7 @@ namespace JadeCursor
                 k.SetValue("Mode", s.Mode == "follow" ? "follow" : "replace", RegistryValueKind.String);
                 k.SetValue("Scale", Math.Max(50, Math.Min(200, s.Scale)), RegistryValueKind.DWord);
                 k.SetValue("HotspotHint", (s.Hint == "off" || s.Hint == "always") ? s.Hint : "auto", RegistryValueKind.String);
+                k.SetValue("Prop_toy", s.Toy == "none" ? "none" : "yarn", RegistryValueKind.String);
             }
         }
 

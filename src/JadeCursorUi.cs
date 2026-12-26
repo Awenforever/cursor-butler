@@ -559,7 +559,7 @@ namespace JadeCursor
         GlassTabs tabs;
         CompanionList compList;
         GlassToggle compEnable;
-        GlassSegmented segMode, segHint;
+        GlassSegmented segMode, segHint, segToy;
         GlassRangeSlider compScale;
         string compSelId = Companion.BuiltinId;
         readonly int DW = 900, DH = 680;
@@ -700,6 +700,12 @@ namespace JadeCursor
             segHint.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             Controls.Add(segHint);
 
+            segToy = new GlassSegmented();
+            segToy.Items = new string[] { "毛线球", "无" };
+            segToy.Bounds = Ui.Ri(180, 480, 250, 34);
+            segToy.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
+            Controls.Add(segToy);
+
             compEnable = new GlassToggle();
             compEnable.Text = "启用光标替身";
             compEnable.Bounds = Ui.Ri(30, DH - 92, 300, 30);
@@ -724,6 +730,7 @@ namespace JadeCursor
             s.Mode = segMode.SelectedIndex == 1 ? "follow" : "replace";
             s.Scale = compScale.Value;
             s.Hint = segHint.SelectedIndex == 0 ? "off" : (segHint.SelectedIndex == 2 ? "always" : "auto");
+            s.Toy = segToy.SelectedIndex == 1 ? "none" : "yarn";
             Program.UiCompanionSaveSettings(id, s);
         }
         void ApplyPageVisibility()
@@ -742,6 +749,7 @@ namespace JadeCursor
             segMode.Visible = !p0;
             compScale.Visible = !p0;
             segHint.Visible = !p0;
+            segToy.Visible = !p0;
             compEnable.Visible = !p0;
         }
         void PaintCompanionPage(Graphics g)
@@ -758,11 +766,12 @@ namespace JadeCursor
             Ui.Text(g, "运行模式", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 306, 120, 22), StringAlignment.Near);
             Ui.Text(g, "大小", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 362, 120, 22), StringAlignment.Near);
             Ui.Text(g, "热点提示", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 424, 120, 22), StringAlignment.Near);
+            Ui.Text(g, "玩具", Ui.F(9.5f, true), Ui.TextHi, Ui.R(44, 486, 120, 22), StringAlignment.Near);
             bool en = Program.UiCompanionEnabled();
             bool avail = Program.UiCompanionHelperAvailable();
             string st = avail ? Program.UiCompanionStatusLine() : "未找到替身引擎 JadeCursorCompanion.exe";
             Color stc = !avail ? Ui.Danger : (en ? Ui.Accent : Ui.TextLo);
-            Ui.Text(g, st, Ui.F(8.8f, false), stc, Ui.R(44, 496, DW - 100, 22), StringAlignment.Near);
+            Ui.Text(g, st, Ui.F(8.8f, false), stc, Ui.R(44, 542, DW - 100, 22), StringAlignment.Near);
         }
         void ShowToast(string s)
         {
@@ -805,6 +814,7 @@ namespace JadeCursor
                     var cs = Program.UiCompanionSettings(cAct);
                     segMode.SetSelectedSilent(cs.Mode == "follow" ? 1 : 0);
                     segHint.SetSelectedSilent(cs.Hint == "off" ? 0 : (cs.Hint == "always" ? 2 : 1));
+                    segToy.SetSelectedSilent(cs.Toy == "none" ? 1 : 0);
                     compScale.SetValueSilent(cs.Scale);
                     ApplyPageVisibility();
                 }
