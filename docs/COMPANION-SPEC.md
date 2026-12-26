@@ -1,4 +1,6 @@
-# 光标替身协议（Companion Spec v0.5 · 2026-12-26 增补）
+# 光标替身协议（Companion Spec v0.6 · 2026-12-26 增补）
+
+> v0.6（v4.8.0）：`HotspotHint = on|off`（默认 on，旧 auto/always→on，开启即覆盖鼠标主题，与 Mode 解耦）；Canvas2D 渐变 opcode 13/14（线性/径向填充）与 15/16（线性/径向描边）—— `createLinearGradient/createRadialGradient/addColorStop`；小精灵 v2.0.0 改为程序化 2.5D 骨架 + 11 态动作控制器（`companion.json` 不再含 atlas；`fairy.js` 自包含）；helper 调试 `--sim fairy --dump-frames <dir> --dump-interval <ms>`（确定性 19.7s 交互时间线）；UI 栅格/字阶与内置名称「猫」。
 
 > v0.5（v4.7.0 demo 迭代 2）：精灵图集 opcode 12 + `companion.json` `atlas/cols/rows/preview`；`--preview x y w h --preview-hwnd` 舞台预览模式（runtime `preview:1` 固定 ox/oy=0，坐标相对舞台，不隐藏光标）；`HintShape=default|ring|wand-a..d|star-a..d`（内嵌 8 张 Gemini 切片 PNG，默认猫 ring / 小精灵 wand-d）；界面分区与交互预览窗。
 > v0.4（v4.7.0 demo）：外部替身包（`companion.json` + 入口 JS，`main`/`hint` 字段）与「小精灵 little-fairy」；`Prop_toy = yarn|mouse|paper|none`；提示配色 `HintColor=default|custom|contrast` + `HintOutline/HintFill`；小精灵 `Prop_trail=short|normal|long`；`HintStyle = ring|wand`（tiny-skia 矢量渲染）；设置按当前生效替身绑定（通用继承）。
@@ -55,7 +57,7 @@
   `state|x|y|scale|hsx|hsy|ox|oy|W|H|nCat|toyFields`；
   `toyFields` = `toy,bx,by,bw,bh,inFront,nBall`（任意玩具激活；v4.6.1 曾用 `yarn,…`，helper 两者兼容）或 `none,0,0,0,0,0,0`（`bx/by/bw/bh` 为球叠层窗口矩形，`inFront` 决定球窗口相对猫窗口的 z-order，`nBall` 为球命令流浮点数个数）。
   `draw===false` 时仅执行 `ctrl.update(dt)`（并推进未抓取球的物理），返回 `skip`，不产出任何绘制命令（sleep 隔帧降 CPU 用）。
-- **提示环（v4.7.0）**：`HotspotHint`（off | auto=replace 模式显示 | always）。样式 `HintStyle`：`ring`（默认圆形光圈：红圈 `#FF3B30` + 白填充 `#FFFFFF`，半径 5.8px、描边 2.1px、带柔光；`tiny-skia` 抗锯齿绘制在猫/精灵位图之上）；`wand`（小精灵：星形端点即光标热点 + 红白条纹棒身 + 蝴蝶结 + 小星点）。配色 `HintColor`：`default`（红圈白底）/ `custom`（`HintOutline`/`HintFill` 十六进制颜色）/ `contrast`（每 150 ms 或光标移动 >3px 时用 `GetPixel` 采样光标周围 12 点背景：暗底白、亮底黑边白芯、彩底取反色 + 黑/白描边；采样失败按暗底回退）。
+- **提示环（v4.8.0）**：`HotspotHint`（on | off，默认 on；旧 auto/always 归一为 on；on 时无论 replace/follow 都显示并覆盖鼠标主题）。样式 `HintStyle`：`ring`（默认圆形光圈：红圈 `#FF3B30` + 白填充 `#FFFFFF`，半径 5.8px、描边 2.1px、带柔光；`tiny-skia` 抗锯齿绘制在猫/精灵位图之上）；`wand`（小精灵：星形端点即光标热点 + 红白条纹棒身 + 蝴蝶结 + 小星点）。配色 `HintColor`：`default`（红圈白底）/ `custom`（`HintOutline`/`HintFill` 十六进制颜色）/ `contrast`（每 150 ms 或光标移动 >3px 时用 `GetPixel` 采样光标周围 12 点背景：暗底白、亮底黑边白芯、彩底取反色 + 黑/白描边；采样失败按暗底回退）。
 
 ### 2.1 玩具（v4.6.1 / v4.7.0）
 

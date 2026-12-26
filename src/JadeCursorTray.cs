@@ -256,7 +256,7 @@ namespace JadeCursor
                         if (eq <= 0) continue;
                         string k = kv.Substring(0, eq).Trim().ToLowerInvariant(), v = kv.Substring(eq + 1).Trim().ToLowerInvariant();
                         if (k == "mode" && (v == "replace" || v == "follow")) cs.Mode = v;
-                        else if (k == "hint" && (v == "off" || v == "auto" || v == "always")) cs.Hint = v;
+                        else if (k == "hint" && (v == "off" || v == "on" || v == "auto" || v == "always")) cs.Hint = (v == "off") ? "off" : "on";
                         else if (k == "hintcolor" && (v == "default" || v == "custom" || v == "contrast")) cs.HintColor = v;
                         else if (k == "outline" && Companion.IsHexColor(v)) cs.HintOutline = v;
                         else if (k == "fill" && Companion.IsHexColor(v)) cs.HintFill = v;
@@ -1063,7 +1063,6 @@ namespace JadeCursor
         public static void OnSessionEvent(string reason)
         {
             if (Companion.HoldsCursor) { TrayUi.NotifyChanged(); return; }
-            if (GetCfgInt("Guard", 1) != 1) return;
             int want = GetCfgInt("DesiredSize", 0);
             if (want <= 0) return;
             bool wasOk = StateOk();
@@ -1078,7 +1077,6 @@ namespace JadeCursor
         static void GuardTick()
         {
             if (Companion.HoldsCursor) return;
-            if (GetCfgInt("Guard", 1) != 1) return;
             int want = GetCfgInt("DesiredSize", 0);
             if (want <= 0) return;
             DateTime now = DateTime.UtcNow;
@@ -1135,8 +1133,8 @@ namespace JadeCursor
 
         // ---------- hooks used by the UI (JadeCursorUi.cs) ----------
         public static int UiPx() { return ReadBaseSize(); }
-        public static bool UiGuard { get { return GetCfgInt("Guard", 1) == 1; } }
-        public static void UiSetGuard(bool on) { SetCfg("Guard", on ? 1 : 0); }
+        public static bool UiGuard { get { return true; } }
+        public static void UiSetGuard(bool on) { }
         public static string UiSchemeLabel() { return CurrentSchemeLabel(); }
         public static bool UiSchemeSystem() { return ReadSchemeSource() == 2; }
         public static string UiCurrentArrowPath()

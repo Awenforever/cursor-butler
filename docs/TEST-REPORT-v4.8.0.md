@@ -1,0 +1,39 @@
+# 光标管家 v4.8.0（初步交付候选）测试报告
+
+测试机：valentines（Win11 x64，2560×1440@125%，交互会话 1）；本地帧渲染与逐帧验证在 invictus（helper `--mode follow` / `--sim fairy`，不隐藏光标、不改系统光标）。
+候选产物（未发 GitHub Release；latest.json 仍 v4.6.1）：`JadeCursorCompanion.exe` 45,784,576 B `87d993a6…`、`JadeCursorTray.exe` 452,096 B `7c18eb30…`、`JadeCursorSetup.exe` 151,552 B `6430711f…`。
+证据：`evidence-local/r9u-20261226/`（`valentines15/`、`valentines16/`、`preview/hint_dialog.png`、`fairy-run5/`、`hint-on/`、`hint-view/`、`little-fairy-companion-v2.0.0.zip`）。
+
+## 1. UI 重构与视觉验证（反馈 1–5、8）
+
+| 项 | 结果 |
+|---|---|
+| human-craft-ui 技能 | ✅ 已安装到 `C:\Users\king_\.qoder-cn\skills\human-craft-ui\`（a1271981054/human-craft-ui v5.0.1，SKILL.md + 12 份 references + audit_ui_craft.py）；以 T8 极净发丝线工具台约束：4/8/12/16/24 间距、正文 ≥9pt/12px、无 Emoji 图标。 |
+| 两页主窗真机截图 | ✅ `valentines15/p15_theme.png` / `p15_companion.png`（1125×850 @1.25）：Hero(64..164) → 设置卡(176..328) → 列表头按钮(342..376，间距 14) → 列表(384..600) → 底栏(612..652)，底部留白 28（原 62）不再压按钮/不再残留大空白；主题卡片 3 列动态列宽填满，右侧仅 14px 滚动条槽；卡片标题 11.5pt/标签 9pt/按钮 58×30 独立成行；替身设置 3 行 2 列栅格（标签 x=24/448，控件 x=112/536）；列表行 96 高、Logo 64；开关紧随文字（10px）。 |
+| 文案/开关精简 | ✅ 主题页标题「主题」、替身页页签/标题「替身」、替身库页签「替身」；内置替身名称「猫」；删除 hero「替换光标」副标题（hero 尾部只保留 `idle · 63 fps · 42 MB`）；删除「自动守护」开关（主窗/快捷面板/安装向导），`UiGuard` 恒 true、GuardTick/OnSessionEvent 恒执行；`p16_flyout.png` 快捷面板 425×402 布局均衡无守护开关。 |
+| 主题库/详情/预览/热点样式/向导字阶 | ✅ 主题库真机 `p15_store_theme.png` / `p16_store_companion.png`（标题 11.5/正文 9.2/按钮 9.5，内置猫显示「猫」+ 使用中 v2.0.0）；交互预览窗 `p15_preview.png` 800×680 头部 14.5/摘要 9.5/底栏按钮 38 高；热点样式窗 harness `preview/hint_dialog.png`（标题 14.5/标签 9.2/按钮 38 高；harness 未嵌资源故格子图为空，真机 exe 内嵌 8 张切片）；GlassLog 9.2、GlassDialog 标题 14/正文 10.5、Setup notes 9.2。 |
+| 预览窗实测 | ✅ `p15_preview`：点击替身列表第二行 → 弹出 800×680 预览窗，helper 进程 2（原 1 + 预览 1），关闭后回落 1；PrintWindow 截不到 helper 独立分层窗口的舞台内容（旧限制），但 helper 日志确认 `kind=external:fairy.js win=...` 实时渲染。 |
+
+## 2. 热点提示两态（反馈 6）
+
+| 项 | 结果 |
+|---|---|
+| 设置模型/迁移 | ✅ `HotspotHint = on|off`（默认 on）；旧 `auto/always → on`、`off → off`；C# `Companion.ReadSettings/SaveSettings`、helper `read_reg_settings`、CLI `--companion-setting hint=on|off`（兼容旧值）、UI「关 / 开」两段同步。 |
+| 开启即覆盖鼠标主题 | ✅ helper 判定改为 `hint_on = settings.hint != "off"`（与 Mode 解耦）。本地 follow 模式 1200ms 帧 `hint-view/out/state_fly.png`：鼠标主题仍显示 + 快捷热点（小精灵 `wand-d` 仙女棒）绘制在指针热点上；同参数 `--hint off` 帧不含提示（两帧差异 18,285 像素，bbox 46..294）。 |
+| valentines | ✅ 状态文件 `mode=follow hint=on holdsCursor=0`；`self-check` 日志 `companion: little-fairy enabled=1 running=1 holdsCursor=0 (运行中 · follow · sleep · 32 fps · 43 MB)` + 17 槽光标 **17/17 ok**（16:18:41）。 |
+
+## 3. 小精灵 v2.0.0（反馈 7）
+
+| 项 | 结果 |
+|---|---|
+| 架构升级（解释「为什么差这么多」） | 旧版为 7 帧静态 Gemini 图集（`fairy_atlas.png`）+ 简单弹簧跟随；猫是原版 138KB `engine.js` 的 2.5D 骨架 + 15+ 动作 clip + 弹簧物理状态机。v2.0.0 将 `fairy.js` 重写为同构架构：3D 投影 yaw（0 正前/±90 侧/180 背）、4 翼独立拍动、发丝/侧发/裙摆缎带/魔杖飘带 Verlet 链、11 态动作控制器；helper 新增渐变光栅 opcode 13–16（线性/径向填充与描边）。 |
+| 形态与细节 | ✅ 渐变羽化四翼 + 萤脉/星点；虹膜渐变 + 高光/睫毛/眉；尖耳/星发饰/耳坠/项圈星坠；星夜高定裙（2 层 10 片摆片、高-low 前短后长露腿、星座连线/星点/银边）、银腰封、露肩纱袖、脚链星饰；新月星芒魔杖 + 蝴蝶结双飘带。 |
+| 11 态逐帧验证（本地确定性 19.7s） | ✅ helper `--sim fairy --dump-frames --dump-interval 85`：`fairy-run5/` 214 帧 / 14 张 contact sheet / 11 态全部捕获：`cast 14, dizzy 14, fly 50, grabbed 10, idle 42, rest 14, sleep 15, tossed 10, twinkle 6, twirl 27, wake 12`；`sheets/state_*.png` 单态关键帧：施法光点路径 + 落点星环；滚轮旋转 360° 连续多圈 + 眩晕星环；拖拽正面惊讶 + 摆腿；抛落后恢复飞行；星云小睡（闭眼/云朵/星屑/Zzz）→ 唤醒伸展（清 Z）。 |
+| 交互与无缝性 | ✅ 朝向 yaw 连续（最短角插值 + 旋转叠加），飞行头部保持前向不穿背；状态切换用姿态标量指数平滑；拖拽瞬间清除旋涡角速度并面向镜头；头部注视 + 眼睛追踪指针 + 眨眼；逐帧 `next()` 无异常、op 峰值 15,470 floats（buffer 524,288）；sleep 隔帧 30fps（helper 验证 30.1fps / WS 43 MB / 私有 36MB）。 |
+| 发版 | ✅ `little-fairy-companion-v2.0.0.zip` 106,364 B sha256 `1c58d640970c9fbea19f2167c926b3ee4a2f13efa5209068b8a2cc0dc4289782` 上传 cursor-themes `library` Release（API 校验 digest 一致）；`companions.json` 889 B sha256 `aab41bb7…` 已替换；NAS 镜像同步 `static/cursor-themes/companions.json` + `dist/little-fairy-companion-v2.0.0.zip`（镜像 URL 改写）；cursor-themes `main` @ `3f5df74`。 |
+| valentines 实机 | ✅ 安装 2.0.0：`fairy.js` 92,846 B、`preview.png`、`companion.json`；helper `kind=external:...fairy.js engineJs=92846B win=489x489`，`follow / hint=on / sleep 30fps / WS 43MB`；主窗 hero 小精灵 v2.0.0 运行中 `idle · 63 fps · 42 MB`（`p15_companion.png`）；替身库页显示 使用中 · v2.0.0（`p16_store_companion.png`）。 |
+| 限制 | valentines 自动锁屏，无法用物理鼠标在桌面逐动作体验；逐帧交互通过本地 `--sim fairy` 确定性驱动 + 截图逐帧目检完成；真实预览窗舞台 PrintWindow 不可见（分层窗口）。 |
+
+## 4. 已知 residual（未覆盖/待人工）
+
+- R11 真实锁屏/解锁与全屏独占游戏挂起（WTS 已实现，需人工验收）；R12 多显示器混合 DPI / UWP 全屏；R13 卸载向导破坏性回归；R14 空闲 CPU 分档降帧（只做 sleep 隔帧）；R15 engine.js 版权无书面授权；R16 玩具缩放/挂起瞬间/音效；R17 v4.8.0 未发 cursor-butler Release；小精灵 50%/200% 缩放与多屏未测；R18 详情窗未真机截图、预览窗 topmost 不可拖动；R19 星芒/仙女棒 sprite 不可重着色（custom 仅圆环生效）、valentines 真鼠标逐动作验收待人工。

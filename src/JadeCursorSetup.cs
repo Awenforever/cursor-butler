@@ -49,7 +49,7 @@ namespace JadeCursorSetup
         public const string RunName = "JadeCursor";
         public const string TrayAppName = "光标管家";
         public const string WizardTitle = "光标管家 · 主题安装向导";
-        public const string SoftwareVersion = "4.7.0";
+        public const string SoftwareVersion = "4.8.0";
         public const string ShortcutName = "光标管家";
         public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk"); } }
         public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName + ".lnk"); } }
@@ -104,11 +104,10 @@ namespace JadeCursorSetup
                 }
                 int px = ParseIntArg(args, "--size", 96);
                 bool autostart = ParseIntArg(args, "--autostart", 1) != 0;
-                bool guard = ParseIntArg(args, "--guard", 1) != 0;
                 bool start = ParseIntArg(args, "--start", 1) != 0;
                 bool shortcuts = ParseIntArg(args, "--shortcuts", 1) != 0;
                 bool apply = !Has(args, "--noapply");
-                bool ok2 = DoInstall(px, autostart, guard, start, shortcuts, CliLog, apply);
+                bool ok2 = DoInstall(px, autostart, start, shortcuts, CliLog, apply);
                 Environment.Exit(ok2 ? 0 : 1);
             }
 
@@ -602,8 +601,7 @@ namespace JadeCursorSetup
             bool run = RegStr(@"Software\Microsoft\Windows\CurrentVersion\Run", RunName) != null;
             sb.AppendLine("  登录自启：" + (run ? "开" : "关"));
             int desired = RegInt(CfgKey, "DesiredSize", 0);
-            int guard = RegInt(CfgKey, "Guard", 1);
-            sb.AppendLine("  自动守护：" + ((guard == 1 && desired > 0) ? "开（守护 " + desired + " px）" : "关"));
+            sb.AppendLine("  自动守护：" + (desired > 0 ? "始终开启（守护 " + desired + " px）" : "始终开启"));
             sb.AppendLine("  程序目录：" + AppDir + "（" + (File.Exists(TrayExePath) ? "已部署" : "未部署") + "）");
             sb.AppendLine("【已安装主题】");
             var themes = ListThemes();
@@ -684,7 +682,7 @@ namespace JadeCursorSetup
         }
 
         // ---------- install ----------
-        public static bool DoInstall(int px, bool autostart, bool guard, bool startTray, bool shortcuts, Action<string> log, bool apply = true)
+        public static bool DoInstall(int px, bool autostart, bool startTray, bool shortcuts, Action<string> log, bool apply = true)
         {
             log(apply ? "== 开始安装 ==" : "== 开始安装（热安装 · 不切换当前方案、不重启管家） ==");
             if (Pack == null) { log("!当前目录缺少 theme.json：不是有效的主题包，无法安装。"); return false; }
@@ -783,7 +781,7 @@ namespace JadeCursorSetup
                 {
                     ck.SetValue("InstallRoot", ir, RegistryValueKind.String);
                     ck.SetValue("DesiredSize", px, RegistryValueKind.DWord);
-                    ck.SetValue("Guard", guard ? 1 : 0, RegistryValueKind.DWord);
+                    ck.SetValue("Guard", 1, RegistryValueKind.DWord);
                     ck.SetValue("SchemeName", Pack.SchemeName, RegistryValueKind.String);
                     ck.SetValue("SchemeSource", 1, RegistryValueKind.DWord);
                     ck.SetValue("SchemePaths", string.Join("|", paths), RegistryValueKind.String);
@@ -809,7 +807,7 @@ namespace JadeCursorSetup
                 }
             }
             catch { }
-            if (apply) log("登录自启：" + (autostart ? "开" : "关") + "；自动守护：" + (guard ? "开" : "关"));
+            if (apply) log("登录自启：" + (autostart ? "开" : "关") + "；自动守护：始终开启");
 
             // 7) single uninstall entry for the manager (+ all themes)
             WriteUninstallEntry();
@@ -986,7 +984,7 @@ namespace JadeCursorSetup
         GlassPanel pageStatus, pageInstall, pageProgress, pageUninstall;
         GlassLog statusLog, log, confirmLog;
         GlassSlider slider;
-        GlassToggle tAuto, tGuard, tStart, tShortcut;
+        GlassToggle tAuto, tStart, tShortcut;
         GlassButton btnInstall, btnUninstall, btnRefresh, btnExit;
         GlassButton btnBack1, btnDoInstall, btnCancel;
         GlassButton btnFinish, btnOpen;
@@ -1063,7 +1061,7 @@ namespace JadeCursorSetup
                 float y = 248;
                 for (int i = 0; i < notes.Length; i++)
                 {
-                    Ui.Text(g, notes[i], Ui.F(8.7f, i == 0), i == 0 ? Ui.TextMid : Ui.TextLo, Ui.R(6, y, 716, 18), StringAlignment.Near);
+                    Ui.Text(g, notes[i], Ui.F(9.2f, i == 0), i == 0 ? Ui.TextMid : Ui.TextLo, Ui.R(6, y, 716, 18), StringAlignment.Near);
                     y += 19;
                 }
             };
@@ -1073,9 +1071,8 @@ namespace JadeCursorSetup
             pageInstall.Controls.Add(slider);
 
             tAuto = NewToggle("登录时自动启动" + Program.TrayAppName + "（推荐）", 0, 106, 640, pageInstall);
-            tGuard = NewToggle("自动守护：锁屏解锁 / 睡眠唤醒 / 系统重置后自动恢复（推荐）", 0, 140, 640, pageInstall);
-            tStart = NewToggle("安装完成后立即启动" + Program.TrayAppName + "并打开主窗口", 0, 174, 660, pageInstall);
-            tShortcut = NewToggle("在桌面和开始菜单创建「" + Program.TrayAppName + "」快捷方式（推荐）", 0, 208, 660, pageInstall);
+            tStart = NewToggle("安装完成后立即启动" + Program.TrayAppName + "并打开主窗口", 0, 140, 660, pageInstall);
+            tShortcut = NewToggle("在桌面和开始菜单创建「" + Program.TrayAppName + "」快捷方式（推荐）", 0, 174, 660, pageInstall);
 
             btnBack1 = NewButton("上一步", 0, 368, 112, GlassButton.Kinds.Ghost, pageInstall);
             btnBack1.Click += delegate { ShowPage(pageStatus, MainTitle(), MainSub()); RefreshStatus(); };
@@ -1188,7 +1185,6 @@ namespace JadeCursorSetup
             int cur = Program.RegInt(@"Control Panel\Cursors", "CursorBaseSize", 96);
             slider.SetIndexSilent(GlassSlider.IndexOfPixels(cur));
             tAuto.SetCheckedSilent(true);
-            tGuard.SetCheckedSilent(true);
             tStart.SetCheckedSilent(true);
             tShortcut.SetCheckedSilent(true);
             ShowPage(pageInstall, "安装选项 — " + Program.Pack.Name + " v" + Program.Pack.Version,
@@ -1222,7 +1218,7 @@ namespace JadeCursorSetup
             if (busy) return;
             busy = true;
             int px = slider.Pixels;
-            bool auto = tAuto.Checked, guard = tGuard.Checked, start = tStart.Checked, sc = tShortcut.Checked;
+            bool auto = tAuto.Checked, start = tStart.Checked, sc = tShortcut.Checked;
             log.Clear();
             ShowPage(pageProgress, "正在安装…", "请稍候，请勿关闭窗口");
             btnFinish.Enabled = false;
@@ -1230,7 +1226,7 @@ namespace JadeCursorSetup
             var th = new Thread(delegate()
             {
                 bool ok = false;
-                try { ok = Program.DoInstall(px, auto, guard, start, sc, AppendLog); }
+                try { ok = Program.DoInstall(px, auto, start, sc, AppendLog); }
                 catch (Exception ex) { AppendLog("!发生异常：" + ex.Message); }
                 FinishOp(ok, ok ? "安装完成" : "安装失败，详见上方输出", true);
             });

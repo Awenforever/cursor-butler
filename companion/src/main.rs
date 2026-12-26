@@ -645,6 +645,92 @@ impl Raster {
                         self.atlas = Some(atlas);
                     }
                 }
+                // 13=linear fill, 14=radial fill, 15=linear stroke, 16=radial stroke
+                13 | 14 | 15 | 16 => {
+                    let is_stroke = op == 15 || op == 16;
+                    let is_radial = op == 14 || op == 16;
+                    let coord_n = if is_radial { 6 } else { 4 };
+                    if i + coord_n + 1 > n { break; }
+                    let (mut x0, mut y0, mut r0, mut x1, mut y1, mut r1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                    if is_radial {
+                        x0 = buf[i]; y0 = buf[i + 1]; r0 = buf[i + 2];
+                        x1 = buf[i + 3]; y1 = buf[i + 4]; r1 = buf[i + 5];
+                    } else {
+                        x0 = buf[i]; y0 = buf[i + 1]; x1 = buf[i + 2]; y1 = buf[i + 3];
+                    }
+                    i += coord_n;
+                    let ns = buf[i].max(0.0) as usize; i += 1;
+                    if i + ns * 5 + if is_stroke { 3 } else { 1 } > n { break; }
+                    let mut stops: Vec<tiny_skia::GradientStop> = Vec::with_capacity(ns);
+                    for _ in 0..ns {
+                        let pos = buf[i].clamp(0.0, 1.0);
+                        let r = buf[i + 1].clamp(0.0, 255.0) as u8;
+                        let g = buf[i + 2].clamp(0.0, 255.0) as u8;
+                        let b = buf[i + 3].clamp(0.0, 255.0) as u8;
+                        let a = (buf[i + 4].clamp(0.0, 1.0) * 255.0).round() as u8;
+                        stops.push(tiny_skia::GradientStop::new(pos, tiny_skia::Color::from_rgba8(r, g, b, a)));
+                        i += 5;
+                    }
+                    let fr_rule = if is_stroke { 0 } else { let rv = buf[i] as i32; i += 1; rv };
+                    let (sw, cap, join) = if is_stroke {
+                        let w = buf[i]; let c = buf[i + 1] as i32; let j = buf[i + 2] as i32; i += 3;
+                        (w.max(0.01), c, j)
+                    } else { (0.0f32, 0, 0) };
+                    let shader = if is_radial {
+                        tiny_skia::RadialGradient::new(
+                            tiny_skia::Point { x: x0, y: y0 }, r0.max(0.0),
+                            tiny_skia::Point { x: x1, y: y1 }, r1.max(0.0),
+                            stops, tiny_skia::SpreadMode::Pad, tiny_skia::Transform::identity(),
+                        )
+                    } else {
+                        tiny_skia::LinearGradient::new(
+                            tiny_skia::Point { x: x0, y: y0 }, tiny_skia::Point { x: x1, y: y1 },
+                            stops, tiny_skia::SpreadMode::Pad, tiny_skia::Transform::identity(),
+                        )
+                    };
+                    if let Some(sh) = shader {
+                        let mut paint = tiny_skia::Paint::default();
+                        paint.shader = sh;
+                        paint.anti_alias = true;
+                        if self.path_dirty { self.path_cache = build_path(&self.cmds); self.path_dirty = false; }
+                        if let Some(ref path) = self.path_cache {
+                            if is_stroke {
+                                let stroke = tiny_skia::Stroke {
+                                    width: sw,
+                                    line_cap: match cap { 1 => tiny_skia::LineCap::Round, 2 => tiny_skia::LineCap::Square, _ => tiny_skia::LineCap::Butt },
+                                    line_join: match join { 1 => tiny_skia::LineJoin::Round, 2 => tiny_skia::LineJoin::Bevel, _ => tiny_skia::LineJoin::Miter },
+                                    miter_limit: 10.0, ..Default::default()
+                                };
+                                if self.clip.is_some() {
+                                    let (pw, ph) = (self.pixmap.width(), self.pixmap.height());
+                                    let need = match self.scratch { Some(ref p) => p.width() != pw || p.height() != ph, None => true };
+                                    if need { self.scratch = tiny_skia::Pixmap::new(pw, ph); }
+                                    if let Some(ref mut sc) = self.scratch {
+                                        sc.fill(tiny_skia::Color::TRANSPARENT);
+                                        sc.stroke_path(path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+                                    }
+                                    self.composite_clip();
+                                } else {
+                                    self.pixmap.stroke_path(path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+                                }
+                            } else {
+                                let fr = if fr_rule == 1 { tiny_skia::FillRule::EvenOdd } else { tiny_skia::FillRule::Winding };
+                                if self.clip.is_some() {
+                                    let (w, h) = (self.pixmap.width(), self.pixmap.height());
+                                    let need = match self.scratch { Some(ref p) => p.width() != w || p.height() != h, None => true };
+                                    if need { self.scratch = tiny_skia::Pixmap::new(w, h); }
+                                    if let Some(ref mut sc) = self.scratch {
+                                        sc.fill(tiny_skia::Color::TRANSPARENT);
+                                        sc.fill_path(path, &paint, fr, tiny_skia::Transform::identity(), None);
+                                    }
+                                    self.composite_clip();
+                                } else {
+                                    self.pixmap.fill_path(path, &paint, fr, tiny_skia::Transform::identity(), None);
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => { break; }
             }
         }
@@ -874,7 +960,7 @@ fn mem_info() -> (f64, f64) {
 #[derive(Clone)]
 struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_color: String, hint_outline: String, hint_fill: String, trail: String, hint_shape: String }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "auto".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string(), hint_shape: "".to_string() } }
+    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "on".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string(), hint_shape: "".to_string() } }
 }
 fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     let sub = format!("Software\\JadeCursor\\Companion\\Settings\\{}", reg_id);
@@ -887,7 +973,8 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     if let Some(sc) = reg_dword(&sub, "Scale") { s.scale_pct = (sc as i32).clamp(50, 200); any = true; }
     if let Some(h) = reg_str(&sub, "HotspotHint") {
         let h = h.trim().to_lowercase();
-        if h == "off" || h == "auto" || h == "always" { s.hint = h; any = true; }
+        if h == "off" { s.hint = "off".to_string(); any = true; }
+        else if h == "on" || h == "auto" || h == "always" { s.hint = "on".to_string(); any = true; }
     }
     if let Some(t) = reg_str(&sub, "Prop_toy") {
         let t = t.trim().to_lowercase();
@@ -937,6 +1024,9 @@ fn main() {
     let mut start_y: Option<i32> = None;
     let mut restore_only = false;
     let mut dump_dir: Option<PathBuf> = None;
+    let mut sim_name: Option<String> = None;
+    let mut dump_frames_dir: Option<PathBuf> = None;
+    let mut dump_interval_ms: u64 = 80;
     let mut autocast_ms: u64 = 0;
     let mut preview_rect: Option<(i32, i32, i32, i32)> = None;
     let mut preview_hwnd: isize = 0;
@@ -965,6 +1055,9 @@ fn main() {
             "--watch-reg" => { watch_reg = true; }
             "--restore" => { restore_only = true; }
             "--dump" if i + 1 < args.len() => { dump_dir = Some(PathBuf::from(&args[i + 1])); i += 1; }
+            "--sim" if i + 1 < args.len() => { sim_name = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--dump-frames" if i + 1 < args.len() => { dump_frames_dir = Some(PathBuf::from(&args[i + 1])); i += 1; }
+            "--dump-interval" if i + 1 < args.len() => { dump_interval_ms = args[i + 1].parse().unwrap_or(80).max(16); i += 1; }
             "--autocast" if i + 1 < args.len() => { autocast_ms = args[i + 1].parse().unwrap_or(0); i += 1; }
             "--preview" if i + 4 < args.len() => {
                 let x = args[i + 1].parse::<i32>().unwrap_or(0);
@@ -993,13 +1086,18 @@ fn main() {
     let mut settings = read_reg_settings(&reg_id).unwrap_or_default();
     if let Some(ref m) = cli_mode { if m == "replace" || m == "follow" { settings.mode = m.clone(); } }
     if let Some(sc) = cli_scale { settings.scale_pct = sc; }
-    if let Some(ref h) = cli_hint { if h == "off" || h == "auto" || h == "always" { settings.hint = h.clone(); } }
+    if let Some(ref h) = cli_hint {
+        if h == "off" { settings.hint = "off".to_string(); }
+        else if h == "on" || h == "auto" || h == "always" { settings.hint = "on".to_string(); }
+    }
     if let Some(ref t) = cli_toy { if t == "yarn" || t == "mouse" || t == "paper" || t == "none" { settings.toy = t.clone(); } }
     if let Some(ref hc) = cli_hint_color { if hc == "default" || hc == "custom" || hc == "contrast" { settings.hint_color = hc.clone(); } }
     if let Some(ref ho) = cli_outline { if parse_hex(ho).is_some() { settings.hint_outline = ho.trim().to_string(); } }
     if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
     if let Some(ref tr) = cli_trail { if tr == "short" || tr == "normal" || tr == "long" { settings.trail = tr.clone(); } }
     if let Some(ref hs) = cli_hintshape { if hs == "default" || hs == "ring" || hs == "wand" || hs == "wand-a" || hs == "wand-b" || hs == "wand-c" || hs == "wand-d" || hs == "star-a" || hs == "star-b" || hs == "star-c" || hs == "star-d" { settings.hint_shape = hs.clone(); } }
+    let sim_mode = sim_name.is_some();
+    if sim_mode && preview_rect.is_none() { preview_rect = Some((0, 0, 480, 480)); }
     let preview_mode = preview_rect.is_some();
     let (stage_x, stage_y, stage_w, stage_h) = preview_rect.unwrap_or((0, 0, 1, 1));
     if preview_mode { settings.mode = "follow".to_string(); }
@@ -1226,6 +1324,14 @@ fn main() {
     let mut reg_fail_logged = false;
     let mut sleep_skip = false;
     let mut autocast_done = false;
+    let mut dump_next = Instant::now();
+    let mut dump_idx: u32 = 0;
+    if let Some(ref dd) = dump_frames_dir {
+        let _ = fs::create_dir_all(dd);
+        let _ = fs::write(dd.join("frames.csv"), "idx,t_ms,state,w,h\n");
+    }
+    let mut sim_last = (-99999i32, -99999i32);
+    let mut sim_fired = [false; 12];
     let mut hint_out_cache: ([u8; 3], [u8; 3]) = ([255, 255, 255], [255, 59, 48]);
     let mut hint_bg_at = Instant::now() - Duration::from_secs(5);
     let mut hint_bg_pos: (i32, i32) = (-99999, -99999);
@@ -1361,8 +1467,59 @@ fn main() {
         let dt = elapsed.as_secs_f64().clamp(1.0 / 240.0, 1.0 / 20.0);
         last_frame = now;
 
+        // synthetic demo driver (deterministic visual verification of fairy states)
+        if sim_mode {
+            let ems = t_start.elapsed().as_millis() as u64;
+            const WP: &[(u64, f64, f64)] = &[
+                (0, 240.0, 300.0), (500, 240.0, 300.0), (1300, 70.0, 300.0), (2000, 410.0, 300.0),
+                (2500, 410.0, 70.0), (3100, 80.0, 400.0), (4400, 80.0, 400.0), (4600, 90.0, 400.0),
+                (5200, 90.0, 400.0), (9500, 90.0, 400.0), (9800, 210.0, 330.0), (10100, 160.0, 200.0),
+                (10400, 270.0, 190.0), (10650, 120.0, 280.0), (11200, 260.0, 280.0), (18500, 260.0, 280.0),
+                (18800, 320.0, 250.0), (20200, 320.0, 250.0),
+            ];
+            let mut px = 240.0f64; let mut py = 300.0f64;
+            for k in 0..WP.len() - 1 {
+                if ems >= WP[k].0 && ems <= WP[k + 1].0 {
+                    let span = (WP[k + 1].0 - WP[k].0).max(1) as f64;
+                    let u = ((ems - WP[k].0) as f64 / span).clamp(0.0, 1.0);
+                    let sm = u * u * (3.0 - 2.0 * u);
+                    px = WP[k].1 + (WP[k + 1].1 - WP[k].1) * sm;
+                    py = WP[k].2 + (WP[k + 1].2 - WP[k].2) * sm;
+                    break;
+                }
+            }
+            if ems >= WP[WP.len() - 1].0 { px = WP[WP.len() - 1].1; py = WP[WP.len() - 1].2; }
+            let sx = (px * stage_w as f64 / 480.0).round() as i32;
+            let sy = (py * stage_h as f64 / 480.0).round() as i32;
+            cur_x = sx; cur_y = sy; has_cursor = true;
+            if (sx, sy) != sim_last {
+                sim_last = (sx, sy);
+                let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, sx as f64).into(), v8::Number::new(scope, sy as f64).into(), v8::Number::new(scope, ems as f64).into());
+            }
+            let fire = |idx: usize, on: bool, sim_fired: &mut [bool; 12]| -> bool {
+                if on && !sim_fired[idx] { sim_fired[idx] = true; true } else { false }
+            };
+            if fire(0, ems >= 3200, &mut sim_fired) {
+                let _ = call_fn!(scope, fn_press, recv_val, s_left, v8::Number::new(scope, sx as f64).into(), v8::Number::new(scope, sy as f64).into(), v8::Number::new(scope, ems as f64).into());
+            }
+            if fire(1, ems >= 4600, &mut sim_fired) {
+                let _ = call_fn!(scope, fn_press, recv_val, s_right, v8::Number::new(scope, sx as f64).into(), v8::Number::new(scope, sy as f64).into(), v8::Number::new(scope, ems as f64).into());
+            }
+            for (idx, t) in [(2usize, 5200u64), (3, 5340), (4, 5480)] {
+                if fire(idx, ems >= t, &mut sim_fired) {
+                    let _ = call_fn!(scope, fn_scroll, recv_val, v8::Number::new(scope, 0.0).into(), v8::Number::new(scope, 120.0).into(), v8::Number::new(scope, ems as f64).into());
+                }
+            }
+            if fire(5, ems >= 9500, &mut sim_fired) {
+                let _ = call_fn!(scope, fn_grab, recv_val, v8::Number::new(scope, 2.0).into(), v8::Number::new(scope, 0.0).into());
+            }
+            if fire(6, ems >= 10480, &mut sim_fired) {
+                let _ = call_fn!(scope, fn_drop, recv_val);
+            }
+        }
         // pointer polling
         let mut p = POINT { x: 0, y: 0 };
+        if !sim_mode {
         if preview_mode { has_cursor = false; }
         if unsafe { GetCursorPos(&mut p) } != 0 {
             let (mx, my) = if preview_mode { (p.x - stage_x, p.y - stage_y) } else { (p.x, p.y) };
@@ -1379,8 +1536,9 @@ fn main() {
                 }
             }
         }
+        }
         // hook events
-        let n_ev = unsafe { EVN };
+        let n_ev = if sim_mode { unsafe { EVN = 0; } 0 } else { unsafe { EVN } };
         if n_ev > 0 {
             let mut evs = [EV0; 128];
             for k in 0..n_ev { evs[k] = unsafe { EVQ[k] }; }
@@ -1462,7 +1620,7 @@ fn main() {
             if n_ops > f_cap { n_ops = f_cap; }
             let ops: &[f32] = unsafe { std::slice::from_raw_parts(f_ptr, n_ops) };
             raster.rasterize(ops);
-            let hint_on = match settings.hint.as_str() { "always" => true, "auto" => settings.mode == "replace", _ => false };
+            let hint_on = settings.hint != "off";
             if hint_on && has_cursor {
                 let hx = cur_x - ox; let hy = cur_y - oy;
                 let (h_out, h_fill) = match settings.hint_color.as_str() {
@@ -1524,6 +1682,22 @@ fn main() {
             }
             frames += 1;
             fps_win_frames += 1;
+            if let Some(ref dd) = dump_frames_dir {
+                if dump_next <= Instant::now() {
+                    unsafe {
+                        if !dib.bits.is_null() && tick_w > 0 && tick_h > 0 {
+                            let len = (tick_w as usize) * (tick_h as usize) * 4;
+                            let sl = std::slice::from_raw_parts(dib.bits, len);
+                            let _ = fs::write(dd.join(format!("f_{:05}.bgra", dump_idx)), sl);
+                        }
+                    }
+                    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(dd.join("frames.csv")) {
+                        let _ = writeln!(f, "{},{},{},{},{}", dump_idx, t_start.elapsed().as_millis(), state, tick_w, tick_h);
+                    }
+                    dump_idx += 1;
+                    dump_next = Instant::now() + Duration::from_millis(dump_interval_ms);
+                }
+            }
 
             // yarn ball overlay (second layered window)
             if parts.len() >= 12 && !ball_hwnd.is_null() {

@@ -406,11 +406,15 @@ namespace JadeUi
             var g = e.Graphics;
             Ui.SetupGfx(g);
             bool en = Enabled;
-            // label
-            Ui.Text(g, Text, Ui.F(9.5f, false), en ? Ui.TextHi : Ui.TextLo, new RectangleF(0, 0, Width - Ui.P(56), Height), StringAlignment.Near);
-            // switch
+            string label = Text ?? "";
+            Font lf = Ui.F(10f, false);
+            // label + switch directly after the text (no long empty gap)
             float sw = Ui.P(46), sh = Ui.P(24);
-            var r = new RectangleF(Width - sw - Ui.P(2), (Height - sh) / 2f, sw, sh);
+            float lw = label.Length > 0 ? g.MeasureString(label, lf).Width : 0f;
+            float swX = label.Length > 0 ? lw + Ui.P(10) : Width - sw - Ui.P(2);
+            if (swX + sw + Ui.P(2) > Width) swX = Math.Max(0f, Width - sw - Ui.P(2));
+            Ui.Text(g, label, lf, en ? Ui.TextHi : Ui.TextLo, new RectangleF(0, 0, Math.Max(1f, swX - Ui.P(6)), Height), StringAlignment.Near);
+            var r = new RectangleF(swX, (Height - sh) / 2f, sw, sh);
             Color track = Color.FromArgb(en ? 34 : 20, 255, 255, 255);
             if (en)
             {
@@ -566,7 +570,7 @@ namespace JadeUi
                 float txk = x0 + i / (float)(Sizes.Length - 1) * (x1 - x0);
                 Color c = (i == index) ? Ui.Accent : Ui.TextLo;
                 var lr = new RectangleF(txk - Ui.P(24), ty + th + Ui.P(10), Ui.P(48), Ui.P(18));
-                Ui.Text(g, kv.Value, Ui.F(8.5f, i == index), c, lr, StringAlignment.Center);
+                Ui.Text(g, kv.Value, Ui.F(9f, i == index), c, lr, StringAlignment.Center);
             }
             // thumb
             float kd = Ui.P(20) + ((hover || dragging) ? Ui.P(2) : 0);
@@ -647,12 +651,12 @@ namespace JadeUi
                     using (var p = Ui.Round(sr, srad))
                     using (var b = new LinearGradientBrush(new RectangleF(sr.X, sr.Y, Math.Max(2f, sr.Width), Math.Max(2f, sr.Height)), Color.FromArgb(52, 211, 153), Color.FromArgb(45, 212, 191), 0f))
                         g.FillPath(b, p);
-                    Ui.Text(g, items[i], Ui.F(9f, true), Ui.AccentText, sr, StringAlignment.Center);
+                    Ui.Text(g, items[i], Ui.F(9.8f, true), Ui.AccentText, sr, StringAlignment.Center);
                 }
                 else
                 {
                     if (i == hoverIndex) Ui.FillRound(g, sr, Color.FromArgb(26, 255, 255, 255), srad);
-                    Ui.Text(g, items[i], Ui.F(9f, false), i == hoverIndex ? Color.White : Ui.TextMid, sr, StringAlignment.Center);
+                    Ui.Text(g, items[i], Ui.F(9.8f, false), i == hoverIndex ? Color.White : Ui.TextMid, sr, StringAlignment.Center);
                 }
             }
         }
@@ -716,13 +720,13 @@ namespace JadeUi
                 {
                     Ui.FillRound(g, sr, Color.FromArgb(48, 52, 211, 153), rad);
                     Ui.StrokeRound(g, sr, Color.FromArgb(165, 52, 211, 153), rad, Math.Max(1f, Ui.S));
-                    Ui.Text(g, items[i], Ui.F(9f, true), Color.FromArgb(209, 250, 229), sr, StringAlignment.Center);
+                    Ui.Text(g, items[i], Ui.F(9.8f, true), Color.FromArgb(209, 250, 229), sr, StringAlignment.Center);
                 }
                 else
                 {
                     if (i == hoverIndex) Ui.FillRound(g, sr, Color.FromArgb(26, 255, 255, 255), rad);
                     Ui.StrokeRound(g, sr, Color.FromArgb(42, 255, 255, 255), rad, Math.Max(1f, Ui.S));
-                    Ui.Text(g, items[i], Ui.F(9f, false), i == hoverIndex ? Color.White : Ui.TextMid, sr, StringAlignment.Center);
+                    Ui.Text(g, items[i], Ui.F(9.8f, false), i == hoverIndex ? Color.White : Ui.TextMid, sr, StringAlignment.Center);
                 }
             }
         }
@@ -898,7 +902,7 @@ namespace JadeUi
                 string s = lines[li];
                 Color c = s.StartsWith("!") ? Color.FromArgb(253, 186, 116) : Ui.TextMid;
                 if (s.StartsWith("!")) s = s.Substring(1);
-                Ui.Text(g, s, Ui.F(8.5f, false), c, new RectangleF(Ui.P(12), Ui.P(8) + i * LineH, Width - Ui.P(24), LineH), StringAlignment.Near);
+                Ui.Text(g, s, Ui.F(9.2f, false), c, new RectangleF(Ui.P(12), Ui.P(8) + i * LineH, Width - Ui.P(24), LineH), StringAlignment.Near);
             }
             g.ResetClip();
             if (max > 0)
@@ -939,7 +943,7 @@ namespace JadeUi
             using (var bmp = new Bitmap(1, 1))
             using (var g = Graphics.FromImage(bmp))
             {
-                textH = g.MeasureString(message, Ui.F(9.5f, false), DW - 44).Height;
+                textH = g.MeasureString(message, Ui.F(10.5f, false), DW - 44).Height;
             }
             DH = 52 + (int)Math.Ceiling(textH) + 14 + 58;
             if (DH < 150) DH = 150;
@@ -966,8 +970,8 @@ namespace JadeUi
         {
             PaintGlass(e.Graphics);
             var g = e.Graphics;
-            Ui.Text(g, title, Ui.F(12.5f, true), Color.White, Ui.R(22, 16, DW - 60, 26), StringAlignment.Near);
-            Ui.Text(g, message, Ui.F(9.5f, false), Ui.TextHi, Ui.R(22, 52, DW - 44, DH - 52 - 56), StringAlignment.Near, StringAlignment.Near, true);
+            Ui.Text(g, title, Ui.F(14f, true), Color.White, Ui.R(22, 14, DW - 60, 30), StringAlignment.Near);
+            Ui.Text(g, message, Ui.F(10.5f, false), Ui.TextHi, Ui.R(22, 54, DW - 44, DH - 54 - 56), StringAlignment.Near, StringAlignment.Near, true);
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {

@@ -21,7 +21,7 @@ namespace JadeCursor
     //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
     public static class Net
     {
-        public const string SoftwareVersion = "4.7.0";
+        public const string SoftwareVersion = "4.8.0";
         // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
         public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
         public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
@@ -504,8 +504,8 @@ namespace JadeCursor
             MinimumSize = ClientSize; MaximumSize = ClientSize;
             mode = startMode == 1 ? 1 : 0;
             tabs = new GlassSegmented();
-            tabs.Items = new string[] { "鼠标主题", "光标替身" };
-            tabs.Bounds = Ui.Ri(140, 13, 200, 30);
+            tabs.Items = new string[] { "鼠标主题", "替身" };
+            tabs.Bounds = Ui.Ri(146, 12, 200, 34);
             tabs.SetSelectedSilent(mode);
             tabs.SelectedChanged += delegate
             {
@@ -659,7 +659,7 @@ namespace JadeCursor
             bool installed = inst != null;
             bool hasNew = installed && Net.CompareVersion(t.Version, inst) > 0;
             bool active = installed && Program.UiIsStoreThemeActive(t);
-            float right = DW - 24 - 12, y = 112 + i * 84 + 24, w = 58, h = 28, gap = 8;
+            float right = DW - 24 - 14, y = 112 + i * 84 + 21, w = 64, h = 32, gap = 8;
             float x = right;
             if (!installed) { x -= w; res.Add(new RowBtn { Label = "安装", Action = 0, Style = 0, Rect = Ui.R(x, y, w, h) }); }
             else
@@ -687,7 +687,7 @@ namespace JadeCursor
             bool installed = ent != null;
             bool active = installed && Program.UiCompanionEnabled() && string.Equals(Program.UiCompanionActive(), c.Id, StringComparison.OrdinalIgnoreCase);
             bool hasNew = installed && !builtin && Net.CompareVersion(c.Version, ent.Version ?? "") > 0;
-            float right = DW - 24 - 12, y = 112 + i * 84 + 23, w = 58, h = 28, gap = 8;
+            float right = DW - 24 - 14, y = 112 + i * 84 + 21, w = 64, h = 32, gap = 8;
             float x = right;
             if (!installed)
             {
@@ -708,7 +708,7 @@ namespace JadeCursor
             var g = e.Graphics;
             var ic = TrayUiState.AppIcon();
             if (ic != null) g.DrawImage(ic, Ui.R(24, 16, 24, 24));
-            Ui.Text(g, "主题库", Ui.F(14f, true), Color.White, Ui.R(56, 12, 86, 32), StringAlignment.Near);
+            Ui.Text(g, "主题库", Ui.F(15f, true), Color.White, Ui.R(56, 12, 86, 34), StringAlignment.Near, StringAlignment.Center, false);
 
             xClose = DW - 46; yClose = 16;
             var cr = Ui.R(xClose, yClose, 26, 26);
@@ -720,7 +720,7 @@ namespace JadeCursor
                 g.DrawLine(pen, cx - k, cy + k, cx + k, cy - k);
             }
 
-            Ui.Text(g, status, Ui.F(8.2f, false), busy ? Ui.Amber : Ui.TextMid, Ui.R(24, 68, DW - 48, 20), StringAlignment.Near);
+            Ui.Text(g, status, Ui.F(9.5f, false), busy ? Ui.Amber : Ui.TextMid, Ui.R(24, 66, DW - 48, 22), StringAlignment.Near, StringAlignment.Center, false);
             if (mode == 0) PaintThemes(g); else PaintCompanions(g);
         }
 
@@ -742,33 +742,33 @@ namespace JadeCursor
                 var r = RowRect(i);
                 bool hov = (hover == i);
                 Ui.Glass(g, r, Ui.P(14), 16, hov, false);
-                Ui.Text(g, t.Name, Ui.F(10.5f, true), Color.White, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 8, 340, 22), StringAlignment.Near);
+                Ui.Text(g, t.Name, Ui.F(11.5f, true), Color.White, Ui.R(r.X / Ui.S + 18, r.Y / Ui.S + 7, 340, 24), StringAlignment.Near, StringAlignment.Center, false);
                 string inst = Net.InstalledVersion(t);
                 bool hasNew = inst != null && Net.CompareVersion(t.Version, inst) > 0;
                 bool installed = inst != null;
                 bool active = installed && Program.UiIsStoreThemeActive(t);
-                float chipX = r.X / Ui.S + 16 + Ui.Measure(g, t.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
-                if (installed) Ui.Chip(g, active ? ("使用中 · v" + inst) : (installed && !hasNew ? ("已装 v" + inst) : ("已装 v" + inst + " · 可更新")), Ui.F(7.5f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
-                Ui.Text(g, t.Summary, Ui.F(8.2f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 33, r.Width / Ui.S - 220, 18), StringAlignment.Near);
-                Ui.Text(g, "v" + t.Version + " · " + (t.Size / 1048576.0).ToString("0.0") + " MB", Ui.F(8f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 52, r.Width / Ui.S - 220, 16), StringAlignment.Near);
+                float chipX = r.X / Ui.S + 18 + Ui.Measure(g, t.Name, Ui.F(11.5f, true)).Width / Ui.S + 10;
+                if (installed) Ui.Chip(g, active ? ("使用中 · v" + inst) : (installed && !hasNew ? ("已装 v" + inst) : ("已装 v" + inst + " · 可更新")), Ui.F(8.8f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 10), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                Ui.Text(g, t.Summary, Ui.F(9.2f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 18, r.Y / Ui.S + 33, r.Width / Ui.S - 236, 20), StringAlignment.Near, StringAlignment.Center, false);
+                Ui.Text(g, "v" + t.Version + " · " + (t.Size / 1048576.0).ToString("0.0") + " MB", Ui.F(9f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 18, r.Y / Ui.S + 53, r.Width / Ui.S - 236, 18), StringAlignment.Near, StringAlignment.Center, false);
                 foreach (var b in ButtonsFor(i))
                 {
                     bool bh = (hoverBtnRow == i && hoverBtnAction == b.Action);
                     if (b.Style == 0)
                     {
                         Ui.FillRound(g, b.Rect, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), Ui.P(10));
-                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Ui.AccentText, b.Rect, StringAlignment.Center);
+                        Ui.Text(g, b.Label, Ui.F(9.5f, true), Ui.AccentText, b.Rect, StringAlignment.Center);
                     }
                     else if (b.Style == 2)
                     {
                         if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(170, 248, 113, 113), Ui.P(10));
-                        Ui.Text(g, b.Label, Ui.F(8.6f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
+                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
                     }
                     else
                     {
                         if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(40, 255, 255, 255), Ui.P(10));
                         Ui.StrokeRound(g, b.Rect, Color.FromArgb(90, 255, 255, 255), Ui.P(10), Math.Max(1f, Ui.S));
-                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Color.FromArgb(235, 240, 246, 250), b.Rect, StringAlignment.Center);
+                        Ui.Text(g, b.Label, Ui.F(9.5f, true), Color.FromArgb(235, 240, 246, 250), b.Rect, StringAlignment.Center);
                     }
                 }
             }
@@ -792,38 +792,41 @@ namespace JadeCursor
                 var r = RowRect(i);
                 bool hov = (hover == i);
                 Ui.Glass(g, r, Ui.P(14), 16, hov, false);
-                Ui.Text(g, c.Name, Ui.F(10.5f, true), Color.White, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 8, 340, 22), StringAlignment.Near);
+                bool isBuiltinComp = string.Equals(c.Id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
+                string compName = isBuiltinComp ? Companion.BuiltinName : c.Name;
+                string compSummary = isBuiltinComp ? Companion.BuiltinSummary : (c.Summary ?? "");
+                Ui.Text(g, compName, Ui.F(11.5f, true), Color.White, Ui.R(r.X / Ui.S + 18, r.Y / Ui.S + 7, 340, 24), StringAlignment.Near, StringAlignment.Center, false);
                 var ent = FindCompEntry(c.Id);
-                bool builtin = (ent != null && ent.Builtin) || string.Equals(c.Id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
+                bool builtin = (ent != null && ent.Builtin) || isBuiltinComp;
                 bool installed = ent != null;
                 bool active = installed && Program.UiCompanionEnabled() && string.Equals(Program.UiCompanionActive(), c.Id, StringComparison.OrdinalIgnoreCase);
                 bool hasNew = installed && !builtin && Net.CompareVersion(c.Version, ent.Version ?? "") > 0;
-                float chipX = r.X / Ui.S + 16 + Ui.Measure(g, c.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
+                float chipX = r.X / Ui.S + 18 + Ui.Measure(g, compName, Ui.F(11.5f, true)).Width / Ui.S + 10;
                 if (builtin)
-                    Ui.Chip(g, active ? "使用中 · 内置" : "内置", Ui.F(7.5f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                    Ui.Chip(g, active ? "使用中 · 内置" : "内置", Ui.F(8.8f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 10), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
                 else if (installed)
-                    Ui.Chip(g, active ? ("使用中 · v" + ent.Version) : (hasNew ? ("已装 v" + ent.Version + " · 可更新") : ("已装 v" + ent.Version)), Ui.F(7.5f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
-                Ui.Text(g, c.Summary ?? "", Ui.F(8.2f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 33, r.Width / Ui.S - 220, 18), StringAlignment.Near);
+                    Ui.Chip(g, active ? ("使用中 · v" + ent.Version) : (hasNew ? ("已装 v" + ent.Version + " · 可更新") : ("已装 v" + ent.Version)), Ui.F(8.8f, false), Ui.P(chipX), Ui.P(r.Y / Ui.S + 10), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                Ui.Text(g, compSummary, Ui.F(9.2f, false), Ui.TextMid, Ui.R(r.X / Ui.S + 18, r.Y / Ui.S + 33, r.Width / Ui.S - 236, 20), StringAlignment.Near, StringAlignment.Center, false);
                 string szTxt = c.Size >= 1048576 ? (" · " + (c.Size / 1048576.0).ToString("0.0") + " MB") : (c.Size > 0 ? " · " + Math.Max(1, c.Size / 1024) + " KB" : "");
-                Ui.Text(g, "v" + c.Version + szTxt, Ui.F(8f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 16, r.Y / Ui.S + 52, r.Width / Ui.S - 220, 16), StringAlignment.Near);
+                Ui.Text(g, "v" + c.Version + szTxt, Ui.F(9f, false), Ui.TextLo, Ui.R(r.X / Ui.S + 18, r.Y / Ui.S + 53, r.Width / Ui.S - 236, 18), StringAlignment.Near, StringAlignment.Center, false);
                 foreach (var b in ButtonsForCompanion(i))
                 {
                     bool bh = (hoverBtnRow == i && hoverBtnAction == b.Action);
                     if (b.Style == 0)
                     {
                         Ui.FillRound(g, b.Rect, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), Ui.P(10));
-                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Ui.AccentText, b.Rect, StringAlignment.Center);
+                        Ui.Text(g, b.Label, Ui.F(9.5f, true), Ui.AccentText, b.Rect, StringAlignment.Center);
                     }
                     else if (b.Style == 2)
                     {
                         if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(170, 248, 113, 113), Ui.P(10));
-                        Ui.Text(g, b.Label, Ui.F(8.6f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
+                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
                     }
                     else
                     {
                         if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(40, 255, 255, 255), Ui.P(10));
                         Ui.StrokeRound(g, b.Rect, Color.FromArgb(90, 255, 255, 255), Ui.P(10), Math.Max(1f, Ui.S));
-                        Ui.Text(g, b.Label, Ui.F(8.6f, true), Color.FromArgb(235, 240, 246, 250), b.Rect, StringAlignment.Center);
+                        Ui.Text(g, b.Label, Ui.F(9.5f, true), Color.FromArgb(235, 240, 246, 250), b.Rect, StringAlignment.Center);
                     }
                 }
             }

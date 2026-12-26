@@ -134,13 +134,13 @@ namespace JadeCursor
             btnCancel = new GlassButton();
             btnCancel.Kind = GlassButton.Kinds.Ghost;
             btnCancel.Text = "取消";
-            btnCancel.Bounds = Ui.Ri(DW - 20 - 96, DH - 48, 96, 32);
+            btnCancel.Bounds = Ui.Ri(DW - 24 - 104, DH - 20 - 38, 104, 38);
             btnCancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(btnCancel);
             btnOk = new GlassButton();
             btnOk.Kind = GlassButton.Kinds.Primary;
             btnOk.Text = "确定";
-            btnOk.Bounds = Ui.Ri(DW - 20 - 96 - 10 - 116, DH - 48, 116, 32);
+            btnOk.Bounds = Ui.Ri(DW - 24 - 104 - 12 - 132, DH - 20 - 38, 132, 38);
             btnOk.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(btnOk);
         }
@@ -159,7 +159,7 @@ namespace JadeCursor
         {
             PaintGlass(e.Graphics);
             var g = e.Graphics;
-            Ui.Text(g, "热点提示样式", Ui.F(13f, true), Color.White, Ui.R(24, 14, 240, 28), StringAlignment.Near);
+            Ui.Text(g, "热点提示样式", Ui.F(14.5f, true), Color.White, Ui.R(24, 12, 260, 32), StringAlignment.Near, StringAlignment.Center, false);
             Color col = segColor.SelectedIndex == 1 ? swOutline.Value : Color.FromArgb(255, 59, 48);
             Color fil = segColor.SelectedIndex == 1 ? swFill.Value : Color.White;
             for (int i = 0; i < Styles.Length; i++)
@@ -188,11 +188,11 @@ namespace JadeCursor
                         g.DrawImage(img, box);
                     }
                 }
-                Ui.Text(g, st.Label, Ui.F(8f, sel), sel ? Color.White : Ui.TextMid, new RectangleF(r.X, r.Y + Ui.P(86), r.Width, Ui.P(20)), StringAlignment.Center);
+                Ui.Text(g, st.Label, Ui.F(9.2f, sel), sel ? Color.White : Ui.TextMid, new RectangleF(r.X, r.Y + Ui.P(85), r.Width, Ui.P(22)), StringAlignment.Center);
             }
-            Ui.Text(g, "配色", Ui.F(9.5f, true), Ui.TextHi, Ui.R(36, 310, 60, 22), StringAlignment.Near);
+            Ui.Text(g, "配色", Ui.F(10.5f, true), Ui.TextHi, Ui.R(36, 302, 60, 32), StringAlignment.Near, StringAlignment.Center, false);
             if (segColor.SelectedIndex == 2)
-                Ui.Text(g, "自动反差", Ui.F(8.2f, false), Ui.TextLo, Ui.R(540, 310, 80, 20), StringAlignment.Far);
+                Ui.Text(g, "自动反差", Ui.F(9.5f, false), Ui.TextLo, Ui.R(528, 302, 80, 32), StringAlignment.Far, StringAlignment.Center, false);
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {

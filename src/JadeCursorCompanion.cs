@@ -21,7 +21,7 @@ namespace JadeCursor
     {
         public string Mode = "replace";
         public int Scale = 100;
-        public string Hint = "auto";
+        public string Hint = "on";
         public string HintColor = "default"; // default | custom | contrast
         public string HintOutline = "#FF3B30";
         public string HintFill = "#FFFFFF";
@@ -78,7 +78,7 @@ namespace JadeCursor
     public static class Companion
     {
         public const string BuiltinId = "cat-cursor";
-        public const string BuiltinName = "猫光标";
+        public const string BuiltinName = "猫";
         public const string BuiltinVersion = "1.0.0";
         public const string BuiltinSummary = "从网页里跳出来的黑猫 · 原版引擎，追着你的鼠标玩";
         static Process proc;
@@ -136,7 +136,8 @@ namespace JadeCursor
                         object sc = k.GetValue("Scale");
                         if (sc != null) { int v = Convert.ToInt32(sc); if (v >= 50 && v <= 200) s.Scale = v; }
                         string h = (k.GetValue("HotspotHint") as string ?? "").ToLowerInvariant();
-                        if (h == "off" || h == "auto" || h == "always") s.Hint = h;
+                        if (h == "off") s.Hint = "off";
+                        else if (h == "on" || h == "auto" || h == "always") s.Hint = "on";
                         string hc = (k.GetValue("HintColor") as string ?? "").ToLowerInvariant();
                         if (hc == "default" || hc == "custom" || hc == "contrast") s.HintColor = hc;
                         string ho = (k.GetValue("HintOutline") as string ?? "").Trim();
@@ -173,7 +174,7 @@ namespace JadeCursor
             {
                 k.SetValue("Mode", s.Mode == "follow" ? "follow" : "replace", RegistryValueKind.String);
                 k.SetValue("Scale", Math.Max(50, Math.Min(200, s.Scale)), RegistryValueKind.DWord);
-                k.SetValue("HotspotHint", (s.Hint == "off" || s.Hint == "always") ? s.Hint : "auto", RegistryValueKind.String);
+                k.SetValue("HotspotHint", s.Hint == "off" ? "off" : "on", RegistryValueKind.String);
                 k.SetValue("HintColor", (s.HintColor == "custom" || s.HintColor == "contrast") ? s.HintColor : "default", RegistryValueKind.String);
                 k.SetValue("HintOutline", IsHexColor(s.HintOutline) ? s.HintOutline : "#FF3B30", RegistryValueKind.String);
                 k.SetValue("HintFill", IsHexColor(s.HintFill) ? s.HintFill : "#FFFFFF", RegistryValueKind.String);
@@ -223,10 +224,6 @@ namespace JadeCursor
                     {
                         string v = bk.GetValue("Version") as string;
                         if (!string.IsNullOrEmpty(v)) builtin.Version = v;
-                        string nm = bk.GetValue("Name") as string;
-                        if (!string.IsNullOrEmpty(nm)) builtin.Name = nm;
-                        string sm = bk.GetValue("Summary") as string;
-                        if (!string.IsNullOrEmpty(sm)) builtin.Summary = sm;
                     }
                 }
             }
@@ -503,7 +500,7 @@ namespace JadeCursor
             var st = ReadStatus();
             if (!st.Running) return "未运行";
             string s = "运行中";
-            if (st.Mode.Length > 0) s += " · " + (st.Mode == "replace" ? "替换光标" : "跟随光标");
+            if (st.Mode.Length > 0) s += " · " + (st.Mode == "replace" ? "replace" : "follow");
             if (st.State.Length > 0) s += " · " + st.State;
             if (st.Suspended) s += " · 已挂起";
             if (st.Fps > 0) s += " · " + st.Fps.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " fps";
@@ -523,9 +520,10 @@ namespace JadeCursor
         }
         List<Item> items = new List<Item>();
         int hover = -1, hoverBtn = 0; // hoverBtn 1 = apply button
+        int scroll;
         public event Action<int> ApplyRequested;
         public event Action<int> PreviewRequested;
-        const int RowH = 64, Gap = 8;
+        const float RowH = 96f, Gap = 10f, RightGutter = 14f;
 
         public CompanionList()
         {
@@ -539,20 +537,23 @@ namespace JadeCursor
         {
             items = list ?? new List<Item>();
             hover = -1; hoverBtn = 0;
+            scroll = 0;
             Invalidate();
         }
-        RectangleF RowRect(int i) { return new RectangleF(Ui.P(10), Ui.P(8 + i * (RowH + Gap)), Width - Ui.P(20), Ui.P(RowH)); }
+        float ContentH { get { return items.Count <= 0 ? 0f : items.Count * RowH + (items.Count - 1) * Gap; } }
+        float ViewH { get { return Height / Ui.S; } }
+        RectangleF RowRect(int i) { return new RectangleF(0f, Ui.P(i * (RowH + Gap) - scroll), Width - Ui.P(RightGutter), Ui.P(RowH)); }
         RectangleF LogoRect(int i)
         {
             var r = RowRect(i);
-            float d = Ui.P(44);
-            return new RectangleF(r.X + Ui.P(12), r.Y + (r.Height - d) / 2f, d, d);
+            float d = Ui.P(64);
+            return new RectangleF(r.X + Ui.P(18), r.Y + (r.Height - d) / 2f, d, d);
         }
         RectangleF ApplyRect(int i)
         {
             var r = RowRect(i);
-            float w = Ui.P(58), h = Ui.P(28);
-            return new RectangleF(r.Right - w - Ui.P(16), r.Y + (r.Height - h) / 2f, w, h);
+            float w = Ui.P(88), h = Ui.P(38);
+            return new RectangleF(r.Right - w - Ui.P(18), r.Y + (r.Height - h) / 2f, w, h);
         }
         int RowAt(int x, int y)
         {
@@ -567,6 +568,14 @@ namespace JadeCursor
             if (nh != hover || nk != hoverBtn) { hover = nh; hoverBtn = nk; Invalidate(); }
         }
         protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverBtn = 0; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            float max = Math.Max(0f, ContentH - ViewH);
+            scroll = (int)Math.Max(0, Math.Min(max, scroll + (e.Delta > 0 ? -56 : 56)));
+            hover = -1; hoverBtn = 0;
+            Invalidate();
+        }
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
@@ -587,34 +596,48 @@ namespace JadeCursor
         {
             var g = e.Graphics;
             Ui.SetupGfx(g);
+            float max = Math.Max(0f, ContentH - ViewH);
+            if (scroll > max) scroll = (int)max;
+            float rowW = (Width - Ui.P(RightGutter)) / Ui.S;
             for (int i = 0; i < items.Count; i++)
             {
                 var it = items[i];
                 var r = RowRect(i);
+                if (r.Bottom < 0 || r.Top > Height + 1) continue;
                 bool hov = (hover == i);
-                Ui.Glass(g, r, Ui.P(14), 16, hov || it.Active, false);
-                if (it.Active) Ui.StrokeRound(g, r, Color.FromArgb(120, 52, 211, 153), Ui.P(14), Math.Max(1f, 1.2f * Ui.S));
+                Ui.Glass(g, r, Ui.P(16), 16, hov || it.Active, false);
+                if (it.Active) Ui.StrokeRound(g, r, Color.FromArgb(130, 52, 211, 153), Ui.P(16), Math.Max(1f, 1.2f * Ui.S));
                 float rx = r.X / Ui.S, ry = r.Y / Ui.S;
-                CompanionLogos.Draw(g, it.Entry, LogoRect(i), Ui.P(11));
-                Ui.Text(g, it.Entry.Name, Ui.F(10.5f, true), Color.White, Ui.R(rx + 68, ry + 8, 260, 22), StringAlignment.Near);
-                float chipX = rx + 68 + Ui.Measure(g, it.Entry.Name, Ui.F(10.5f, true)).Width / Ui.S + 10;
+                CompanionLogos.Draw(g, it.Entry, LogoRect(i), Ui.P(14));
+                float tx = rx + 98;
+                Ui.Text(g, it.Entry.Name, Ui.F(12.5f, true), Color.White, Ui.R(tx, ry + 13, rowW - 98 - 130, 26), StringAlignment.Near, StringAlignment.Center, false);
+                float chipX = tx + Ui.Measure(g, it.Entry.Name, Ui.F(12.5f, true)).Width / Ui.S + 10;
+                Font cf = Ui.F(9f, false);
                 if (it.Entry.Builtin)
-                    Ui.Chip(g, "内置", Ui.F(7.5f, false), Ui.P(chipX), Ui.P(ry + 11), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                    Ui.Chip(g, "内置", cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
                 else
-                    Ui.Chip(g, "v" + it.Entry.Version, Ui.F(7.5f, false), Ui.P(chipX), Ui.P(ry + 11), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
-                Ui.Text(g, it.Entry.Summary ?? "", Ui.F(8.2f, false), Ui.TextMid, Ui.R(rx + 68, ry + 33, r.Width / Ui.S - 180, 18), StringAlignment.Near);
+                    Ui.Chip(g, "v" + it.Entry.Version, cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
+                Ui.Text(g, it.Entry.Summary ?? "", Ui.F(9.5f, false), Ui.TextMid, Ui.R(tx, ry + 46, rowW - 98 - 130, 24), StringAlignment.Near, StringAlignment.Center, false);
+                var br = ApplyRect(i);
+                float rad = Math.Min(Ui.P(12), br.Height / 2f);
                 if (it.Active)
                 {
-                    Ui.Chip(g, "使用中", Ui.F(8f, true), Ui.P(rx + r.Width / Ui.S - 76), Ui.P(ry + 18), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                    Ui.FillRound(g, br, Color.FromArgb(48, 52, 211, 153), rad);
+                    Ui.StrokeRound(g, br, Color.FromArgb(135, 52, 211, 153), rad, Math.Max(1f, Ui.S));
+                    Ui.Text(g, "使用中", Ui.F(10f, true), Color.FromArgb(167, 243, 208), br, StringAlignment.Center);
                 }
                 else
                 {
-                    var br = ApplyRect(i);
                     bool bh = (hoverBtn == 1 && hover == i);
-                    if (bh) Ui.FillRound(g, br, Color.FromArgb(110, 231, 183), Ui.P(10));
-                    else Ui.FillRound(g, br, Color.FromArgb(52, 211, 153), Ui.P(10));
-                    Ui.Text(g, "应用", Ui.F(8.6f, true), Ui.AccentText, br, StringAlignment.Center);
+                    Ui.FillRound(g, br, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), rad);
+                    Ui.Text(g, "应用", Ui.F(10.5f, true), Ui.AccentText, br, StringAlignment.Center);
                 }
+            }
+            if (max > 0.5f)
+            {
+                float sbH = Math.Max(Ui.P(28), (Height - Ui.P(8)) * (ViewH / ContentH));
+                float sbY = Ui.P(4) + (Height - Ui.P(8) - sbH) * (scroll / max);
+                Ui.FillRound(g, new RectangleF(Width - Ui.P(9), sbY, Ui.P(5), sbH), Color.FromArgb(120, 255, 255, 255), Ui.P(2.5f));
             }
         }
     }

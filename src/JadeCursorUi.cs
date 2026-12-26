@@ -31,7 +31,7 @@ namespace JadeCursor
         int scroll; int hover = -1;
         int hoverKind = 0;
         readonly Dictionary<string, Bitmap> previews = new Dictionary<string, Bitmap>();
-        const float CardW = 264f, CardH = 96f, Gap = 8f;
+        const float CardH = 104f, Gap = 8f, RightGutter = 14f, MinCardW = 250f;
 
         public SchemeList()
         {
@@ -50,9 +50,11 @@ namespace JadeCursor
             hoverKind = 0;
             Invalidate();
         }
-        int Cols { get { float w = Width / Ui.S; int c = (int)Math.Floor((w + Gap) / (CardW + Gap)); return Math.Max(1, c); } }
+        float GridW { get { return Math.Max(1f, Width / Ui.S - RightGutter); } }
+        int Cols { get { float w = GridW; int c = (int)Math.Floor((w + Gap) / (MinCardW + Gap)); return Math.Max(1, c); } }
+        float CardWidth { get { int c = Cols; return (GridW - (c - 1) * Gap) / c; } }
         int Rows { get { return (Items.Count + Cols - 1) / Cols; } }
-        float ContentH { get { return Rows * (CardH + Gap); } }
+        float ContentH { get { return Rows <= 0 ? 0f : Rows * CardH + (Rows - 1) * Gap; } }
         float ViewH { get { return Height / Ui.S; } }
         bool IsCurrent(SchemeEntry e)
         {
@@ -69,11 +71,11 @@ namespace JadeCursor
         bool CardXY(int i, out float x, out float y)
         {
             int cols = Cols;
-            x = (i % cols) * (CardW + Gap);
+            x = (i % cols) * (CardWidth + Gap);
             y = (i / cols) * (CardH + Gap) - scroll;
             return true;
         }
-        // v4.4.0: explicit buttons on each card — [应用] (non-current) and [移除] (themes). Rest of the card = full-forms preview.
+        // explicit buttons on each card — [应用] (non-current) and [移除] (themes); rest of card = detail preview.
         public struct CardBtn { public string Label; public int Kind; public float X, Y, W, H; }
         List<CardBtn> CardButtons(int i)
         {
@@ -81,8 +83,8 @@ namespace JadeCursor
             if (i < 0 || i >= Items.Count) return res;
             var e = Items[i];
             bool cur = IsCurrent(e);
-            float w = 46f, h = 24f, y = 46f, gap = 4f;
-            float x = CardW - 6f - w;
+            float w = 58f, h = 30f, y = CardH - 10f - h, gap = 8f;
+            float x = CardWidth - 14f - w;
             if (!cur) { res.Add(new CardBtn { Label = "应用", Kind = 1, X = x, Y = y, W = w, H = h }); x -= (w + gap); }
             if (e.IsTheme) { res.Add(new CardBtn { Label = "移除", Kind = 2, X = x, Y = y, W = w, H = h }); }
             return res;
@@ -99,12 +101,15 @@ namespace JadeCursor
         }
         int IndexAt(int px, int py)
         {
-            float x = px / Ui.S, y = py / Ui.S + scroll;
-            if (x < 0 || y < 0) return -1;
-            int col = (int)(x / (CardW + Gap)), row = (int)(y / (CardH + Gap));
+            float lx = px / Ui.S, ly = py / Ui.S + scroll;
+            if (lx < 0 || ly < 0 || lx > GridW) return -1;
+            int col = (int)(lx / (CardWidth + Gap));
             if (col >= Cols) return -1;
-            float cx = col * (CardW + Gap), cy = row * (CardH + Gap);
-            if (x - cx > CardW || y - cy > CardH) return -1;
+            float cx = col * (CardWidth + Gap);
+            if (lx - cx > CardWidth) return -1;
+            int row = (int)(ly / (CardH + Gap));
+            float cy = row * (CardH + Gap);
+            if (ly - cy > CardH) return -1;
             int i = row * Cols + col;
             return i < Items.Count ? i : -1;
         }
@@ -121,7 +126,7 @@ namespace JadeCursor
         {
             base.OnMouseWheel(e);
             float max = Math.Max(0f, ContentH - ViewH);
-            scroll = (int)Math.Max(0, Math.Min(max, scroll + (e.Delta > 0 ? -50 : 50)));
+            scroll = (int)Math.Max(0, Math.Min(max, scroll + (e.Delta > 0 ? -56 : 56)));
             hover = -1;
             hoverKind = 0;
             Invalidate();
@@ -160,6 +165,7 @@ namespace JadeCursor
             var g = e.Graphics;
             Ui.SetupGfx(g);
             int cols = Cols;
+            float cw = CardWidth;
             float max = Math.Max(0f, ContentH - ViewH);
             if (scroll > max) scroll = (int)max;
             for (int i = 0; i < Items.Count; i++)
@@ -168,7 +174,7 @@ namespace JadeCursor
                 if (y + CardH < 0 || y > ViewH + 1) continue;
                 var item = Items[i];
                 bool cur = IsCurrent(item), hov = (i == hover);
-                var r = Ui.R(x, y, CardW, CardH - Gap);
+                var r = Ui.R(x, y, cw, CardH);
                 if (cur)
                 {
                     Ui.FillRound(g, r, Color.FromArgb(40, 52, 211, 153), Ui.P(14));
@@ -176,44 +182,59 @@ namespace JadeCursor
                 }
                 else Ui.Glass(g, r, Ui.P(14), 16, hov, false);
                 // preview
-                var box = Ui.R(x + 12, y + 13, 52, 52);
+                var box = Ui.R(x + 12, y + (CardH - 56) / 2f, 56, 56);
                 Ui.FillRound(g, box, Color.FromArgb(46, 8, 12, 22), Ui.P(12));
                 var bmp = PreviewFor(item);
                 if (bmp != null)
                 {
-                    var dst = Ui.R(x + 17, y + 18, 42, 42);
+                    var dst = Ui.R(x + 18, y + (CardH - 56) / 2f + 6, 44, 44);
                     g.DrawImage(bmp, dst);
                 }
                 else Ui.Text(g, "?", Ui.F(16f, true), Ui.TextLo, box, StringAlignment.Center);
-                // name (up to 2 lines)
-                Ui.Text(g, item.Name, Ui.F(9.4f, cur), cur ? Color.White : Ui.TextHi, Ui.R(x + 74, y + 9, CardW - 84, 36), StringAlignment.Near, StringAlignment.Near, true);
-                // tags
-                var btns = CardButtons(i);
-                float btnZoneX = CardW;
-                if (btns.Count > 0) btnZoneX = btns[btns.Count - 1].X;
-                float tx = x + 74, ty = y + 52;
-                if (cur) { Ui.Chip(g, "使用中", Ui.F(8f, true), Ui.P(tx), Ui.P(ty), Color.FromArgb(230, 52, 211, 153), Ui.AccentText); tx += Ui.Measure(g, "使用中", Ui.F(8f, true)).Width / Ui.S + 16; }
+                // title
+                float tx0 = x + 80, rightEdge = x + cw - 14;
+                Ui.Text(g, item.Name, Ui.F(11.5f, cur), cur ? Color.White : Ui.TextHi, Ui.R(tx0, y + 10, rightEdge - tx0, 24), StringAlignment.Near, StringAlignment.Center, false);
+                // tags row
+                float tx = tx0, ty = y + 40;
+                Font tf = Ui.F(9f, true);
+                if (cur)
+                {
+                    string lbl = "使用中";
+                    Ui.Chip(g, lbl, tf, Ui.P(tx), Ui.P(ty), Color.FromArgb(230, 52, 211, 153), Ui.AccentText);
+                    tx += Ui.Measure(g, lbl, tf).Width / Ui.S + 8;
+                }
                 if (item.IsTheme)
                 {
-                    if (tx + 30 < btnZoneX - 8) { Ui.Chip(g, "主题", Ui.F(8f, true), Ui.P(tx), Ui.P(ty), Color.FromArgb(70, 251, 191, 36), Color.FromArgb(253, 230, 138)); tx += Ui.Measure(g, "主题", Ui.F(8f, true)).Width / Ui.S + 16; }
-                    if (!string.IsNullOrEmpty(item.Version) && tx + 30 < btnZoneX - 4)
-                        Ui.Text(g, "v" + item.Version, Ui.F(8f, false), Ui.TextLo, Ui.R(tx, ty + 1, 48, 18), StringAlignment.Near);
+                    string lbl = "主题";
+                    if (tx + Ui.Measure(g, lbl, tf).Width / Ui.S + 10 < rightEdge)
+                    {
+                        Ui.Chip(g, lbl, tf, Ui.P(tx), Ui.P(ty), Color.FromArgb(70, 251, 191, 36), Color.FromArgb(253, 230, 138));
+                        tx += Ui.Measure(g, lbl, tf).Width / Ui.S + 8;
+                    }
+                    if (!string.IsNullOrEmpty(item.Version) && tx + 34 < rightEdge)
+                        Ui.Text(g, "v" + item.Version, Ui.F(9f, false), Ui.TextLo, Ui.R(tx, ty + 1, rightEdge - tx, 20), StringAlignment.Near, StringAlignment.Center, false);
                 }
-                else Ui.Chip(g, item.Hklm ? "系统" : "用户", Ui.F(8f, false), Ui.P(tx), Ui.P(ty), Color.FromArgb(46, 255, 255, 255), Ui.TextMid);
+                else
+                {
+                    string lbl = item.Hklm ? "系统" : "用户";
+                    Ui.Chip(g, lbl, tf, Ui.P(tx), Ui.P(ty), Color.FromArgb(46, 255, 255, 255), Ui.TextMid);
+                }
                 // explicit action buttons (always visible): 应用 / 移除
-                foreach (var b in btns)
+                foreach (var b in CardButtons(i))
                 {
                     var br = Ui.R(x + b.X, y + b.Y, b.W, b.H);
                     bool bh = hov && hoverKind == b.Kind;
                     if (b.Kind == 1)
                     {
-                        Ui.FillRound(g, br, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(46, 52, 211, 153), Ui.P(9));
-                        Ui.Text(g, b.Label, Ui.F(8.2f, bh), bh ? Ui.AccentText : Color.FromArgb(200, 167, 243, 208), br, StringAlignment.Center);
+                        Ui.FillRound(g, br, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(46, 52, 211, 153), Ui.P(10));
+                        Ui.StrokeRound(g, br, Color.FromArgb(120, 74, 222, 128), Ui.P(10), Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Ui.AccentText : Color.FromArgb(200, 167, 243, 208), br, StringAlignment.Center);
                     }
                     else
                     {
-                        if (bh) Ui.FillRound(g, br, Color.FromArgb(170, 248, 113, 113), Ui.P(9));
-                        Ui.Text(g, b.Label, Ui.F(8.2f, bh), bh ? Color.White : Color.FromArgb(215, 150, 150, 160), br, StringAlignment.Center);
+                        if (bh) Ui.FillRound(g, br, Color.FromArgb(170, 248, 113, 113), Ui.P(10));
+                        else Ui.StrokeRound(g, br, Color.FromArgb(60, 255, 255, 255), Ui.P(10), Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Color.White : Color.FromArgb(215, 150, 150, 160), br, StringAlignment.Center);
                     }
                 }
             }
@@ -221,7 +242,7 @@ namespace JadeCursor
             {
                 float sbH = Math.Max(Ui.P(28), (Height - Ui.P(8)) * (ViewH / ContentH));
                 float sbY = Ui.P(4) + (Height - Ui.P(8) - sbH) * (scroll / max);
-                Ui.FillRound(g, new RectangleF(Width - Ui.P(5), sbY, Ui.P(4), sbH), Color.FromArgb(110, 255, 255, 255), Ui.P(2));
+                Ui.FillRound(g, new RectangleF(Width - Ui.P(9), sbY, Ui.P(5), sbH), Color.FromArgb(120, 255, 255, 255), Ui.P(2.5f));
             }
         }
     }
@@ -295,15 +316,15 @@ namespace JadeCursor
         {
             PaintGlass(e.Graphics);
             var g = e.Graphics;
-            Ui.Text(g, title, Ui.F(14f, true), Color.White, Ui.R(24, 14, DW - 100, 30), StringAlignment.Near);
+            Ui.Text(g, title, Ui.F(15f, true), Color.White, Ui.R(24, 12, DW - 100, 32), StringAlignment.Near);
             float x = 24, y = 48;
             if (ver.Length > 0)
             {
-                Ui.Chip(g, ver, Ui.F(8f, true), Ui.P(x), Ui.P(y), Color.FromArgb(70, 52, 211, 153), Color.FromArgb(167, 243, 208));
-                x += Ui.Measure(g, ver, Ui.F(8f, true)).Width / Ui.S + 12;
+                Ui.Chip(g, ver, Ui.F(9f, true), Ui.P(x), Ui.P(y), Color.FromArgb(70, 52, 211, 153), Color.FromArgb(167, 243, 208));
+                x += Ui.Measure(g, ver, Ui.F(9f, true)).Width / Ui.S + 12;
             }
-            if (meta.Length > 0) Ui.Text(g, meta, Ui.F(8.5f, false), Ui.TextMid, Ui.R(x, y + 1, DW - x - 60, 20), StringAlignment.Near);
-            if (summary.Length > 0) Ui.Text(g, summary, Ui.F(8.5f, false), Ui.TextMid, Ui.R(24, 74, DW - 48, 34), StringAlignment.Near, StringAlignment.Near, true);
+            if (meta.Length > 0) Ui.Text(g, meta, Ui.F(9.5f, false), Ui.TextMid, Ui.R(x, y + 1, DW - x - 60, 22), StringAlignment.Near);
+            if (summary.Length > 0) Ui.Text(g, summary, Ui.F(9.5f, false), Ui.TextMid, Ui.R(24, 76, DW - 48, 32), StringAlignment.Near, StringAlignment.Near, true);
             float gy = 112;
             if (hasPreview)
             {
@@ -315,17 +336,17 @@ namespace JadeCursor
                     Ui.FillRound(g, box, Color.FromArgb(46, 8, 12, 22), Ui.P(12));
                     if (bmps[i] != null) g.DrawImage(bmps[i], Ui.R(cx + (cw - 72) / 2, cy + 6, 72, 72));
                     else Ui.Text(g, "—", Ui.F(12f, false), Ui.TextLo, box, StringAlignment.Center);
-                    Ui.Text(g, Names[i], Ui.F(8.5f, true), Ui.TextHi, Ui.R(cx, cy + 86, cw, 16), StringAlignment.Center);
-                    Ui.Text(g, Codes[i], Ui.F(7f, false), Ui.TextLo, Ui.R(cx, cy + 100, cw, 14), StringAlignment.Center);
+                    Ui.Text(g, Names[i], Ui.F(9.5f, true), Ui.TextHi, Ui.R(cx, cy + 85, cw, 18), StringAlignment.Center);
+                    Ui.Text(g, Codes[i], Ui.F(9f, false), Ui.TextLo, Ui.R(cx, cy + 101, cw, 16), StringAlignment.Center);
                 }
             }
             else
             {
                 var box = Ui.R(24, gy + 24, DW - 48, 236);
                 Ui.Glass(g, box, Ui.P(16), 16, false, false);
-                Ui.Text(g, "安装后可查看 17 形态预览", Ui.F(9.5f, true), Ui.TextMid, Ui.R(24, gy + 124, DW - 48, 24), StringAlignment.Center);
+                Ui.Text(g, "安装后可查看 17 形态预览", Ui.F(10.5f, true), Ui.TextMid, Ui.R(24, gy + 124, DW - 48, 24), StringAlignment.Center);
             }
-            if (footer.Length > 0) Ui.Text(g, footer, Ui.F(8f, false), Ui.TextLo, Ui.R(24, DH - 36, DW - 80, 20), StringAlignment.Near);
+            if (footer.Length > 0) Ui.Text(g, footer, Ui.F(9.5f, false), Ui.TextLo, Ui.R(24, DH - 38, DW - 80, 22), StringAlignment.Near);
             var cr = Ui.R(xClose, yClose, 26, 26);
             if (hoverClose == 1) Ui.FillRound(g, cr, Color.FromArgb(200, 239, 68, 68), Ui.P(13));
             using (var pen = new Pen(hoverClose == 1 ? Color.White : Ui.TextMid, Math.Max(1.4f, 1.5f * Ui.S)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -382,13 +403,13 @@ namespace JadeCursor
     public class FlyoutForm : GlassForm
     {
         GlassSlider slider;
-        GlassToggle guard, compToggle;
+        GlassToggle compToggle;
         GlassButton btnMain, btnExit, btnStore, btnCheck;
         readonly List<GlassButton> chipBtns = new List<GlassButton>();
         int chipsH = 0;
         float xClose = 0, yClose = 0;
         bool hoverClose;
-        readonly int DW = 340, BaseDH = 276;
+        readonly int DW = 340, BaseDH = 292;
 
         public FlyoutForm()
         {
@@ -407,43 +428,37 @@ namespace JadeCursor
             btnMain = new GlassButton();
             btnMain.Kind = GlassButton.Kinds.Primary;
             btnMain.Text = "打开主窗口";
-            btnMain.Bounds = Ui.Ri(16, 156, 118, 34);
+            btnMain.Bounds = Ui.Ri(16, 156, 150, 36);
             btnMain.Click += delegate { Hide(); Program.UiShowMain(); };
             Controls.Add(btnMain);
 
-            guard = new GlassToggle();
-            guard.Text = "自动守护";
-            guard.Bounds = Ui.Ri(206, 158, 122, 30);
-            guard.CheckedChanged += delegate { if (!Program.UiSyncing) Program.UiSetGuard(guard.Checked); Program.UiNotify(); };
-            Controls.Add(guard);
-
             btnExit = new GlassButton();
-            btnExit.Kind = GlassButton.Kinds.Link;
+            btnExit.Kind = GlassButton.Kinds.Ghost;
             btnExit.Text = "退出";
-            btnExit.Bounds = Ui.Ri(144, 160, 56, 26);
+            btnExit.Bounds = Ui.Ri(178, 156, 146, 36);
             btnExit.Click += delegate { Program.UiExit(); };
             Controls.Add(btnExit);
+
+            compToggle = new GlassToggle();
+            compToggle.Text = "光标替身";
+            compToggle.Bounds = Ui.Ri(16, 204, DW - 32, 32);
+            compToggle.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiCompanionSetEnabled(compToggle.Checked); Program.UiNotify(); } };
+            Controls.Add(compToggle);
 
             // v4.2.0: theme store + update check right inside the glass panel (no native menu)
             btnStore = new GlassButton();
             btnStore.Kind = GlassButton.Kinds.Ghost;
             btnStore.Text = "主题库…";
-            btnStore.Bounds = Ui.Ri(16, 196, 150, 30);
+            btnStore.Bounds = Ui.Ri(16, 246, 150, 34);
             btnStore.Click += delegate { Hide(); ThemeStoreForm.ShowStore(); };
             Controls.Add(btnStore);
 
             btnCheck = new GlassButton();
             btnCheck.Kind = GlassButton.Kinds.Ghost;
             btnCheck.Text = "检查更新";
-            btnCheck.Bounds = Ui.Ri(174, 196, 150, 30);
+            btnCheck.Bounds = Ui.Ri(174, 246, 150, 34);
             btnCheck.Click += delegate { Hide(); Net.CheckForUpdates(true); };
             Controls.Add(btnCheck);
-
-            compToggle = new GlassToggle();
-            compToggle.Text = "光标替身";
-            compToggle.Bounds = Ui.Ri(16, 234, DW - 32, 30);
-            compToggle.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiCompanionSetEnabled(compToggle.Checked); Program.UiNotify(); } };
-            Controls.Add(compToggle);
 
             Deactivate += delegate { if (Visible) Hide(); };
             RefreshState();
@@ -455,7 +470,6 @@ namespace JadeCursor
             {
                 int px = Program.UiPx();
                 slider.SetIndexSilent(GlassSlider.IndexOfPixels(px));
-                guard.SetCheckedSilent(Program.UiGuard);
                 compToggle.SetCheckedSilent(Program.UiCompanionEnabled());
             }
             finally { Program.UiSyncing = false; }
@@ -468,12 +482,11 @@ namespace JadeCursor
             int dh = BaseDH + chipsH;
             if (ClientSize.Height != Ui.Pi(dh)) ClientSize = new Size(Ui.Pi(DW), Ui.Pi(dh));
             slider.Bounds = Ui.Ri(10, 76 + chipsH, DW - 20, 62);
-            btnMain.Bounds = Ui.Ri(16, 156 + chipsH, 118, 34);
-            guard.Bounds = Ui.Ri(206, 158 + chipsH, 122, 30);
-            btnExit.Bounds = Ui.Ri(144, 160 + chipsH, 56, 26);
-            btnStore.Bounds = Ui.Ri(16, 196 + chipsH, 150, 30);
-            btnCheck.Bounds = Ui.Ri(174, 196 + chipsH, 150, 30);
-            compToggle.Bounds = Ui.Ri(16, 234 + chipsH, DW - 32, 30);
+            btnMain.Bounds = Ui.Ri(16, 156 + chipsH, 150, 36);
+            btnExit.Bounds = Ui.Ri(178, 156 + chipsH, 146, 36);
+            compToggle.Bounds = Ui.Ri(16, 204 + chipsH, DW - 32, 32);
+            btnStore.Bounds = Ui.Ri(16, 246 + chipsH, 150, 34);
+            btnCheck.Bounds = Ui.Ri(174, 246 + chipsH, 150, 34);
             string cur = Program.UiSchemeLabel();
             int x = 16, n = 0;
             foreach (var t in themes)
@@ -551,10 +564,10 @@ namespace JadeCursor
     public class MainForm : GlassForm
     {
         GlassSlider slider;
-        GlassToggle guard, autostart;
+        GlassToggle autostart;
         GlassButton btnSetup, btnRestore, btnThemes, btnUpdates, btnSelf;
         SchemeList list;
-        // v4.6.0: pages (0 = 鼠标主题, 1 = 光标替身)
+        // pages (0 = 鼠标主题, 1 = 替身)
         int page = 0;
         GlassTabs tabs;
         CompanionList compList;
@@ -566,6 +579,13 @@ namespace JadeCursor
         string compActId = Companion.BuiltinId;
         string curHintShape = "default", curHintColor = "default", curHintOutline = "#FF3B30", curHintFill = "#FFFFFF";
         readonly int DW = 900, DH = 680;
+        // unified 24px outer grid, 12/16px section rhythm, list absorbs the remaining height
+        const float MX = 24f;
+        const float HeroY = 64f, HeroH = 100f;
+        const float SetY = 176f, SetH = 152f;
+        const float HeadY = 342f, HeadH = 34f;
+        const float ListY = 384f, ListH = 216f;
+        const float FootY = 612f, FootH = 40f;
         float xMin, yMin, xClose, yClose;
         bool hoverMin, hoverClose;
         Point lastMouse; bool dragging;
@@ -583,17 +603,17 @@ namespace JadeCursor
             MaximumSize = new Size(Ui.Pi(DW), Ui.Pi(DH));
 
             settingsCard = new GlassCard();
-            settingsCard.Bounds = Ui.Ri(20, 198, DW - 40, 150);
+            settingsCard.Bounds = Ui.Ri(MX, SetY, DW - MX * 2, SetH);
             settingsCard.PaintContent += PaintSettingsCard;
             Controls.Add(settingsCard);
 
             slider = new GlassSlider();
-            slider.Bounds = Ui.Ri(120, 38, 560, 52);
+            slider.Bounds = Ui.Ri(116, 36, 704, 52);
             slider.ValueChanged += delegate { if (!Program.UiSyncing) { Program.ApplySize(slider.Pixels); Program.UiNotify(); } };
             settingsCard.Controls.Add(slider);
 
             list = new SchemeList();
-            list.Bounds = Ui.Ri(20, 382, DW - 40, 202);
+            list.Bounds = Ui.Ri(MX, ListY, DW - MX * 2, ListH);
             list.ApplyRequested += delegate(SchemeEntry en)
             {
                 Program.UiSelectScheme(en);
@@ -617,62 +637,56 @@ namespace JadeCursor
             };
             Controls.Add(list);
 
-            guard = new GlassToggle();
-            guard.Text = "自动守护";
-            guard.Bounds = Ui.Ri(30, DH - 92, 300, 30);
-            guard.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiSetGuard(guard.Checked); Program.UiNotify(); } };
-            Controls.Add(guard);
-
             autostart = new GlassToggle();
             autostart.Text = "登录时自动启动";
-            autostart.Bounds = Ui.Ri(120, 100, 220, 30);
+            autostart.Bounds = Ui.Ri(24, 104, 240, 32);
             autostart.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiSetAutostart(autostart.Checked); Program.UiNotify(); } };
             settingsCard.Controls.Add(autostart);
 
             btnRestore = new GlassButton();
             btnRestore.Kind = GlassButton.Kinds.Ghost;
             btnRestore.Text = "还原安装前方案";
-            btnRestore.Bounds = Ui.Ri(DW - 286, DH - 94, 128, 34);
+            btnRestore.Bounds = Ui.Ri(DW - MX - 168 - 12 - 156, FootY, 156, FootH);
             btnRestore.Click += delegate { Program.UiRestore(); RefreshState(); };
             Controls.Add(btnRestore);
 
             btnSetup = new GlassButton();
             btnSetup.Kind = GlassButton.Kinds.Primary;
             btnSetup.Text = "安装 / 卸载向导";
-            btnSetup.Bounds = Ui.Ri(DW - 148, DH - 94, 128, 34);
+            btnSetup.Bounds = Ui.Ri(DW - MX - 168, FootY, 168, FootH);
             btnSetup.Click += delegate { Program.UiOpenSetup(); };
             Controls.Add(btnSetup);
+
+            // header row buttons: right aligned with 104x34 targets (8px gaps)
+            btnSelf = new GlassButton();
+            btnSelf.Kind = GlassButton.Kinds.Ghost;
+            btnSelf.Text = "自检";
+            btnSelf.Bounds = Ui.Ri(DW - MX - 104 * 3 - 8 * 2, HeadY, 104, HeadH);
+            btnSelf.Click += delegate { Program.UiSelfCheck(); };
+            Controls.Add(btnSelf);
 
             btnThemes = new GlassButton();
             btnThemes.Kind = GlassButton.Kinds.Ghost;
             btnThemes.Text = "主题库";
-            btnThemes.Bounds = Ui.Ri(DW - 216, 350, 96, 26);
+            btnThemes.Bounds = Ui.Ri(DW - MX - 104 * 2 - 8, HeadY, 104, HeadH);
             btnThemes.Click += delegate { ThemeStoreForm.ShowStore(); };
             Controls.Add(btnThemes);
 
             btnUpdates = new GlassButton();
             btnUpdates.Kind = GlassButton.Kinds.Ghost;
             btnUpdates.Text = "检查更新";
-            btnUpdates.Bounds = Ui.Ri(DW - 112, 350, 96, 26);
+            btnUpdates.Bounds = Ui.Ri(DW - MX - 104, HeadY, 104, HeadH);
             btnUpdates.Click += delegate { Net.CheckForUpdates(true); };
             Controls.Add(btnUpdates);
 
-            btnSelf = new GlassButton();
-            btnSelf.Kind = GlassButton.Kinds.Ghost;
-            btnSelf.Text = "自检";
-            btnSelf.Bounds = Ui.Ri(DW - 320, 350, 96, 26);
-            btnSelf.Click += delegate { Program.UiSelfCheck(); };
-            Controls.Add(btnSelf);
-
-            // v4.6.0: tabs + companion page controls
             tabs = new GlassTabs();
-            tabs.Items = new string[] { "鼠标主题", "光标替身" };
-            tabs.Bounds = Ui.Ri(360, 15, 228, 30);
+            tabs.Items = new string[] { "鼠标主题", "替身" };
+            tabs.Bounds = Ui.Ri((DW - 236) / 2f, 14, 236, 36);
             tabs.SelectedChanged += delegate { if (Program.UiSyncing) return; page = tabs.SelectedIndex; ApplyPageVisibility(); RefreshState(); };
             Controls.Add(tabs);
 
             compList = new CompanionList();
-            compList.Bounds = Ui.Ri(20, 382, DW - 40, 202);
+            compList.Bounds = Ui.Ri(MX, ListY, DW - MX * 2, ListH);
             compList.ApplyRequested += delegate(int idx)
             {
                 var items = compList.ItemsSnapshot();
@@ -693,64 +707,65 @@ namespace JadeCursor
             btnCompSelf = new GlassButton();
             btnCompSelf.Kind = GlassButton.Kinds.Ghost;
             btnCompSelf.Text = "自检";
-            btnCompSelf.Bounds = Ui.Ri(DW - 320, 350, 96, 26);
+            btnCompSelf.Bounds = Ui.Ri(DW - MX - 104 * 3 - 8 * 2, HeadY, 104, HeadH);
             btnCompSelf.Click += delegate { Program.UiSelfCheck(); };
             Controls.Add(btnCompSelf);
 
             btnCompStore = new GlassButton();
             btnCompStore.Kind = GlassButton.Kinds.Ghost;
             btnCompStore.Text = "替身库";
-            btnCompStore.Bounds = Ui.Ri(DW - 216, 350, 96, 26);
+            btnCompStore.Bounds = Ui.Ri(DW - MX - 104 * 2 - 8, HeadY, 104, HeadH);
             btnCompStore.Click += delegate { ThemeStoreForm.ShowStore(1); };
             Controls.Add(btnCompStore);
 
             btnCompUpdates = new GlassButton();
             btnCompUpdates.Kind = GlassButton.Kinds.Ghost;
             btnCompUpdates.Text = "检查更新";
-            btnCompUpdates.Bounds = Ui.Ri(DW - 112, 350, 96, 26);
+            btnCompUpdates.Bounds = Ui.Ri(DW - MX - 104, HeadY, 104, HeadH);
             btnCompUpdates.Click += delegate { Net.CheckForUpdates(true); };
             Controls.Add(btnCompUpdates);
 
+            // companion settings card: 3-row / 2-column grid (label col 24/448, control col 112/536)
             segMode = new GlassSegmented();
             segMode.Items = new string[] { "替换光标", "跟随光标" };
-            segMode.Bounds = Ui.Ri(116, 32, 200, 32);
+            segMode.Bounds = Ui.Ri(112, 36, 248, 32);
             segMode.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segMode);
 
             compScale = new GlassRangeSlider();
             compScale.Min = 50; compScale.Max = 200; compScale.Step = 5; compScale.Suffix = "%";
-            compScale.Bounds = Ui.Ri(108, 70, 540, 44);
+            compScale.Bounds = Ui.Ri(112, 72, 716, 36);
             compScale.ValueChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(compScale);
 
             segHint = new GlassSegmented();
-            segHint.Items = new string[] { "关", "自动", "常开" };
-            segHint.Bounds = Ui.Ri(492, 32, 220, 32);
+            segHint.Items = new string[] { "关", "开" };
+            segHint.Bounds = Ui.Ri(536, 36, 148, 32);
             segHint.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segHint);
 
             btnHintStyle = new GlassButton();
             btnHintStyle.Kind = GlassButton.Kinds.Ghost;
             btnHintStyle.Text = "圆环 · 默认";
-            btnHintStyle.Bounds = Ui.Ri(116, 114, 340, 32);
+            btnHintStyle.Bounds = Ui.Ri(112, 114, 300, 32);
             btnHintStyle.Click += delegate { OpenHintStyleDialog(); };
             settingsCard.Controls.Add(btnHintStyle);
 
             segToy = new GlassSegmented();
             segToy.Items = new string[] { "毛线球", "小老鼠", "纸团", "无" };
-            segToy.Bounds = Ui.Ri(564, 116, 296, 32);
+            segToy.Bounds = Ui.Ri(536, 114, 292, 32);
             segToy.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segToy);
 
             segTrail = new GlassSegmented();
             segTrail.Items = new string[] { "短", "标准", "长" };
-            segTrail.Bounds = Ui.Ri(564, 116, 200, 32);
+            segTrail.Bounds = Ui.Ri(536, 114, 220, 32);
             segTrail.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segTrail);
 
             compEnable = new GlassToggle();
             compEnable.Text = "启用光标替身";
-            compEnable.Bounds = Ui.Ri(30, DH - 92, 300, 30);
+            compEnable.Bounds = Ui.Ri(MX, FootY + 4, 230, 32);
             compEnable.CheckedChanged += delegate { if (!Program.UiSyncing) { Program.UiCompanionSetEnabled(compEnable.Checked); RefreshState(); } };
             Controls.Add(compEnable);
 
@@ -800,7 +815,7 @@ namespace JadeCursor
             var s = Program.UiCompanionSettings(id);
             s.Mode = segMode.SelectedIndex == 1 ? "follow" : "replace";
             s.Scale = compScale.Value;
-            s.Hint = segHint.SelectedIndex == 0 ? "off" : (segHint.SelectedIndex == 2 ? "always" : "auto");
+            s.Hint = segHint.SelectedIndex == 0 ? "off" : "on";
             s.HintShape = string.IsNullOrEmpty(curHintShape) ? "default" : curHintShape;
             s.HintColor = curHintColor == "custom" ? "custom" : (curHintColor == "contrast" ? "contrast" : "default");
             s.HintOutline = curHintOutline;
@@ -825,7 +840,6 @@ namespace JadeCursor
             bool p0 = page == 0;
             slider.Visible = p0;
             list.Visible = p0;
-            guard.Visible = p0;
             autostart.Visible = p0;
             btnRestore.Visible = p0;
             btnThemes.Visible = p0;
@@ -844,10 +858,28 @@ namespace JadeCursor
             if (!p0) ApplyCompanionSpecificVisibility();
             else { segToy.Visible = false; segTrail.Visible = false; }
         }
+        string CompanionStatusTail()
+        {
+            bool avail = Program.UiCompanionHelperAvailable();
+            bool en = Program.UiCompanionEnabled();
+            string st = !avail ? "未找到替身引擎" : (en ? Program.UiCompanionStatusLine() : "已关闭");
+            if (avail && en)
+            {
+                string tail = st;
+                if (tail.StartsWith("运行中")) tail = tail.Substring(3);
+                tail = tail.TrimStart(' ', '·');
+                if (tail.StartsWith("替换光标")) tail = tail.Substring(4);
+                else if (tail.StartsWith("跟随光标")) tail = tail.Substring(4);
+                else if (tail.StartsWith("replace")) tail = tail.Substring(7);
+                else if (tail.StartsWith("follow")) tail = tail.Substring(6);
+                tail = tail.TrimStart(' ', '·');
+                st = tail;
+            }
+            return st;
+        }
         void PaintCompanionPage(Graphics g)
         {
-            // hero card (mirrors the theme page hero): active companion logo + name + summary + status
-            string actName = "猫光标", actSummary = "", actVer = "";
+            string actName = Companion.BuiltinName, actSummary = "", actVer = "";
             bool actBuiltin = true;
             CompanionEntry actEntry = null;
             try
@@ -858,65 +890,59 @@ namespace JadeCursor
             catch { }
             bool en = Program.UiCompanionEnabled();
             bool avail = Program.UiCompanionHelperAvailable();
-            var cs = Program.UiCompanionSettings(compActId);
-            var hero = Ui.R(20, 74, DW - 40, 116);
+            var hero = Ui.R(MX, HeroY, DW - MX * 2, HeroH);
             Ui.Glass(g, hero, Ui.P(18), 16, false, false);
-            var pbox = Ui.R(34, 84, 96, 96);
-            if (actEntry != null) CompanionLogos.Draw(g, actEntry, pbox, Ui.P(16));
+            var pbox = Ui.R(MX + 14, HeroY + 8, 84, 84);
+            if (actEntry != null) CompanionLogos.Draw(g, actEntry, pbox, Ui.P(14));
             else
             {
-                Ui.FillRound(g, pbox, Color.FromArgb(52, 8, 12, 22), Ui.P(16));
-                Ui.StrokeRound(g, pbox, Color.FromArgb(30, 255, 255, 255), Ui.P(16), Math.Max(1f, Ui.S));
+                Ui.FillRound(g, pbox, Color.FromArgb(52, 8, 12, 22), Ui.P(14));
+                Ui.StrokeRound(g, pbox, Color.FromArgb(30, 255, 255, 255), Ui.P(14), Math.Max(1f, Ui.S));
             }
-            Ui.Text(g, "当前生效替身", Ui.F(8.5f, false), Ui.TextLo, Ui.R(146, 86, 200, 18), StringAlignment.Near);
-            Ui.Text(g, actName, Ui.F(15f, true), Color.White, Ui.R(146, 102, 360, 30), StringAlignment.Near);
+            float tx = MX + 114;
+            Ui.Text(g, "当前生效替身", Ui.F(9.5f, false), Ui.TextLo, Ui.R(tx, HeroY + 8, 260, 16), StringAlignment.Near, StringAlignment.Center, false);
+            Ui.Text(g, actName, Ui.F(17.5f, true), Color.White, Ui.R(tx, HeroY + 22, 460, 28), StringAlignment.Near, StringAlignment.Center, false);
             string chip = actBuiltin ? "内置" : ("v" + actVer);
-            Ui.Chip(g, chip, Ui.F(8f, false), Ui.P(146), Ui.P(137), actBuiltin ? Color.FromArgb(56, 52, 211, 153) : Color.FromArgb(56, 56, 189, 248), actBuiltin ? Color.FromArgb(167, 243, 208) : Color.FromArgb(186, 230, 253));
-            string st = !avail ? "未找到替身引擎" : (en ? Program.UiCompanionStatusLine() : "已关闭");
-            if (avail && en)
-            {
-                string tail = st;
-                if (tail.StartsWith("运行中")) tail = tail.Substring(3);
-                tail = tail.TrimStart(' ', '·');
-                if (tail.StartsWith("替换光标")) tail = tail.Substring(4); else if (tail.StartsWith("跟随光标")) tail = tail.Substring(4);
-                tail = tail.TrimStart(' ', '·');
-                st = tail;
-            }
-            Ui.Text(g, st, Ui.F(8.5f, false), !avail ? Ui.Danger : (en ? Ui.TextMid : Color.FromArgb(253, 186, 116)), Ui.R(204, 136, DW - 470, 20), StringAlignment.Near);
-            Ui.Text(g, actSummary, Ui.F(8.2f, false), Ui.TextLo, Ui.R(146, 158, DW - 250, 18), StringAlignment.Near);
+            Font cf = Ui.F(9f, false);
+            float cy = HeroY + 56;
+            Ui.Chip(g, chip, cf, Ui.P(tx), Ui.P(cy), actBuiltin ? Color.FromArgb(56, 52, 211, 153) : Color.FromArgb(56, 56, 189, 248), actBuiltin ? Color.FromArgb(167, 243, 208) : Color.FromArgb(186, 230, 253));
+            float chipW = Ui.Measure(g, chip, cf).Width / Ui.S + 14f;
+            string st = CompanionStatusTail();
+            Ui.Text(g, st, Ui.F(9.5f, false), !avail ? Ui.Danger : (en ? Ui.TextMid : Color.FromArgb(253, 186, 116)), Ui.R(tx + chipW + 10, cy - 2, 460, 22), StringAlignment.Near, StringAlignment.Center, false);
+            Ui.Text(g, actSummary, Ui.F(9f, false), Ui.TextLo, Ui.R(tx, HeroY + 79, DW - tx - MX - 180, 18), StringAlignment.Near, StringAlignment.Center, false);
             string big = en ? "运行中" : "已关闭";
-            var bf = Ui.F(20f, true);
+            var bf = Ui.F(22f, true);
             var bsz = g.MeasureString(big, bf);
-            Ui.Text(g, big, bf, en ? Ui.Accent : Ui.TextLo, new RectangleF(Width - bsz.Width - Ui.P(38), Ui.P(84), bsz.Width + Ui.P(4), Ui.P(40)), StringAlignment.Far);
-            string modeSub = cs.Mode == "follow" ? "跟随光标" : "替换光标";
-            Ui.Text(g, modeSub, Ui.F(9.5f, false), Ui.TextMid, Ui.R(DW - 218, 132, 180, 20), StringAlignment.Far);
+            Ui.Text(g, big, bf, en ? Ui.Accent : Ui.TextLo, new RectangleF(Width - bsz.Width - Ui.P(24), Ui.P(HeroY + 10), bsz.Width + Ui.P(4), Ui.P(36)), StringAlignment.Far);
 
             // list header (same right-aligned button slots as the theme page: 自检 / 替身库 / 检查更新)
-            string title = "光标替身";
-            Ui.Text(g, title, Ui.F(11f, true), Color.White, Ui.R(24, 356, 140, 24), StringAlignment.Near);
-            float tw = g.MeasureString(title, Ui.F(11f, true)).Width / Ui.S;
+            string title = "替身";
+            Font tf = Ui.F(12.5f, true);
+            Ui.Text(g, title, tf, Color.White, Ui.R(MX, HeadY, 140, HeadH), StringAlignment.Near, StringAlignment.Center, false);
+            float tw = g.MeasureString(title, tf).Width / Ui.S;
             int cn = 0;
             try { cn = Program.UiCompanionList().Count; } catch { }
-            Ui.Text(g, "共 " + cn + " 个", Ui.F(8.5f, false), Ui.TextLo, Ui.R(24 + tw + 10, 360, 220, 18), StringAlignment.Near);
+            Ui.Text(g, "共 " + cn + " 个", Ui.F(9.5f, false), Ui.TextLo, Ui.R(MX + tw + 10, HeadY, 220, HeadH), StringAlignment.Near, StringAlignment.Center, false);
         }
         void PaintSettingsCard(Graphics g)
         {
             if (page == 0)
             {
-                Ui.Text(g, "光标设置", Ui.F(10f, true), Ui.TextHi, Ui.R(18, 10, 140, 22), StringAlignment.Near);
-                Ui.Text(g, "光标大小", Ui.F(9.5f, true), Ui.TextHi, Ui.R(24, 52, 100, 22), StringAlignment.Near);
+                Ui.Text(g, "光标设置", Ui.F(11.5f, true), Ui.TextHi, Ui.R(24, 10, 240, 24), StringAlignment.Near, StringAlignment.Center, false);
+                Ui.Text(g, "光标大小", Ui.F(10.5f, true), Ui.TextHi, Ui.R(24, 36, 88, 52), StringAlignment.Near, StringAlignment.Center, false);
             }
             else
             {
-                Ui.Text(g, "替身设置", Ui.F(10f, true), Ui.TextHi, Ui.R(18, 10, 140, 22), StringAlignment.Near);
-                Ui.Text(g, "运行模式", Ui.F(9.5f, true), Ui.TextHi, Ui.R(24, 38, 86, 22), StringAlignment.Near);
-                Ui.Text(g, "热点提示", Ui.F(9.5f, true), Ui.TextHi, Ui.R(398, 38, 86, 22), StringAlignment.Near);
-                Ui.Text(g, "大小", Ui.F(9.5f, true), Ui.TextHi, Ui.R(24, 82, 86, 22), StringAlignment.Near);
-                Ui.Text(g, "热点样式", Ui.F(9.5f, true), Ui.TextHi, Ui.R(24, 124, 86, 22), StringAlignment.Near);
+                Ui.Text(g, "替身设置", Ui.F(11.5f, true), Ui.TextHi, Ui.R(24, 10, 240, 24), StringAlignment.Near, StringAlignment.Center, false);
+                Font lf = Ui.F(10.5f, true);
+                Ui.Text(g, "运行模式", lf, Ui.TextHi, Ui.R(24, 36, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
+                Ui.Text(g, "热点提示", lf, Ui.TextHi, Ui.R(448, 36, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
+                Ui.Text(g, "大小", lf, Ui.TextHi, Ui.R(24, 72, 84, 36), StringAlignment.Near, StringAlignment.Center, false);
+                Ui.Text(g, "热点样式", lf, Ui.TextHi, Ui.R(24, 114, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
                 bool cat = string.Equals(compActId, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
                 bool fairy = string.Equals(compActId, "little-fairy", StringComparison.OrdinalIgnoreCase);
-                if (cat) Ui.Text(g, "玩具", Ui.F(9.5f, true), Ui.TextHi, Ui.R(496, 124, 64, 22), StringAlignment.Near);
-                else if (fairy) Ui.Text(g, "尾迹", Ui.F(9.5f, true), Ui.TextHi, Ui.R(496, 124, 64, 22), StringAlignment.Near);
+                if (cat) Ui.Text(g, "玩具", lf, Ui.TextHi, Ui.R(448, 114, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
+                else if (fairy) Ui.Text(g, "尾迹", lf, Ui.TextHi, Ui.R(448, 114, 84, 32), StringAlignment.Near, StringAlignment.Center, false);
             }
         }
         void ShowToast(string s)
@@ -933,12 +959,11 @@ namespace JadeCursor
             {
                 int px = Program.UiPx();
                 slider.SetIndexSilent(GlassSlider.IndexOfPixels(px));
-                guard.SetCheckedSilent(Program.UiGuard);
                 autostart.SetCheckedSilent(Program.UiRunValue());
                 btnSetup.Visible = true;
                 list.SetItems(Program.UiListSchemes(), Program.ReadRolesPublic());
                 btnRestore.Enabled = Program.UiCanRestore();
-                // v4.7.0 companion page state (common settings + per-companion settings bound to active companion)
+                // companion page state (common settings + per-companion settings bound to active companion)
                 try
                 {
                     var cl = Program.UiCompanionList();
@@ -957,7 +982,7 @@ namespace JadeCursor
                     compEnable.SetCheckedSilent(cEn);
                     var cs = Program.UiCompanionSettings(cAct);
                     segMode.SetSelectedSilent(cs.Mode == "follow" ? 1 : 0);
-                    segHint.SetSelectedSilent(cs.Hint == "off" ? 0 : (cs.Hint == "always" ? 2 : 1));
+                    segHint.SetSelectedSilent(cs.Hint == "off" ? 0 : 1);
                     curHintShape = string.IsNullOrEmpty(cs.HintShape) ? "default" : cs.HintShape;
                     curHintColor = string.IsNullOrEmpty(cs.HintColor) ? "default" : cs.HintColor;
                     curHintOutline = string.IsNullOrEmpty(cs.HintOutline) ? "#FF3B30" : cs.HintOutline;
@@ -981,11 +1006,11 @@ namespace JadeCursor
             PaintGlass(e.Graphics);
             var g = e.Graphics;
             var ic = TrayUiState.AppIcon();
-            if (ic != null) g.DrawImage(ic, Ui.R(24, 18, 26, 26));
-            Ui.Text(g, Program.AppName, Ui.F(14f, true), Color.White, Ui.R(58, 14, 300, 34), StringAlignment.Near);
+            if (ic != null) g.DrawImage(ic, Ui.R(24, 18, 28, 28));
+            Ui.Text(g, Program.AppName, Ui.F(15f, true), Color.White, Ui.R(60, 14, 300, 36), StringAlignment.Near, StringAlignment.Center, false);
 
             // window buttons
-            xMin = DW - 76; yMin = 20; xClose = DW - 44; yClose = 20;
+            xClose = DW - MX - 26; xMin = xClose - 12 - 26; yMin = 19; yClose = 19;
             var mr = Ui.R(xMin, yMin, 26, 26); var cr = Ui.R(xClose, yClose, 26, 26);
             if (hoverMin) Ui.FillRound(g, mr, Color.FromArgb(50, 255, 255, 255), Ui.P(13));
             if (hoverClose) Ui.FillRound(g, cr, Color.FromArgb(200, 239, 68, 68), Ui.P(13));
@@ -1000,52 +1025,55 @@ namespace JadeCursor
 
             if (page == 0)
             {
-            // hero card
-            var hero = Ui.R(20, 74, DW - 40, 116);
-            Ui.Glass(g, hero, Ui.P(18), 16, false, false);
-            var pbox = Ui.R(34, 84, 96, 96);
-            Ui.FillRound(g, pbox, Color.FromArgb(52, 8, 12, 22), Ui.P(16));
-            Ui.StrokeRound(g, pbox, Color.FromArgb(30, 255, 255, 255), Ui.P(16), Math.Max(1f, Ui.S));
-            string arrowPath = Program.UiCurrentArrowPath();
-            var pb = TrayUiState.Preview(arrowPath, 256);
-            if (pb != null) g.DrawImage(pb, Ui.R(44, 94, 76, 76));
-            else Ui.Text(g, "—", Ui.F(18f, true), Ui.TextLo, pbox, StringAlignment.Center);
-            Ui.Text(g, "当前光标方案", Ui.F(8.5f, false), Ui.TextLo, Ui.R(146, 86, 200, 18), StringAlignment.Near);
-            Ui.Text(g, Program.UiSchemeLabel(), Ui.F(15f, true), Color.White, Ui.R(146, 102, 360, 30), StringAlignment.Near);
-            bool sys = Program.UiSchemeSystem();
-            Ui.Chip(g, sys ? "系统方案" : "用户方案", Ui.F(8f, false), Ui.P(146), Ui.P(137), sys ? Color.FromArgb(60, 56, 189, 248) : Color.FromArgb(56, 52, 211, 153), sys ? Color.FromArgb(186, 230, 253) : Color.FromArgb(167, 243, 208));
-            string st = Program.UiGuard ? "自动守护中" : "自动守护已关闭";
-            Ui.Text(g, st, Ui.F(8.5f, false), Program.UiGuard ? Ui.TextMid : Color.FromArgb(253, 186, 116), Ui.R(226, 136, 380, 20), StringAlignment.Near);
-            int px = Program.UiPx();
-            string big = px + " px";
-            var bf = Ui.F(24f, true);
-            var bsz = g.MeasureString(big, bf);
-            Ui.Text(g, big, bf, Ui.Accent, new RectangleF(Width - bsz.Width - Ui.P(38), Ui.P(82), bsz.Width + Ui.P(4), Ui.P(46)), StringAlignment.Far);
-            string lvl = null;
-            if (px == 32) lvl = "原始 · 系统标准"; else if (px == 64) lvl = "小"; else if (px == 96) lvl = "中"; else if (px == 128) lvl = "大"; else lvl = "第 " + (GlassSlider.IndexOfPixels(px) + 1) + " 档";
-            Ui.Text(g, lvl, Ui.F(9.5f, false), Ui.TextMid, Ui.R(DW - 218, 132, 180, 20), StringAlignment.Far);
+                // hero card
+                var hero = Ui.R(MX, HeroY, DW - MX * 2, HeroH);
+                Ui.Glass(g, hero, Ui.P(18), 16, false, false);
+                var pbox = Ui.R(MX + 14, HeroY + 8, 84, 84);
+                Ui.FillRound(g, pbox, Color.FromArgb(52, 8, 12, 22), Ui.P(14));
+                Ui.StrokeRound(g, pbox, Color.FromArgb(30, 255, 255, 255), Ui.P(14), Math.Max(1f, Ui.S));
+                string arrowPath = Program.UiCurrentArrowPath();
+                var pb = TrayUiState.Preview(arrowPath, 256);
+                if (pb != null) g.DrawImage(pb, Ui.R(MX + 24, HeroY + 18, 64, 64));
+                else Ui.Text(g, "—", Ui.F(18f, true), Ui.TextLo, pbox, StringAlignment.Center);
+                float tx = MX + 114;
+                Ui.Text(g, "当前光标方案", Ui.F(9.5f, false), Ui.TextLo, Ui.R(tx, HeroY + 8, 260, 16), StringAlignment.Near, StringAlignment.Center, false);
+                Ui.Text(g, Program.UiSchemeLabel(), Ui.F(17.5f, true), Color.White, Ui.R(tx, HeroY + 22, 460, 28), StringAlignment.Near, StringAlignment.Center, false);
+                bool sys = Program.UiSchemeSystem();
+                string chip = sys ? "系统方案" : "用户方案";
+                Font cf = Ui.F(9f, false);
+                float cy = HeroY + 56;
+                Ui.Chip(g, chip, cf, Ui.P(tx), Ui.P(cy), sys ? Color.FromArgb(60, 56, 189, 248) : Color.FromArgb(56, 52, 211, 153), sys ? Color.FromArgb(186, 230, 253) : Color.FromArgb(167, 243, 208));
+                float chipW = Ui.Measure(g, chip, cf).Width / Ui.S + 14f;
+                Ui.Text(g, "自动守护中", Ui.F(9.5f, false), Ui.TextMid, Ui.R(tx + chipW + 10, cy - 2, 300, 22), StringAlignment.Near, StringAlignment.Center, false);
+                int px = Program.UiPx();
+                string big = px + " px";
+                var bf = Ui.F(26f, true);
+                var bsz = g.MeasureString(big, bf);
+                Ui.Text(g, big, bf, Ui.Accent, new RectangleF(Width - bsz.Width - Ui.P(24), Ui.P(HeroY + 8), bsz.Width + Ui.P(4), Ui.P(40)), StringAlignment.Far);
+                string lvl = null;
+                if (px == 32) lvl = "原始 · 系统标准"; else if (px == 64) lvl = "小"; else if (px == 96) lvl = "中"; else if (px == 128) lvl = "大"; else lvl = "第 " + (GlassSlider.IndexOfPixels(px) + 1) + " 档";
+                Ui.Text(g, lvl, Ui.F(10f, false), Ui.TextMid, Ui.R(DW - MX - 180, HeroY + 54, 180, 22), StringAlignment.Far, StringAlignment.Center, false);
 
-            // list header
-            string title = "光标方案与主题";
-            Ui.Text(g, title, Ui.F(11f, true), Color.White, Ui.R(24, 356, 160, 24), StringAlignment.Near);
-            float tw = g.MeasureString(title, Ui.F(11f, true)).Width / Ui.S;
-            string cap = "共 " + list.Items.Count + " 个";
-            Ui.Text(g, cap, Ui.F(8.5f, false), Ui.TextLo, Ui.R(24 + tw + 10, 360, 250, 18), StringAlignment.Near);
+                // list header
+                string title = "主题";
+                Font tf = Ui.F(12.5f, true);
+                Ui.Text(g, title, tf, Color.White, Ui.R(MX, HeadY, 140, HeadH), StringAlignment.Near, StringAlignment.Center, false);
+                float tw = g.MeasureString(title, tf).Width / Ui.S;
+                string cap = "共 " + list.Items.Count + " 个";
+                Ui.Text(g, cap, Ui.F(9.5f, false), Ui.TextLo, Ui.R(MX + tw + 10, HeadY, 250, HeadH), StringAlignment.Near, StringAlignment.Center, false);
             }
             else
             {
                 PaintCompanionPage(g);
             }
 
-            // footer hint
-
             // toast
             if (toastText != null)
             {
-                var tf = Ui.F(9.5f, true);
+                var tf = Ui.F(10f, true);
                 var ts = g.MeasureString(toastText, tf);
-                float tw = ts.Width + Ui.P(36), th = Ui.P(34);
-                float tx = (Width - tw) / 2f, ty = Ui.P(DH - 58);
+                float tw = ts.Width + Ui.P(36), th = Ui.P(36);
+                float tx = (Width - tw) / 2f, ty = Ui.P(DH - 104);
                 var trc = new RectangleF(tx, ty, tw, th);
                 Ui.FillRound(g, trc, Color.FromArgb(242, 22, 28, 42), th / 2f);
                 Ui.StrokeRound(g, trc, Color.FromArgb(170, 74, 222, 128), th / 2f, Math.Max(1f, 1.2f * Ui.S));
@@ -1072,7 +1100,7 @@ namespace JadeCursor
             if (e.Button != MouseButtons.Left) return;
             if (InRect(e.X, e.Y, xClose, yClose, 26, 26)) { Hide(); return; }
             if (InRect(e.X, e.Y, xMin, yMin, 26, 26)) { WindowState = FormWindowState.Minimized; return; }
-            if (e.Y < Ui.P(64)) { lastMouse = e.Location; dragging = true; }
+            if (e.Y < Ui.P(62)) { lastMouse = e.Location; dragging = true; }
         }
         protected override void OnMouseUp(MouseEventArgs e)
         {

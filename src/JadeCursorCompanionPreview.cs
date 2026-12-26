@@ -80,7 +80,7 @@ namespace JadeCursor
     // Interactive companion preview window: hosts a temporary helper overlay in follow mode over a stage area.
     public class CompanionPreviewForm : GlassForm
     {
-        readonly int DW = 640, DH = 520;
+        readonly int DW = 640, DH = 544;
         readonly CompanionEntry entry;
         Process helper;
         GlassButton btnClose, btnApply;
@@ -105,13 +105,13 @@ namespace JadeCursor
             btnClose = new GlassButton();
             btnClose.Kind = GlassButton.Kinds.Ghost;
             btnClose.Text = "关闭";
-            btnClose.Bounds = Ui.Ri(DW - 20 - 96, DH - 52, 96, 32);
+            btnClose.Bounds = Ui.Ri(DW - 24 - 104, DH - 24 - 38, 104, 38);
             btnClose.Click += delegate { Close(); };
             Controls.Add(btnClose);
             btnApply = new GlassButton();
             btnApply.Kind = GlassButton.Kinds.Primary;
             btnApply.Text = "应用此替身";
-            btnApply.Bounds = Ui.Ri(DW - 20 - 96 - 10 - 116, DH - 52, 116, 32);
+            btnApply.Bounds = Ui.Ri(DW - 24 - 104 - 12 - 140, DH - 24 - 38, 140, 38);
             btnApply.Click += delegate
             {
                 try { Program.UiCompanionSetActive(entry.Id); } catch { }
@@ -132,12 +132,12 @@ namespace JadeCursor
             try
             {
                 if (!Companion.HelperAvailable) return;
-                Point o = PointToScreen(new Point(Ui.Pi(24), Ui.Pi(78)));
+                Point o = PointToScreen(new Point(Ui.Pi(24), Ui.Pi(80)));
                 int w = Ui.Pi(DW - 48), h = Ui.Pi(352);
                 string log = Path.Combine(Program.AppDir, "companion-preview.log");
                 string args = "--reg-id " + entry.Id + " --preview " + o.X + " " + o.Y + " " + w + " " + h
                     + " --preview-hwnd " + Handle.ToInt64()
-                    + " --mode follow --hint always --owner-pid " + Process.GetCurrentProcess().Id
+                    + " --mode follow --hint on --owner-pid " + Process.GetCurrentProcess().Id
                     + " --log \"" + log + "\"";
                 var psi = new ProcessStartInfo { FileName = Companion.HelperExe, Arguments = args, WorkingDirectory = Program.AppDir, UseShellExecute = false, CreateNoWindow = true };
                 helper = Process.Start(psi);
@@ -164,13 +164,13 @@ namespace JadeCursor
         {
             PaintGlass(e.Graphics);
             var g = e.Graphics;
-            CompanionLogos.Draw(g, entry, new RectangleF(Ui.P(24), Ui.P(12), Ui.P(44), Ui.P(44)), Ui.P(12));
-            Ui.Text(g, "预览 · " + (entry.Name ?? ""), Ui.F(13f, true), Color.White, Ui.R(80, 12, 360, 28), StringAlignment.Near);
+            CompanionLogos.Draw(g, entry, new RectangleF(Ui.P(24), Ui.P(12), Ui.P(48), Ui.P(48)), Ui.P(13));
+            Ui.Text(g, "预览 · " + (entry.Name ?? ""), Ui.F(14.5f, true), Color.White, Ui.R(86, 11, 380, 30), StringAlignment.Near, StringAlignment.Center, false);
             string chip = entry.Builtin ? "内置" : ("v" + (entry.Version ?? ""));
-            float nameW = g.MeasureString(entry.Name ?? "", Ui.F(13f, true)).Width / Ui.S;
-            Ui.Chip(g, chip, Ui.F(8f, false), Ui.P(80 + nameW + 10), Ui.P(18), entry.Builtin ? Color.FromArgb(56, 52, 211, 153) : Color.FromArgb(56, 56, 189, 248), entry.Builtin ? Color.FromArgb(167, 243, 208) : Color.FromArgb(186, 230, 253));
-            Ui.Text(g, entry.Summary ?? "", Ui.F(8.8f, false), Ui.TextMid, Ui.R(80, 42, DW - 110, 18), StringAlignment.Near);
-            var sr = Ui.R(24, 78, DW - 48, 352);
+            float nameW = g.MeasureString("预览 · " + (entry.Name ?? ""), Ui.F(14.5f, true)).Width / Ui.S;
+            Ui.Chip(g, chip, Ui.F(9f, false), Ui.P(86 + nameW + 10), Ui.P(17), entry.Builtin ? Color.FromArgb(56, 52, 211, 153) : Color.FromArgb(56, 56, 189, 248), entry.Builtin ? Color.FromArgb(167, 243, 208) : Color.FromArgb(186, 230, 253));
+            Ui.Text(g, entry.Summary ?? "", Ui.F(9.5f, false), Ui.TextMid, Ui.R(86, 43, DW - 86 - 24, 20), StringAlignment.Near, StringAlignment.Center, false);
+            var sr = Ui.R(24, 80, DW - 48, 352);
             Ui.Glass(g, sr, Ui.P(18), 16, false, false);
             Ui.StrokeRound(g, sr, Color.FromArgb(38, 255, 255, 255), Ui.P(18), Math.Max(1f, Ui.S));
             // subtle stage atmosphere dots (behind the live companion overlay)
@@ -181,7 +181,7 @@ namespace JadeCursor
                     float x = sr.X + dots[i, 0] * sr.Width, y = sr.Y + dots[i, 1] * sr.Height, rr = Ui.P(dots[i, 2]);
                     g.FillEllipse(b, x - rr, y - rr, rr * 2, rr * 2);
                 }
-            Ui.Text(g, "移动鼠标 / 点击 / 滚轮 与它互动", Ui.F(8.2f, false), Ui.TextLo, Ui.R(28, 444, DW - 56, 18), StringAlignment.Near);
+            Ui.Text(g, "移动鼠标 / 点击 / 滚轮 与它互动", Ui.F(9.5f, false), Ui.TextLo, Ui.R(28, 448, DW - 56, 22), StringAlignment.Near, StringAlignment.Center, false);
         }
     }
 }
