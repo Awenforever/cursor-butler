@@ -22,7 +22,10 @@
 | 开启即覆盖鼠标主题 | ✅ helper 判定改为 `hint_on = settings.hint != "off"`（与 Mode 解耦）。本地 follow 模式 1200ms 帧 `hint-view/out/state_fly.png`：鼠标主题仍显示 + 快捷热点（小精灵 `wand-d` 仙女棒）绘制在指针热点上；同参数 `--hint off` 帧不含提示（两帧差异 18,285 像素，bbox 46..294）。 |
 | valentines | ✅ 状态文件 `mode=follow hint=on holdsCursor=0`；`self-check` 日志 `companion: little-fairy enabled=1 running=1 holdsCursor=0 (运行中 · follow · sleep · 32 fps · 43 MB)` + 17 槽光标 **17/17 ok**（16:18:41）。 |
 
-## 3. 小精灵 v2.0.0（反馈 7）
+## 3. 小精灵（反馈 7）
+
+> **v3.0.0 更正（2026-12-26 16:57 +0800）**：用户指出 v2.0.0 手绘矢量形象不是其指定的 N2 原画；已恢复 N2 原画 7 方向立绘（`fairy_atlas.png`）+ helper opcode 17 形变渲染（翼拍打/收拢、发丝裙摆摆动、弯曲）+ 7 视角无缝切换/交叉淡化 + 眨眼/闭眼，保留 11 态控制器；本地 `n2-run4/` 199 帧 / 11 态逐帧验证（`state_sleep.png` 闭眼 + 星云，`state_twinkle.png`、`state_cast.png`、`state_twirl.png`）；发布 `little-fairy-companion-v3.0.0.zip`（465,016 B `09db3c9c…`）+ companions.json 3.0.0 + NAS 同步；valentines helper 45,790,208 B `591979cd…` 运行 N2 v3.0.0（pid 37356 / follow / hint=on / WS 36.1 MB / 130+ fps? 日志引擎 external:fairy.js engineJs=61079B）。以下 v2.0.0 记录保留为历史（形象已废弃）。
+
 
 | 项 | 结果 |
 |---|---|

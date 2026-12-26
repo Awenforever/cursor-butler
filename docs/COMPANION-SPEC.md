@@ -1,4 +1,9 @@
-# 光标替身协议（Companion Spec v0.6 · 2026-12-26 增补）
+# 光标替身协议（Companion Spec v0.7 · 2026-12-26 增补）
+
+> v0.7（v4.8.0）：小精灵 v3.0.0 恢复 N2 原画图集（`atlas/cols/rows`，7×260×260）并使用 helper 新 opcode 17 `warped sprite`（idx,cx,cy,w,h,alpha,rot,flap,sweep,wingOpen,sway,swayPhase,skirt,skirtPhase,bend）做翼/发丝/裙摆/弯曲形变；opcode 13–16 渐变保留；v2.0.0 纯矢量形象废弃。
+
+> v0.6（v4.8.0）：`HotspotHint = on|off`（默认 on，旧 auto/always→on，开启即覆盖鼠标主题，与 Mode 解耦）；Canvas2D 渐变 opcode 13/14（线性/径向填充）与 15/16（线性/径向描边）—— `createLinearGradient/createRadialGradient/addColorStop`；小精灵 v2.0.0 改为程序化 2.5D 骨架 + 11 态动作控制器；helper 调试 `--sim fairy --dump-frames <dir> --dump-interval <ms>`（确定性 19.7s 交互时间线）；UI 栅格/字阶与内置名称「猫」。
+
 
 > v0.6（v4.8.0）：`HotspotHint = on|off`（默认 on，旧 auto/always→on，开启即覆盖鼠标主题，与 Mode 解耦）；Canvas2D 渐变 opcode 13/14（线性/径向填充）与 15/16（线性/径向描边）—— `createLinearGradient/createRadialGradient/addColorStop`；小精灵 v2.0.0 改为程序化 2.5D 骨架 + 11 态动作控制器（`companion.json` 不再含 atlas；`fairy.js` 自包含）；helper 调试 `--sim fairy --dump-frames <dir> --dump-interval <ms>`（确定性 19.7s 交互时间线）；UI 栅格/字阶与内置名称「猫」。
 
