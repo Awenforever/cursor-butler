@@ -674,6 +674,7 @@ fn hint_sprite(idx: usize) -> Option<&'static tiny_skia::Pixmap> {
 
 struct Raster {
     pixmap: tiny_skia::Pixmap,
+    zbuf: Vec<f32>,
     atlas: Option<Atlas>,
     cmds: Vec<Cmd>,
     path_cache: Option<tiny_skia::Path>,
@@ -685,7 +686,7 @@ struct Raster {
 }
 impl Raster {
     fn new(w: u32, h: u32) -> Self {
-        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), atlas: None, cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new(), clip: None, clip_stack: Vec::new(), scratch: None }
+        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), zbuf: Vec::new(), atlas: None, cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new(), clip: None, clip_stack: Vec::new(), scratch: None }
     }
     fn set_atlas_png(&mut self, bytes: &[u8], cols: u32, rows: u32) -> bool {
         match tiny_skia::Pixmap::decode_png(bytes) {
@@ -695,6 +696,7 @@ impl Raster {
     }
     fn resize(&mut self, w: u32, h: u32) {
         self.pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap();
+        self.zbuf.clear();
         self.cmds.clear(); self.path_cache = None; self.path_dirty = true;
         self.clip = None; self.clip_stack.clear(); self.scratch = None;
     }
@@ -942,6 +944,71 @@ impl Raster {
                         draw_limb_pm(&mut self.pixmap, &atlas.pixmap, idx, cx, cy, dw, dh, al, rot, atlas.cols, atlas.rows, flap, sweep, wing_open, sway, sway_phase, skirt, skirt_phase, bend, &parts[..plen]);
                         self.atlas = Some(atlas);
                     }
+                }
+                // 20=3D mesh: ntri, flags(bit0 clearZ, bit1 writeZ), per tri 3 verts * [x,y,z,r,g,b,a]
+                20 => {
+                    if i + 2 > n { break; }
+                    let ntri = buf[i] as i32; let flags = buf[i + 1] as i32;
+                    if ntri < 0 { break; }
+                    let need = (ntri as usize) * 21;
+                    if i + 2 + need > n { break; }
+                    let base_i = i + 2;
+                    let (w, h) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
+                    let total = (w * h) as usize;
+                    if self.zbuf.len() != total {
+                        self.zbuf.clear(); self.zbuf.resize(total, f32::NEG_INFINITY);
+                    }
+                    if (flags & 1) != 0 { for z in self.zbuf.iter_mut() { *z = f32::NEG_INFINITY; } }
+                    let write_z = (flags & 2) != 0;
+                    let pix = self.pixmap.data_mut();
+                    let zb = &mut self.zbuf;
+                    for t in 0..(ntri as usize) {
+                        let b = base_i + t * 21;
+                        let x0 = buf[b]; let y0 = buf[b + 1]; let z0 = buf[b + 2];
+                        let r0 = buf[b + 3]; let g0 = buf[b + 4]; let b0 = buf[b + 5]; let a0 = buf[b + 6];
+                        let x1 = buf[b + 7]; let y1 = buf[b + 8]; let z1 = buf[b + 9];
+                        let r1 = buf[b + 10]; let g1 = buf[b + 11]; let b1 = buf[b + 12]; let a1 = buf[b + 13];
+                        let x2 = buf[b + 14]; let y2 = buf[b + 15]; let z2 = buf[b + 16];
+                        let r2 = buf[b + 17]; let g2 = buf[b + 18]; let b2 = buf[b + 19]; let a2 = buf[b + 20];
+                        let minx = x0.min(x1).min(x2).floor().max(0.0) as i32;
+                        let maxx = x0.max(x1).max(x2).ceil().min((w - 1) as f32) as i32;
+                        let miny = y0.min(y1).min(y2).floor().max(0.0) as i32;
+                        let maxy = y0.max(y1).max(y2).ceil().min((h - 1) as f32) as i32;
+                        if minx > maxx || miny > maxy { continue; }
+                        let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+                        if area.abs() < 1e-6 { continue; }
+                        let inv = 1.0 / area;
+                        let (mut e0, mut e1, mut e2) = (0.0f32, 0.0f32, 0.0f32);
+                        let _ = (&mut e0, &mut e1, &mut e2);
+                        for py in miny..=maxy {
+                            let fy = py as f32 + 0.5;
+                            for px in minx..=maxx {
+                                let fx = px as f32 + 0.5;
+                                let w0 = ((x1 - fx) * (y2 - fy) - (x2 - fx) * (y1 - fy)) * inv;
+                                let w1 = ((x2 - fx) * (y0 - fy) - (x0 - fx) * (y2 - fy)) * inv;
+                                let w2 = 1.0 - w0 - w1;
+                                if w0 < -0.0005 || w1 < -0.0005 || w2 < -0.0005 { continue; }
+                                let z = w0 * z0 + w1 * z1 + w2 * z2;
+                                let di = (py * w + px) as usize;
+                                if z <= zb[di] { continue; }
+                                let a = w0 * a0 + w1 * a1 + w2 * a2;
+                                if a <= 0.5 { continue; }
+                                let sa = (a / 255.0).clamp(0.0, 1.0);
+                                if sa >= 0.998 || write_z { zb[di] = z; }
+                                let r = w0 * r0 + w1 * r1 + w2 * r2;
+                                let g = w0 * g0 + w1 * g1 + w2 * g2;
+                                let bl = w0 * b0 + w1 * b1 + w2 * b2;
+                                let o = di * 4;
+                                let inv_a = 1.0 - sa;
+                                let nr = (r * sa + pix[o] as f32 * inv_a).min(255.0) as u8;
+                                let ng = (g * sa + pix[o + 1] as f32 * inv_a).min(255.0) as u8;
+                                let nb = (bl * sa + pix[o + 2] as f32 * inv_a).min(255.0) as u8;
+                                let na = (a + pix[o + 3] as f32 * inv_a).min(255.0) as u8;
+                                pix[o] = nr; pix[o + 1] = ng; pix[o + 2] = nb; pix[o + 3] = na;
+                            }
+                        }
+                    }
+                    i += 2 + need;
                 }
                 _ => { break; }
             }
