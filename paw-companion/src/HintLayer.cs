@@ -370,17 +370,28 @@ internal sealed class PawHintOverlay : PawLayerForm
     }
 }
 
-// Persistent desktop toy for the 3D cats (yarn ball / toy mouse / paper ball), click-through and always on top.
+// Persistent desktop toys for the 3D cats: yarn ball / crumpled paper ball / alive 3D bird / alive 3D butterfly.
+// One overlay window per toy kind (all click-through, always on top).
 internal sealed class PawToyOverlay : PawLayerForm
 {
-    public PawToyOverlay() : base("JadeCursorPawToy") { }
+    readonly string kind;
+    public PawToyOverlay(string kind) : base("JadeCursorPawToy_" + kind) { this.kind = kind; }
 
+    // crumpled paper ball state (set by Desktop.cs each tick)
+    public float PaperRoll, PaperBob, PaperSq;
     // bird animation state (set by Desktop.cs each tick)
     public int BirdDir = 1;
-    public float BirdFlap, BirdPeck, BirdTilt;
-    public float PaperAngle;
+    public float BirdPitch, BirdRoll, BirdFlap, BirdFold = 1f, BirdTail, BirdTailFan = .3f;
+    public float BirdPeck, BirdLook, BirdBlink, BirdCrest, BirdStepPh, BirdStepAmt;
+    public bool BirdGrounded = true;
+    public float BirdH;
     public sealed class Fea { public float X, Y, Vx, Vy, Vr, Rot, Life, Max, Size; }
     public readonly List<Fea> Feathers = new List<Fea>();
+    // butterfly state
+    public int FlitDir = 1, FlitPal, FlitState;
+    public float FlitSize = 1f, FlitH, FlitT, FlitFlapPh, FlitFlapAmp = 1f, FlitTilt, FlitRoll;
+    public sealed class Dust { public float X, Y, Vx, Vy, Life, Max, R; }
+    public readonly List<Dust> Dusts = new List<Dust>();
 
     static readonly float[][] PaperTri = BuildPaperTri();
     static readonly float[][] PaperLine = BuildPaperLine();
@@ -434,14 +445,29 @@ internal sealed class PawToyOverlay : PawLayerForm
         }
         return list.ToArray();
     }
-
-    public void Step(Point center, float dpi, string toy, Rectangle? clipScreen)
+    static double Smooth01(double x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+    static double PaperShape(double ang)
     {
-        if (String.IsNullOrEmpty(toy) || toy == "none") { HideOverlay(); return; }
+        double a = ang % (Math.PI * 2); if (a < 0) a += Math.PI * 2;
+        double flat = 1.0 + 0.028 * Math.Sin(a * 3.0 + 0.4) + 0.014 * Math.Sin(a * 5.0 + 2.1);
+        if (a > 4.15 && a < 6.283)
+        {
+            double w = Smooth01((a - 4.15) / 0.42) * Smooth01((6.283 - a) / 0.36);
+            if (w > 0.001)
+            {
+                double u = (a - 4.15) / 2.133;
+                double steep = 1.0 - 0.30 * Math.Sin(u * Math.PI) + 0.07 * Math.Sin(u * Math.PI * 5.0 + 0.4) + 0.03 * Math.Sin(u * Math.PI * 11.0);
+                return flat * (1 - w) + steep * w;
+            }
+        }
+        return flat;
+    }
+
+    public void Step(Point center, float localCx, float localCy, float dpi, Rectangle? clipScreen)
+    {
         if (!IsHandleCreated) CreateHandle();
         float d = Math.Max(1f, dpi);
-        bool isBird = toy == "bird";
-        int box = (int)Math.Round((isBird ? 250 : 96) * d);
+        int box = (int)Math.Round((kind == "bird" ? 300 : kind == "butterfly" ? 280 : 104) * d);
         int ox = center.X - box / 2, oy = center.Y - box / 2;
         if (clipScreen.HasValue)
         {
@@ -454,146 +480,580 @@ internal sealed class PawToyOverlay : PawLayerForm
         EnsureSurface(box, box);
         ClearSurface();
         float cx = box / 2f, cy = box / 2f, r = 25f * d;
-        if (isBird)
+        if (kind == "bird")
         {
-            DrawFeathers(cx, cy, d);
-            DrawBird(cx, cy, 25f * d);
+            DrawBirdShadow(cx, cy, d, r);
+            DrawFeathers(cx, cy, localCx, localCy, d);
+            DrawBird(cx, cy, d);
+        }
+        else if (kind == "butterfly")
+        {
+            DrawFlitShadow(cx, cy, d, r);
+            DrawDusts(cx, cy, localCx, localCy, d);
+            DrawFlit(cx, cy, d);
+        }
+        else if (kind == "paper")
+        {
+            DrawPaperShadow(cx, cy, r, d);
+            DrawPaper(cx, cy, r);
         }
         else
         {
             using (var sb = new SolidBrush(Color.FromArgb(46, 0, 0, 0))) bmpG.FillEllipse(sb, cx - r * 1.05f, cy + r * 0.55f, r * 2.1f, r * 0.7f);
-            if (toy == "paper") DrawPaper(cx, cy, r);
-            else DrawYarn(cx, cy, r);
+            DrawYarn(cx, cy, r);
         }
         Present(new Point(ox, oy), box, box);
     }
-    void DrawFeathers(float cx, float cy, float d)
+
+    // ============================ feathers & dust ============================
+    void DrawFeathers(float cx, float cy, float localCx, float localCy, float d)
     {
         for (int i = 0; i < Feathers.Count; i++)
         {
             var f = Feathers[i];
             float al = Math.Max(0f, Math.Min(1f, (f.Max - f.Life) / 0.5f));
             if (al <= 0.01f) continue;
+            float px = cx + (f.X - localCx), py = cy + (f.Y - localCy);
             var st = bmpG.Save();
-            bmpG.TranslateTransform(cx + f.X, cy + f.Y);
+            bmpG.TranslateTransform(px, py);
             bmpG.RotateTransform(f.Rot);
             float fs = f.Size;
-            using (var b = new SolidBrush(Color.FromArgb((int)(248 * al), 248, 246, 240))) bmpG.FillEllipse(b, -fs, -fs * 0.42f, fs * 2f, fs * 0.84f);
-            using (var pen = new Pen(Color.FromArgb((int)(180 * al), 140, 152, 174), Math.Max(0.8f, 1.05f * d)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                bmpG.DrawLine(pen, -fs * 0.9f, 0f, fs * 0.9f, 0f);
+            using (var gp = new GraphicsPath())
+            {
+                gp.AddBezier(-fs, 0, -fs * 0.3f, -fs * 0.5f, fs * 0.4f, -fs * 0.35f, fs, 0);
+                gp.AddBezier(fs, 0, fs * 0.4f, fs * 0.35f, -fs * 0.3f, fs * 0.5f, -fs, 0);
+                gp.CloseFigure();
+                using (var b = new SolidBrush(Color.FromArgb((int)(248 * al), 248, 246, 240))) bmpG.FillPath(b, gp);
+                using (var pen = new Pen(Color.FromArgb((int)(190 * al), 201, 210, 224), 0.8f)) bmpG.DrawPath(pen, gp);
+            }
+            using (var pen = new Pen(Color.FromArgb((int)(190 * al), 140, 152, 174), Math.Max(0.8f, 1.05f * d)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                bmpG.DrawLine(pen, -fs * 0.88f, 0f, fs * 0.9f, 0f);
             bmpG.Restore(st);
         }
     }
-    void DrawBird(float cx, float cy, float r)
+    void DrawDusts(float cx, float cy, float localCx, float localCy, float d)
     {
-        float sf = r / 25f;
+        for (int i = 0; i < Dusts.Count; i++)
+        {
+            var p = Dusts[i];
+            float al = Math.Max(0f, 1f - p.Life / Math.Max(0.05f, p.Max));
+            if (al <= 0.02f) continue;
+            float px = cx + (p.X - localCx), py = cy + (p.Y - localCy), rr = p.R * (0.6f + 0.4f * al);
+            using (var b = new SolidBrush(Color.FromArgb((int)(190 * al), 255, 246, 214))) bmpG.FillEllipse(b, px - rr, py - rr, rr * 2f, rr * 2f);
+        }
+    }
+
+    // ============================ shadow helpers ============================
+    void DrawBirdShadow(float cx, float cy, float d, float r)
+    {
+        float gy = cy + BirdH + 8f * d;
+        float sh = Math.Max(0f, 1f - BirdH / (90f * d));
+        if (sh <= 0.01f) return;
+        for (int i = 0; i < 4; i++)
+        {
+            float sr = (9 + i * 2.8f) * d * (0.45f + 0.55f * sh);
+            using (var sb = new SolidBrush(Color.FromArgb((int)(26 * sh), 0, 0, 0))) bmpG.FillEllipse(sb, cx - sr, gy - sr * 0.34f, sr * 2f, sr * 0.68f);
+        }
+    }
+    void DrawFlitShadow(float cx, float cy, float d, float r)
+    {
+        float gy = cy + FlitH + 6f * d;
+        float shA = 0.11f * Math.Max(0.15f, 1f - FlitH / (150f * d));
+        for (int i = 0; i < 3; i++)
+        {
+            float sr = (7 + i * 3f) * d;
+            using (var sb = new SolidBrush(Color.FromArgb((int)(255 * shA), 0, 0, 0))) bmpG.FillEllipse(sb, cx - sr, gy - sr * 0.36f, sr * 2f, sr * 0.72f);
+        }
+    }
+    void DrawPaperShadow(float cx, float cy, float r, float d)
+    {
+        float gy = cy + PaperBob * d + r * 0.06f;
+        float shA = 0.11f * Math.Max(0.25f, 1f - (PaperBob * d) / (r * 3.2f));
+        if (shA < 0) shA = 0;
+        for (int si = 0; si < 5; si++)
+        {
+            float su = r * (1.14f - si * 0.12f) * (1f + PaperSq * 0.5f);
+            using (var b = new SolidBrush(Color.FromArgb((int)(255 * shA), 0, 0, 0)))
+                bmpG.FillEllipse(b, cx + r * 0.28f - su, gy - su * 0.3746f, su * 2f, su * 0.7492f);
+        }
+    }
+
+    // ============================ alive 3D bird ============================
+    void Part(GraphicsPath gp, Color fill, float ow)
+    {
+        using (var pen = new Pen(Color.White, ow) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, gp);
+        using (var b = new SolidBrush(fill)) bmpG.FillPath(b, gp);
+    }
+    void DrawBird(float cx, float cy, float d)
+    {
+        float K = d;
         var st = bmpG.Save();
         bmpG.TranslateTransform(cx, cy);
         if (BirdDir < 0) bmpG.ScaleTransform(-1f, 1f);
-        bmpG.RotateTransform(BirdTilt * 57.3f);
-        float flap = BirdFlap;
-        Color outline = Color.White;
-        float ow = 5.2f * sf * 1.35f;
-        Action<GraphicsPath, Color> part = delegate(GraphicsPath gp, Color fill)
-        {
-            using (var pen = new Pen(outline, ow) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, gp);
-            using (var b = new SolidBrush(fill)) bmpG.FillPath(b, gp);
-        };
-        // tail feathers (behind)
+        bmpG.RotateTransform((BirdPitch + BirdRoll * 0.55f) * 57.3f);
+        float ow = 4.6f * K;
+        float wingAng = BirdFlap * 1.12f - 0.06f;
+        bool open = BirdFold < 0.58f;
+        // tail fan
         var ts = bmpG.Save();
-        bmpG.TranslateTransform(-12.5f * sf, 2f * sf);
-        bmpG.RotateTransform((-0.32f + flap * 0.14f) * 57.3f);
-        for (int t = 0; t < 3; t++)
+        bmpG.TranslateTransform(-13.2f * K, 1.4f * K);
+        bmpG.RotateTransform((0.14f + BirdTail * 0.8f) * 57.3f);
+        for (int i = 0; i < 5; i++)
         {
+            float t = (i - 2) / 2f;
             var s2 = bmpG.Save();
-            bmpG.RotateTransform((t - 1) * 17f);
+            bmpG.RotateTransform(t * (0.18f + BirdTailFan * 0.38f) * 57.3f);
+            float len = (21.5f - Math.Abs(t) * 3.2f) * K;
             using (var gp = new GraphicsPath())
             {
-                gp.AddBezier(0, 0, -6 * sf, -5 * sf, -15 * sf, -3 * sf, -22 * sf, 0.5f * sf);
-                gp.AddBezier(-22 * sf, 0.5f * sf, -15 * sf, 4 * sf, -6 * sf, 4 * sf, 0, 0);
+                gp.AddBezier(0, -2.2f * K, -len * 0.55f, -3.4f * K, -len * 0.88f, -2.4f * K, -len, 0.2f * K);
+                gp.AddBezier(-len, 0.2f * K, -len * 0.88f, 3.2f * K, -len * 0.55f, 3.4f * K, 0, 2.6f * K);
                 gp.CloseFigure();
-                part(gp, t == 1 ? Color.FromArgb(47, 94, 158) : Color.FromArgb(59, 114, 184));
+                Part(gp, i % 2 == 0 ? Color.FromArgb(53, 111, 182) : Color.FromArgb(45, 98, 166), 4.2f * K);
             }
+            using (var gp2 = new GraphicsPath())
+            {
+                gp2.AddBezier(-len * 0.72f, -1.9f * K, -len * 0.88f, -1.0f * K, -len, 0.2f * K, -len * 0.88f, 1.6f * K);
+                gp2.AddBezier(-len * 0.88f, 1.6f * K, -len * 0.82f, 1.1f * K, -len * 0.76f, 0.7f * K, -len * 0.72f, 1.5f * K);
+                gp2.CloseFigure();
+                using (var b = new SolidBrush(Color.FromArgb(220, 31, 67, 122))) bmpG.FillPath(b, gp2);
+            }
+            using (var pen = new Pen(Color.FromArgb(140, 210, 230, 255), 0.9f * K)) bmpG.DrawLine(pen, -1.5f * K, 0.2f * K, -len * 0.86f, 0.1f * K);
             bmpG.Restore(s2);
         }
+        using (var gp = BuildEllipse(1.2f * K, 0.2f * K, 5.6f * K, 4.0f * K))
+            Part(gp, Color.FromArgb(71, 135, 207), 3.2f * K);
         bmpG.Restore(ts);
         // far wing
-        DrawWing(-1.8f * sf, -2.4f * sf, sf, -flap * 1.18f - 0.12f, Color.FromArgb(47, 102, 172), Color.FromArgb(39, 80, 138), part);
+        if (open) { var w1 = bmpG.Save(); bmpG.TranslateTransform(-1.5f * K, -3.2f * K); DrawBirdWingOpen(K, wingAng - 0.14f, true); bmpG.Restore(w1); }
+        else { var w1 = bmpG.Save(); bmpG.TranslateTransform(-1.5f * K, -3.2f * K); DrawBirdWingFolded(K, true); bmpG.Restore(w1); }
         // legs
-        using (var pen = new Pen(Color.FromArgb(240, 160, 64), 2.2f * sf) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        DrawBirdLegs(K);
+        // body base (gradient) + layered shading
+        using (var gp = BuildEllipse(0, 0, 16.0f * K, 13.0f * K, -0.06f))
         {
-            bmpG.DrawLine(pen, -2 * sf, 9 * sf, -3 * sf, 16 * sf);
-            bmpG.DrawLine(pen, 4 * sf, 9 * sf, 4.5f * sf, 16 * sf);
-            bmpG.DrawLine(pen, -3 * sf, 16 * sf, -7 * sf, 17.4f * sf);
-            bmpG.DrawLine(pen, -3 * sf, 16 * sf, 1 * sf, 17.6f * sf);
-            bmpG.DrawLine(pen, 4.5f * sf, 16 * sf, 1 * sf, 17.4f * sf);
-            bmpG.DrawLine(pen, 4.5f * sf, 16 * sf, 8.5f * sf, 17.4f * sf);
-        }
-        // body
-        using (var gp = new GraphicsPath())
-        {
-            gp.AddEllipse(-15.5f * sf, -13.2f * sf, 31f * sf, 26.4f * sf);
-            using (var pen = new Pen(outline, ow) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, gp);
+            using (var pen = new Pen(Color.White, 5.6f * K) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, gp);
             using (var pg = new PathGradientBrush(gp))
             {
-                pg.CenterPoint = new PointF(-3 * sf, -4 * sf);
-                pg.CenterColor = Color.FromArgb(96, 164, 232);
-                pg.SurroundColors = new[] { Color.FromArgb(58, 118, 198) };
+                pg.CenterPoint = new PointF(-2.5f * K, -3.5f * K);
+                pg.CenterColor = Color.FromArgb(84, 148, 224);
+                pg.SurroundColors = new[] { Color.FromArgb(59, 121, 196) };
                 bmpG.FillPath(pg, gp);
             }
         }
-        using (var b = new SolidBrush(Color.FromArgb(234, 244, 255))) bmpG.FillEllipse(b, -7.7f * sf, -3f * sf, 20.4f * sf, 15.2f * sf);
+        using (var b = new SolidBrush(Color.FromArgb(238, 246, 255))) bmpG.FillEllipse(b, -6.6f * K, -4.2f * K, 21.2f * K, 16.8f * K);
+        using (var b = new SolidBrush(Color.FromArgb(220, 235, 250))) bmpG.FillEllipse(b, -1.0f * K, -5.6f * K, 14.8f * K, 12.4f * K);
+        using (var b = new SolidBrush(Color.FromArgb(251, 246, 236))) bmpG.FillEllipse(b, 2.4f * K, -1.2f * K, 10.0f * K, 8.8f * K);
+        using (var pen = new Pen(Color.FromArgb(120, 120, 150, 190), 1.05f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            bmpG.DrawArc(pen, 0.6f * K, -2.4f * K, 9.2f * K, 9.2f * K, 20, 50);
+            bmpG.DrawArc(pen, -1.8f * K, 0.4f * K, 8.4f * K, 8.4f * K, 28, 48);
+            bmpG.DrawArc(pen, 4.4f * K, 1.6f * K, 6.8f * K, 6.8f * K, 12, 48);
+        }
+        using (var b = new SolidBrush(Color.FromArgb(56, 255, 255, 255))) bmpG.FillEllipse(b, -10.2f * K, -9.0f * K, 12.4f * K, 5.2f * K);
         // near wing
-        DrawWing(0.4f * sf, -1.2f * sf, sf, flap * 1.18f + 0.10f, Color.FromArgb(62, 127, 203), Color.FromArgb(43, 94, 162), part);
-        // head
-        float hy = -11.6f * sf + (float)Math.Sin(BirdPeck * Math.PI * 0.5) * 5.2f * sf;
-        float hx = 9.4f * sf + BirdPeck * 4.8f * sf;
-        var hs = bmpG.Save();
-        bmpG.TranslateTransform(hx, hy);
-        using (var gp = new GraphicsPath())
-        {
-            gp.AddEllipse(-9.6f * sf, -9.6f * sf, 19.2f * sf, 19.2f * sf);
-            using (var pen = new Pen(outline, ow) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, gp);
-            using (var pg = new PathGradientBrush(gp))
-            {
-                pg.CenterPoint = new PointF(-3 * sf, -4 * sf);
-                pg.CenterColor = Color.FromArgb(112, 178, 240);
-                pg.SurroundColors = new[] { Color.FromArgb(74, 138, 212) };
-                bmpG.FillPath(pg, gp);
-            }
-        }
-        using (var b = new SolidBrush(Color.FromArgb(150, 255, 186, 198))) bmpG.FillEllipse(b, -4.2f * sf, 0.6f * sf, 5.2f * sf, 5.2f * sf);
-        using (var b = new SolidBrush(Color.FromArgb(22, 34, 58))) bmpG.FillEllipse(b, 0.85f * sf, -3.15f * sf, 4.3f * sf, 4.3f * sf);
-        using (var b = new SolidBrush(Color.White)) bmpG.FillEllipse(b, 2.9f * sf, -2.6f * sf, 1.55f * sf, 1.55f * sf);
-        float bo = BirdPeck * 2.4f * sf;
-        using (var b = new SolidBrush(Color.FromArgb(245, 164, 58)))
-            bmpG.FillPolygon(b, new[] { new PointF(8.2f * sf, -0.7f * sf), new PointF(15.8f * sf + bo, 1.3f * sf), new PointF(8.4f * sf, 3.1f * sf) });
-        using (var b = new SolidBrush(Color.FromArgb(217, 130, 42)))
-            bmpG.FillPolygon(b, new[] { new PointF(8.3f * sf, 1.6f * sf), new PointF(14.6f * sf + bo, 2.2f * sf), new PointF(8.4f * sf, 3.3f * sf) });
-        bmpG.Restore(hs);
+        if (open) { var w2 = bmpG.Save(); bmpG.TranslateTransform(1.5f * K, -1.2f * K); DrawBirdWingOpen(K, wingAng + 0.06f, false); bmpG.Restore(w2); }
+        else { var w2 = bmpG.Save(); bmpG.TranslateTransform(1.5f * K, -1.0f * K); DrawBirdWingFolded(K, false); bmpG.Restore(w2); }
+        DrawBirdHead(K);
         bmpG.Restore(st);
     }
-    void DrawWing(float ox, float oy, float sf, float ang, Color colMain, Color colTip, Action<GraphicsPath, Color> part)
+    void DrawBirdLegs(float K)
     {
-        var st = bmpG.Save();
-        bmpG.TranslateTransform(ox, oy);
-        bmpG.RotateTransform(ang * 57.3f);
+        if (BirdGrounded)
+        {
+            float lift1 = Math.Max(0f, (float)Math.Sin(BirdStepPh)) * 2.2f * K * BirdStepAmt;
+            float lift2 = Math.Max(0f, (float)Math.Sin(BirdStepPh + Math.PI)) * 2.2f * K * BirdStepAmt;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                using (var pen = new Pen(pass == 0 ? Color.White : Color.FromArgb(239, 156, 60), pass == 0 ? 4.2f * K : 2.0f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    bmpG.DrawLine(pen, -2.6f * K, 8.4f * K, -3.4f * K, 16.2f * K - lift1);
+                    bmpG.DrawLine(pen, 3.6f * K, 8.4f * K, 4.4f * K, 16.2f * K - lift2);
+                    pen.Width = pass == 0 ? 3.4f * K : 1.6f * K;
+                    bmpG.DrawLine(pen, -3.4f * K, 16.2f * K - lift1, -7.8f * K, 17.0f * K - lift1);
+                    bmpG.DrawLine(pen, -3.4f * K, 16.2f * K - lift1, -2.8f * K, 18.6f * K - lift1);
+                    bmpG.DrawLine(pen, -3.4f * K, 16.2f * K - lift1, 0.8f * K, 17.6f * K - lift1);
+                    bmpG.DrawLine(pen, 4.4f * K, 16.2f * K - lift2, 0.4f * K, 17.0f * K - lift2);
+                    bmpG.DrawLine(pen, 4.4f * K, 16.2f * K - lift2, 5.4f * K, 18.6f * K - lift2);
+                    bmpG.DrawLine(pen, 4.4f * K, 16.2f * K - lift2, 8.8f * K, 17.4f * K - lift2);
+                }
+            }
+        }
+        else
+        {
+            for (int pass = 0; pass < 2; pass++)
+            {
+                using (var pen = new Pen(pass == 0 ? Color.White : Color.FromArgb(232, 149, 58), pass == 0 ? 3.6f * K : 1.7f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    bmpG.DrawLine(pen, -1.0f * K, 10.2f * K, -4.6f * K, 13.0f * K);
+                    bmpG.DrawLine(pen, -4.6f * K, 13.0f * K, -6.8f * K, 12.2f * K);
+                    bmpG.DrawLine(pen, 2.2f * K, 10.2f * K, -1.2f * K, 13.4f * K);
+                    bmpG.DrawLine(pen, -1.2f * K, 13.4f * K, -3.4f * K, 12.8f * K);
+                }
+            }
+        }
+    }
+    void DrawBirdHead(float K)
+    {
+        float peck = BirdPeck, look = BirdLook;
+        float hx = 9.6f * K + peck * 4.4f * K + look * 1.1f * K;
+        float hy = -11.4f * K + (float)Math.Sin(peck * Math.PI * 0.5) * 5.0f * K;
+        // crest tuft behind
         for (int i = 0; i < 3; i++)
         {
             var s2 = bmpG.Save();
-            bmpG.RotateTransform(-0.15f * 57.3f + i * 0.24f * 57.3f);
-            float len = (17 - i * 2.0f) * sf;
+            bmpG.TranslateTransform(hx + (-3.2f + i * 1.4f) * K, hy - 7.4f * K);
+            bmpG.RotateTransform((-0.42f + i * 0.22f + BirdCrest * 0.06f) * 57.3f);
             using (var gp = new GraphicsPath())
             {
-                gp.AddBezier(0, -2 * sf, -len * 0.2f, -len * 0.55f, -len * 0.8f, -len * 0.45f, -len, 1.2f * sf);
-                gp.AddBezier(-len, 1.2f * sf, -len * 0.7f, len * 0.2f, -len * 0.2f, len * 0.2f, 0, 3.2f * sf);
+                gp.AddBezier(0, 2 * K, -1.4f * K, -3.4f * K, (-2.4f - i * 0.8f) * K, -5.8f * K, (-3.4f - i * 1.0f) * K, -7.2f * K + i * 1.0f * K);
+                gp.AddBezier((-3.4f - i * 1.0f) * K, -7.2f * K + i * 1.0f * K, 1.2f * K, -4.4f * K, 2.0f * K, -0.8f * K, 2.2f * K, 1.6f * K);
                 gp.CloseFigure();
-                part(gp, i == 2 ? colTip : colMain);
+                Part(gp, i == 1 ? Color.FromArgb(63, 126, 198) : Color.FromArgb(78, 144, 218), 3.4f * K);
             }
             bmpG.Restore(s2);
         }
+        var hs = bmpG.Save();
+        bmpG.TranslateTransform(hx, hy);
+        bmpG.RotateTransform((peck * 0.30f + look * 0.05f) * 57.3f);
+        using (var gp = BuildEllipse(0, 0, 9.7f * K, 9.7f * K, 0))
+        {
+            using (var pen = new Pen(Color.White, 5.2f * K) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, gp);
+            using (var pg = new PathGradientBrush(gp))
+            {
+                pg.CenterPoint = new PointF(-2.2f * K, -3.4f * K);
+                pg.CenterColor = Color.FromArgb(98, 168, 236);
+                pg.SurroundColors = new[] { Color.FromArgb(66, 132, 206) };
+                bmpG.FillPath(pg, gp);
+            }
+        }
+        using (var b = new SolidBrush(Color.FromArgb(127, 187, 242))) bmpG.FillEllipse(b, -4.8f * K, -1.8f * K, 13.2f * K, 10.4f * K);
+        using (var b = new SolidBrush(Color.FromArgb(241, 248, 255))) bmpG.FillEllipse(b, -0.2f * K, 1.8f * K, 9.2f * K, 7.6f * K);
+        using (var b = new SolidBrush(Color.FromArgb(140, 255, 180, 192))) bmpG.FillEllipse(b, -3.6f * K, 1.2f * K, 5.6f * K, 4.0f * K);
+        using (var b = new SolidBrush(Color.FromArgb(64, 255, 255, 255))) bmpG.FillEllipse(b, -6.6f * K, -7.2f * K, 8.8f * K, 4.0f * K);
+        // eye
+        using (var b = new SolidBrush(Color.FromArgb(18, 32, 58))) bmpG.FillEllipse(b, 0.55f * K, -3.65f * K, 4.9f * K, 4.9f * K);
+        using (var b = new SolidBrush(Color.FromArgb(78, 59, 42))) bmpG.FillEllipse(b, 1.25f * K, -2.95f * K, 3.5f * K, 3.5f * K);
+        using (var b = new SolidBrush(Color.FromArgb(14, 24, 46))) bmpG.FillEllipse(b, 1.75f * K, -2.55f * K, 2.7f * K, 2.7f * K);
+        using (var b = new SolidBrush(Color.White)) bmpG.FillEllipse(b, 2.85f * K, -2.65f * K, 1.6f * K, 1.6f * K);
+        using (var b = new SolidBrush(Color.FromArgb(190, 255, 255, 255))) bmpG.FillEllipse(b, 1.3f * K, -1.1f * K, 0.72f * K, 0.72f * K);
+        if (BirdBlink > 0.12f)
+        {
+            float lidH = 5.8f * K * Math.Min(1f, BirdBlink * 1.4f);
+            var es = bmpG.Save();
+            using (var egp = BuildEllipse(3.0f * K, -1.2f * K, 2.7f * K, 2.7f * K, 0)) bmpG.SetClip(egp, CombineMode.Intersect);
+            using (var b = new SolidBrush(Color.FromArgb(78, 147, 218))) bmpG.FillRectangle(b, 0.1f * K, -4.2f * K, 5.8f * K, Math.Max(0f, 3.0f * K - lidH));
+            using (var pen = new Pen(Color.FromArgb(35, 69, 111), 1.15f * K)) bmpG.DrawLine(pen, 0.2f * K, -1.2f * K - lidH, 5.8f * K, -1.2f * K - lidH);
+            bmpG.Restore(es);
+        }
+        else
+        {
+            using (var pen = new Pen(Color.FromArgb(140, 30, 60, 100), 1.0f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                bmpG.DrawArc(pen, 0.2f * K, -4.0f * K, 5.6f * K, 5.6f * K, 195, 60);
+        }
+        // beak
+        float openM = 0.10f + peck * 0.12f;
+        using (var gp = new GraphicsPath())
+        {
+            gp.AddBezier(8.0f * K, -2.0f * K, 10.8f * K, -2.4f * K, 14.4f * K, -1.0f * K, 16.2f * K, 0.4f * K);
+            gp.AddBezier(16.2f * K, 0.4f * K, 14.0f * K, 0.9f * K, 11.2f * K, 1.0f * K, 8.2f * K, 1.4f * K);
+            gp.CloseFigure();
+            Part(gp, Color.FromArgb(246, 168, 62), 3.6f * K);
+        }
+        using (var gp = new GraphicsPath())
+        {
+            gp.AddBezier(8.6f * K, -1.6f * K, 10.8f * K, -1.9f * K, 13.4f * K, -0.9f * K, 15.2f * K, 0.1f * K);
+            gp.AddBezier(15.2f * K, 0.1f * K, 12.8f * K, -0.4f * K, 10.4f * K, -0.4f * K, 8.8f * K, -0.4f * K);
+            gp.CloseFigure();
+            using (var b = new SolidBrush(Color.FromArgb(178, 255, 236, 178))) bmpG.FillPath(b, gp);
+        }
+        using (var gp = new GraphicsPath())
+        {
+            gp.AddBezier(8.2f * K, 1.0f * K, 10.4f * K, 1.8f * K + openM * 2.2f * K, 12.6f * K, 1.4f * K + openM * 2.6f * K, 14.4f * K, 1.0f * K + openM * 2.6f * K);
+            gp.AddBezier(14.4f * K, 1.0f * K + openM * 2.6f * K, 12.2f * K, 2.8f * K + openM * 2.0f * K, 10.0f * K, 3.2f * K + openM * 1.2f * K, 8.2f * K, 3.0f * K);
+            gp.CloseFigure();
+            Part(gp, Color.FromArgb(224, 140, 46), 3.0f * K);
+        }
+        if (openM > 0.14f)
+        {
+            using (var b = new SolidBrush(Color.FromArgb(122, 58, 30)))
+                bmpG.FillPolygon(b, new[] { new PointF(8.4f * K, 1.2f * K), new PointF(13.4f * K, 1.2f * K + openM * 2.2f * K), new PointF(8.4f * K, 2.2f * K) });
+        }
+        using (var b = new SolidBrush(Color.FromArgb(138, 75, 22))) bmpG.FillEllipse(b, 9.0f * K, -1.22f * K, 0.84f * K, 0.84f * K);
+        bmpG.Restore(hs);
+    }
+    void DrawBirdWingFolded(float K, bool far)
+    {
+        Color main = far ? Color.FromArgb(49, 103, 174) : Color.FromArgb(67, 132, 206);
+        Color tip = far ? Color.FromArgb(35, 75, 133) : Color.FromArgb(44, 92, 158);
+        for (int i = 0; i < 4; i++)
+        {
+            var s2 = bmpG.Save();
+            bmpG.TranslateTransform((-2.2f - i * 1.6f) * K, (-3.6f + i * 1.75f) * K);
+            bmpG.RotateTransform((0.16f + i * 0.06f) * 57.3f);
+            using (var gp = new GraphicsPath())
+            {
+                gp.AddBezier(0, -2.6f * K, -3.8f * K, -4.2f * K, (-12f - i * 1.2f) * K, -3.0f * K, (-19f + i * 2.2f) * K, 0.6f * K);
+                gp.AddBezier((-19f + i * 2.2f) * K, 0.6f * K, (-13f - i * 0.4f) * K, 2.4f * K, -5f * K, 3.0f * K, 0, 2.4f * K);
+                gp.CloseFigure();
+                Part(gp, i % 2 == 1 ? main : tip, 3.8f * K);
+            }
+            bmpG.Restore(s2);
+        }
+        using (var gp = BuildEllipse(-3.0f * K, -1.6f * K, 5.6f * K, 3.4f * K, 0.22f))
+            Part(gp, far ? Color.FromArgb(60, 114, 185) : Color.FromArgb(94, 156, 226), 3.2f * K);
+    }
+    void DrawBirdWingOpen(float K, float ang, bool far)
+    {
+        var st = bmpG.Save();
+        bmpG.RotateTransform(ang * 57.3f);
+        Color main = far ? Color.FromArgb(46, 100, 170) : Color.FromArgb(62, 127, 203);
+        Color main2 = far ? Color.FromArgb(38, 83, 148) : Color.FromArgb(53, 110, 184);
+        Color tip = far ? Color.FromArgb(30, 66, 124) : Color.FromArgb(39, 80, 138);
+        Color bodyC = far ? Color.FromArgb(59, 111, 180) : Color.FromArgb(88, 150, 222);
+        // arm base teardrop
+        using (var gp = new GraphicsPath())
+        {
+            gp.AddBezier(0.5f * K, -4.2f * K, 0.2f * K, -7.0f * K, -8f * K, -8.6f * K, -14.5f * K, -4.6f * K);
+            gp.AddBezier(-14.5f * K, -4.6f * K, -17f * K, -1.6f * K, -15f * K, 2.6f * K, -12f * K, 3.2f * K);
+            gp.AddBezier(-12f * K, 3.2f * K, -8f * K, 5.4f * K, -2f * K, 4.6f * K, 0.5f * K, 3.4f * K);
+            gp.AddBezier(0.5f * K, 3.4f * K, 1.2f * K, 0.6f * K, 1.2f * K, -1.4f * K, 0.5f * K, -4.2f * K);
+            gp.CloseFigure();
+            Part(gp, main2, 4.2f * K);
+        }
+        // outer primaries
+        for (int i = 0; i < 6; i++)
+        {
+            float a = -0.30f + i * 0.125f;
+            float len = (23f - i * 1.35f) * K;
+            float wdt = (3.9f - i * 0.18f) * K;
+            var s2 = bmpG.Save();
+            bmpG.TranslateTransform(-9.5f * K, -1.2f * K);
+            bmpG.RotateTransform(a * 57.3f);
+            using (var gp = new GraphicsPath())
+            {
+                gp.AddBezier(0, -wdt, -len * 0.2f, -wdt * 1.12f, -len * 0.55f, -wdt * 1.1f, -len, -wdt * 0.15f);
+                gp.AddBezier(-len, -wdt * 0.15f, -len * 1.03f, wdt * 0.45f, -len * 0.95f, wdt * 0.8f, -len * 0.92f, wdt * 0.8f);
+                gp.AddBezier(-len * 0.92f, wdt * 0.8f, -len * 0.5f, wdt * 1.05f, -len * 0.2f, wdt * 1.02f, 0, wdt);
+                gp.CloseFigure();
+                Part(gp, i % 2 == 1 ? main : main2, 3.8f * K);
+            }
+            using (var gp2 = new GraphicsPath())
+            {
+                gp2.AddBezier(-len * 0.68f, -wdt * 0.72f, -len * 0.8f, -wdt * 0.7f, -len * 0.94f, -wdt * 0.3f, -len, -wdt * 0.15f);
+                gp2.AddBezier(-len, -wdt * 0.15f, -len * 0.98f, wdt * 0.4f, -len * 0.9f, wdt * 0.62f, -len * 0.86f, wdt * 0.7f);
+                gp2.AddBezier(-len * 0.86f, wdt * 0.7f, -len * 0.82f, wdt * 0.2f, -len * 0.74f, -wdt * 0.1f, -len * 0.68f, -wdt * 0.2f);
+                gp2.CloseFigure();
+                using (var b = new SolidBrush(Color.FromArgb(220, tip))) bmpG.FillPath(b, gp2);
+            }
+            using (var pen = new Pen(Color.FromArgb(140, 228, 242, 255), 0.85f * K)) bmpG.DrawLine(pen, -1 * K, 0, -len * 0.86f, wdt * 0.05f);
+            bmpG.Restore(s2);
+        }
+        // secondaries
+        for (int s2 = 0; s2 < 4; s2++)
+        {
+            var ss = bmpG.Save();
+            bmpG.TranslateTransform(-1.5f * K - s2 * 0.4f * K, 1.4f * K + s2 * 0.25f * K);
+            bmpG.RotateTransform((0.28f + s2 * 0.16f) * 57.3f);
+            float l2 = (12.5f - s2 * 0.9f) * K, w2 = 2.9f * K;
+            using (var gp = new GraphicsPath())
+            {
+                gp.AddBezier(0, -w2, -l2 * 0.25f, -w2 * 1.15f, -l2 * 0.62f, -w2 * 1.05f, -l2, -w2 * 0.1f);
+                gp.AddBezier(-l2, -w2 * 0.1f, -l2 * 0.86f, w2 * 0.58f, -l2 * 0.6f, w2 * 1.0f, 0, w2);
+                gp.CloseFigure();
+                Part(gp, far ? Color.FromArgb(47, 98, 166) : Color.FromArgb(76, 140, 212), 3.4f * K);
+            }
+            bmpG.Restore(ss);
+        }
+        // coverts along the arm
+        for (int v = 0; v < 4; v++)
+        {
+            float px = -2.2f * K - v * 2.8f * K, py = -1.9f * K + v * 0.85f * K - Math.Max(0, v - 1) * 0.25f * K;
+            float rx = (4.2f - v * 0.35f) * K, ry = (2.5f - v * 0.15f) * K;
+            var sc = bmpG.Save();
+            bmpG.TranslateTransform(px, py);
+            bmpG.RotateTransform(-0.45f * 57.3f);
+            using (var gp = new GraphicsPath()) { gp.AddEllipse(-rx, -ry, rx * 2f, ry * 2f); Part(gp, bodyC, 3.0f * K); }
+            using (var b = new SolidBrush(far ? Color.FromArgb(47, 98, 168) : Color.FromArgb(71, 133, 204)))
+                bmpG.FillEllipse(b, -(rx * 0.62f) - 0.2f * K + 0.4f * K, -(ry * 0.56f) + 0.5f * K, rx * 1.24f, ry * 1.12f);
+            bmpG.Restore(sc);
+        }
+        using (var pen = new Pen(Color.FromArgb(90, 255, 255, 255), 1.6f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            bmpG.DrawBezier(pen, -1.5f * K, -4.4f * K, -4f * K, -6.4f * K, -9.6f * K, -6.8f * K, -13.6f * K, -4.4f * K);
         bmpG.Restore(st);
     }
+
+    // ============================ alive 3D butterfly ============================
+    sealed class FlitPalDef
+    {
+        public Color Top, Mid, Base, Edge, Spot, Acc, Body, BodyD;
+        static Color Rgb(int v) { return Color.FromArgb(255, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
+        public FlitPalDef(int t, int td, int m, int e, int s, int a, int b, int bd)
+        {
+            Top = Rgb(t); Mid = Rgb(m); Base = Rgb(td); Edge = Rgb(e);
+            Spot = Rgb(s); Acc = Rgb(a); Body = Rgb(b); BodyD = Rgb(bd);
+        }
+    }
+    static readonly FlitPalDef[] FlitPals = new FlitPalDef[]
+    {
+        new FlitPalDef(0x5B8DF6, 0x3E6BD8, 0x9FBFFF, 0x1D2F6E, 0xDFF2FF, 0xFFD98A, 0x2F2B55, 0x1F1C3D),
+        new FlitPalDef(0xF7A85C, 0xE2853A, 0xFFD08A, 0x6E3414, 0xFFF6DA, 0xFFF0A8, 0x3B2B24, 0x2A1D18),
+        new FlitPalDef(0xC58CF0, 0xA56ADB, 0xE4C4FF, 0x472766, 0xFBF1FF, 0xFFE0EE, 0x33284A, 0x221A33)
+    };
+    GraphicsPath FlitWingPath(float S, float K, bool fore)
+    {
+        var gp = new GraphicsPath();
+        if (fore)
+        {
+            gp.AddBezier(1.5f * K, -2.0f * K, 0.35f * S, -0.95f * S, 1.02f * S, -0.72f * S, 0.98f * S, -0.22f * S);
+            gp.AddBezier(0.98f * S, -0.22f * S, 0.95f * S, 0.10f * S, 0.62f * S, 0.22f * S, 0.28f * S, 0.14f * S);
+            gp.AddBezier(0.28f * S, 0.14f * S, 0.12f * S, 0.06f * S, 0.04f * S, -0.04f * S, 1.5f * K, 0.8f * K);
+        }
+        else
+        {
+            gp.AddBezier(1.2f * K, 2.0f * K, 0.30f * S, 0.05f * S, 0.86f * S, 0.05f * S, 0.88f * S, 0.42f * S);
+            gp.AddBezier(0.88f * S, 0.42f * S, 0.86f * S, 0.82f * S, 0.44f * S, 0.98f * S, 0.22f * S, 0.72f * S);
+            gp.AddBezier(0.22f * S, 0.72f * S, 0.10f * S, 0.56f * S, 0.04f * S, 0.42f * S, 1.2f * K, 1.2f * K);
+        }
+        gp.CloseFigure();
+        return gp;
+    }
+    void DrawOneFlitWing(FlitPalDef pal, float K, float S, bool fore)
+    {
+        using (var gp = FlitWingPath(S, K, fore))
+        {
+            using (var pen = new Pen(Color.White, 3.5f * K) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, gp);
+            using (var b = new SolidBrush(pal.Top)) bmpG.FillPath(b, gp);
+            var cs = bmpG.Save();
+            bmpG.SetClip(gp, CombineMode.Intersect);
+            using (var pen2 = new Pen(pal.Edge, 5.0f * K) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen2, gp);
+            var ms = bmpG.Save();
+            bmpG.ScaleTransform(0.74f, 0.78f);
+            using (var gp2 = FlitWingPath(S, K, fore))
+            {
+                using (var b2 = new SolidBrush(pal.Mid)) bmpG.FillPath(b2, gp2);
+            }
+            bmpG.Restore(ms);
+            if (fore)
+            {
+                float[][] ve = new float[][] { new[] { 0.92f, -0.5f }, new[] { 0.86f, -0.28f }, new[] { 0.68f, -0.08f }, new[] { 0.46f, 0.04f } };
+                using (var pen = new Pen(Color.FromArgb(82, 20, 30, 60), 1.0f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    for (int i = 0; i < ve.Length; i++)
+                        bmpG.DrawBezier(pen, 0.06f * S, -0.02f * S, ve[i][0] * S * 0.45f, ve[i][1] * S * 0.55f, ve[i][0] * S * 0.78f, ve[i][1] * S * 0.85f, ve[i][0] * S, ve[i][1] * S);
+                }
+                using (var b = new SolidBrush(pal.Spot)) { float z = 2.7f * K; bmpG.FillEllipse(b, 0.72f * S - z, -0.40f * S - z, z * 2, z * 2); }
+                using (var b = new SolidBrush(pal.Acc)) { float z = 1.3f * K; bmpG.FillEllipse(b, 0.72f * S - z, -0.40f * S - z, z * 2, z * 2); }
+                using (var b = new SolidBrush(Color.FromArgb(140, 255, 255, 255))) { float z = 1.7f * K; bmpG.FillEllipse(b, 0.50f * S - z, -0.20f * S - z, z * 2, z * 2); }
+                using (var b = new SolidBrush(Color.FromArgb(100, 255, 255, 255))) { float z = 1.2f * K; bmpG.FillEllipse(b, 0.32f * S - z, -0.52f * S - z, z * 2, z * 2); }
+            }
+            else
+            {
+                float[][] vh = new float[][] { new[] { 0.70f, 0.36f }, new[] { 0.56f, 0.68f }, new[] { 0.36f, 0.6f } };
+                using (var pen = new Pen(Color.FromArgb(76, 20, 30, 60), 0.9f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    for (int j = 0; j < vh.Length; j++)
+                        bmpG.DrawBezier(pen, 0.08f * S, 0.16f * S, vh[j][0] * S * 0.5f, vh[j][1] * S * 0.55f, vh[j][0] * S * 0.8f, vh[j][1] * S * 0.85f, vh[j][0] * S, vh[j][1] * S);
+                }
+                using (var b = new SolidBrush(pal.Spot)) { float z = 2.3f * K; bmpG.FillEllipse(b, 0.50f * S - z, 0.50f * S - z, z * 2, z * 2); }
+                using (var b = new SolidBrush(pal.Acc)) { float z = 1.15f * K; bmpG.FillEllipse(b, 0.50f * S - z, 0.50f * S - z, z * 2, z * 2); }
+                using (var b = new SolidBrush(Color.FromArgb(115, 255, 255, 255))) { float z = 1.3f * K; bmpG.FillEllipse(b, 0.72f * S - z, 0.40f * S - z, z * 2, z * 2); }
+            }
+            bmpG.Restore(cs);
+        }
+    }
+    void DrawFlit(float cx, float cy, float d)
+    {
+        var pal = FlitPals[((FlitPal < 0 ? 0 : FlitPal) % FlitPals.Length)];
+        float K = d * 0.95f, S = 25f * FlitSize * K;
+        var st = bmpG.Save();
+        bmpG.TranslateTransform(cx, cy);
+        bmpG.RotateTransform(FlitTilt * 0.6f * 57.3f);
+        float A = 0.14f + (0.5f + 0.5f * (float)Math.Sin(FlitFlapPh)) * 1.10f * (0.55f + 0.45f * FlitFlapAmp);
+        float ca = Math.Max(0.16f, (float)Math.Cos(A));
+        float sa = (float)Math.Sin(A) * 0.88f;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            var ws = bmpG.Save();
+            bmpG.ScaleTransform(side, 1f);
+            using (var mx = new Matrix(ca, -sa, 0f, 1f, 0f, 0f)) bmpG.MultiplyTransform(mx);
+            DrawOneFlitWing(pal, K, S, false);
+            DrawOneFlitWing(pal, K, S, true);
+            bmpG.Restore(ws);
+        }
+        // body on top
+        for (int i = 0; i < 4; i++)
+        {
+            float rx = (3.6f - i * 0.55f) * K, ry = (2.4f - i * 0.18f) * K, by = (4.6f + i * 3.0f) * K;
+            using (var gp = BuildEllipse(0, by, rx, ry, 0)) Part(gp, i % 2 == 1 ? pal.BodyD : pal.Body, 2.4f * K);
+        }
+        using (var gp = BuildEllipse(0, 0.6f * K, 4.6f * K, 5.4f * K, 0)) Part(gp, pal.Body, 2.8f * K);
+        using (var b = new SolidBrush(Color.FromArgb(56, 255, 255, 255))) bmpG.FillEllipse(b, -3.6f * K, -4.4f * K, 5.6f * K, 7.6f * K);
+        using (var gp = BuildEllipse(0, -6.4f * K, 3.7f * K, 3.7f * K, 0)) Part(gp, pal.Body, 2.6f * K);
+        using (var b = new SolidBrush(Color.FromArgb(16, 23, 40)))
+        {
+            bmpG.FillEllipse(b, -4.1f * K, -8.9f * K, 3.8f * K, 3.8f * K);
+            bmpG.FillEllipse(b, 0.3f * K, -8.9f * K, 3.8f * K, 3.8f * K);
+        }
+        using (var b = new SolidBrush(Color.White))
+        {
+            bmpG.FillEllipse(b, -3.4f * K, -8.3f * K, 1.4f * K, 1.4f * K);
+            bmpG.FillEllipse(b, 1.0f * K, -8.3f * K, 1.4f * K, 1.4f * K);
+        }
+        float sway = (float)Math.Sin(FlitT * 2.3) * 0.6f * K;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            using (var pen = new Pen(pass == 0 ? Color.White : pal.BodyD, pass == 0 ? 3.0f * K : 1.6f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                bmpG.DrawBezier(pen, -1.6f * K, -9.2f * K, -2.8f * K, -11.4f * K, -5.2f * K, -14.0f * K, -8.6f * K + sway * 0.4f, -19.0f * K);
+                bmpG.DrawBezier(pen, 1.6f * K, -9.2f * K, 2.8f * K, -11.4f * K, 5.2f * K, -14.0f * K, 8.6f * K + sway * 0.4f, -19.0f * K);
+            }
+        }
+        using (var b = new SolidBrush(pal.BodyD))
+        {
+            float z = 1.15f * K;
+            bmpG.FillEllipse(b, -8.9f * K + sway * 0.4f - z, -19.3f * K - z, z * 2, z * 2);
+            bmpG.FillEllipse(b, 8.9f * K + sway * 0.4f - z, -19.3f * K - z, z * 2, z * 2);
+        }
+        if (FlitState == 2)
+        {
+            using (var pen = new Pen(pal.BodyD, 1.3f * K) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                for (int lg = 0; lg < 3; lg++)
+                {
+                    float ly = (0.4f + lg * 2.0f) * K;
+                    bmpG.DrawLine(pen, -2.0f * K, ly, -5.4f * K, ly + 2.6f * K);
+                    bmpG.DrawLine(pen, 2.0f * K, ly, 5.4f * K, ly + 2.6f * K);
+                }
+            }
+        }
+        bmpG.Restore(st);
+    }
+
+    GraphicsPath BuildEllipse(float x, float y, float rx, float ry)
+    {
+        return BuildEllipse(x, y, rx, ry, 0f);
+    }
+    GraphicsPath BuildEllipse(float x, float y, float rx, float ry, float rot)
+    {
+        var gp = new GraphicsPath();
+        gp.AddEllipse(-rx, -ry, rx * 2f, ry * 2f);
+        if (rot != 0f)
+        {
+            var m = new Matrix();
+            m.Rotate(rot * 57.29578f);
+            gp.Transform(m);
+            m.Dispose();
+        }
+        using (var tm = new Matrix())
+        {
+            tm.Translate(x, y);
+            gp.Transform(tm);
+        }
+        return gp;
+    }
+
+    // ============================ yarn ball ============================
     void DrawYarn(float cx, float cy, float r)
     {
         using (var gp = new GraphicsPath())
@@ -619,64 +1079,113 @@ internal sealed class PawToyOverlay : PawLayerForm
             }
             using (var b = new SolidBrush(Color.FromArgb(150, 255, 255, 255))) bmpG.FillEllipse(b, cx - r * 0.62f, cy - r * 0.66f, r * 0.42f, r * 0.26f);
         }
-        // loose yarn tail
         using (var pen = new Pen(Color.FromArgb(230, 219, 39, 119), Math.Max(1.6f, r * 0.10f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-        {
             bmpG.DrawBezier(pen, cx + r * 0.82f, cy + r * 0.35f, cx + r * 1.2f, cy + r * 0.62f, cx + r * 1.12f, cy + r * 0.98f, cx + r * 1.45f, cy + r * 0.86f);
-        }
     }
-    // rotating crumpled paper ball: a 3D rolling sphere look (same physics as the yarn ball, paper material)
+
+    // ============================ crumpled paper ball ============================
+    void ProjPaper(float x, float y, float z, float cosL, float sinL, float cosT, float sinT, float r, float cx, float cy, out float px, out float py, out bool vis)
+    {
+        float rx = x * cosL + z * sinL;
+        float rz = -x * sinL + z * cosL;
+        float ry = y * cosT - rz * sinT;
+        float pv = y * sinT + rz * cosT;
+        px = cx + rx * r * 0.94f;
+        py = cy + ry * r * 0.94f;
+        vis = pv > 0.02f;
+    }
     void DrawPaper(float cx, float cy, float r)
     {
-        using (var gp = new GraphicsPath())
+        float roll = PaperRoll, sq = PaperSq;
+        float syS = 1f - sq * 0.9f, sxS = 1f + sq * 0.65f;
+        GraphicsPath outline = PaperOutline(cx, cy, r, roll, sxS, syS, 1.0f, 54);
+        using (var pen = new Pen(Color.FromArgb(248, 246, 240), r * 0.16f + 5f) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, outline);
+        using (var pg = new PathGradientBrush(outline))
         {
-            gp.AddEllipse(cx - r - 3f, cy - r - 3f, r * 2 + 6f, r * 2 + 6f);
-            using (var b = new SolidBrush(Color.FromArgb(248, 246, 240))) bmpG.FillPath(b, gp);
+            pg.CenterPoint = new PointF(cx - r * 0.28f * sxS, cy - r * 0.32f * syS);
+            pg.CenterColor = Color.FromArgb(247, 243, 233);
+            pg.SurroundColors = new[] { Color.FromArgb(226, 216, 196) };
+            bmpG.FillPath(pg, outline);
         }
-        using (var gp = new GraphicsPath())
+        var cs = bmpG.Save();
+        bmpG.SetClip(outline, CombineMode.Intersect);
+        // light & shade blobs
+        var ls = bmpG.Save();
+        bmpG.TranslateTransform(cx - r * 0.25f, cy - r * 0.3f); bmpG.RotateTransform(-34f);
+        using (var b = new SolidBrush(Color.FromArgb(150, 255, 253, 246))) bmpG.FillEllipse(b, -r * 0.78f * sxS, -r * 0.5f * syS, r * 1.56f * sxS, r * 1.0f * syS);
+        bmpG.Restore(ls);
+        var ss = bmpG.Save();
+        bmpG.TranslateTransform(cx + r * 0.35f, cy + r * 0.42f); bmpG.RotateTransform(23f);
+        using (var b = new SolidBrush(Color.FromArgb(56, 150, 132, 100))) bmpG.FillEllipse(b, -r * 0.86f, -r * 0.5f, r * 1.72f, r * 1.0f);
+        bmpG.Restore(ss);
+        // bump wedges (uneven surface, rotates with roll)
+        for (int b = 0; b < 10; b++)
         {
-            gp.AddEllipse(cx - r, cy - r, r * 2, r * 2);
-            using (var pg = new PathGradientBrush(gp))
-            {
-                pg.CenterPoint = new PointF(cx - r * 0.3f, cy - r * 0.35f);
-                pg.CenterColor = Color.FromArgb(245, 240, 230);
-                pg.SurroundColors = new[] { Color.FromArgb(217, 206, 185) };
-                bmpG.FillPath(pg, gp);
-            }
-            var st = bmpG.Save();
-            bmpG.SetClip(gp);
-            bmpG.TranslateTransform(cx, cy);
-            bmpG.RotateTransform(PaperAngle * 57.3f);
-            float pulse = 0.92f + 0.08f * (float)Math.Sin(PaperAngle * 2.1f);
-            for (int i = 0; i + 2 < PaperTri.Length; i += 3)
-            {
-                Color col = (i * 7 % 3 == 0) ? Color.FromArgb(90, 137, 126, 105) : ((i * 5 % 3 == 0) ? Color.FromArgb(90, 250, 247, 240) : Color.FromArgb(80, 200, 190, 170));
-                using (var b = new SolidBrush(col))
-                {
-                    var pts = new PointF[3];
-                    for (int k = 0; k < 3; k++)
-                    {
-                        var v = PaperTri[i + k];
-                        float px = (v[0] * 0.92f - v[2] * 0.38f) * r, py = (v[1] * pulse) * r;
-                        pts[k] = new PointF(px, py);
-                    }
-                    bmpG.FillPolygon(b, pts);
-                }
-            }
-            using (var penL = new Pen(Color.FromArgb(190, 176, 158, 130), Math.Max(1.2f, r * 0.08f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            using (var penD = new Pen(Color.FromArgb(220, 168, 154, 128), Math.Max(1.4f, r * 0.11f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            {
-                float px0 = 0, py0 = 0; bool has = false;
-                for (int i = 0; i < PaperLine.Length; i++)
-                {
-                    var v = PaperLine[i];
-                    float px = (v[0] * 0.92f - v[2] * 0.38f) * r, py = (v[1] * pulse) * r;
-                    if (v[4] > 0.5f) { px0 = px; py0 = py; has = true; }
-                    else if (has) { bmpG.DrawLine(v[3] > 0.5f ? penD : penL, px0, py0, px, py); px0 = px; py0 = py; }
-                }
-            }
-            bmpG.Restore(st);
-            using (var pen = new Pen(Color.FromArgb(183, 169, 140), Math.Max(1.5f, r * 0.095f))) bmpG.DrawEllipse(pen, cx - r, cy - r, r * 2, r * 2);
+            double a0 = b / 10.0 * Math.PI * 2;
+            double r0 = PaperShape(a0 - roll), r1 = PaperShape(a0 + Math.PI / 20 - roll), r2 = PaperShape(a0 + Math.PI / 10 - roll);
+            bool higher = r1 > Math.Max(r0, r2);
+            var pts = new PointF[4];
+            pts[0] = new PointF(cx, cy);
+            pts[1] = new PointF(cx + (float)Math.Cos(a0) * r * (float)r0 * sxS, cy + (float)Math.Sin(a0) * r * (float)r0 * syS);
+            pts[2] = new PointF(cx + (float)Math.Cos(a0 + Math.PI / 20) * r * (float)r1 * sxS, cy + (float)Math.Sin(a0 + Math.PI / 20) * r * (float)r1 * syS);
+            pts[3] = new PointF(cx + (float)Math.Cos(a0 + Math.PI / 10) * r * (float)r2 * sxS, cy + (float)Math.Sin(a0 + Math.PI / 10) * r * (float)r2 * syS);
+            using (var b2 = new SolidBrush(higher ? Color.FromArgb(76, 255, 252, 242) : Color.FromArgb(34, 122, 104, 74))) bmpG.FillPolygon(b2, pts);
         }
+        // rotating 3D crumple facets & lines (tumble with roll)
+        float lon = roll, lat = 0.62f + 0.18f * (float)Math.Sin(roll * 0.5f);
+        float cosL = (float)Math.Cos(lon), sinL = (float)Math.Sin(lon);
+        float cosT = (float)Math.Cos(lat), sinT = (float)Math.Sin(lat);
+        Color[] cols = new[]
+        {
+            Color.FromArgb(160, 224, 214, 194), Color.FromArgb(170, 250, 246, 236),
+            Color.FromArgb(150, 208, 196, 170), Color.FromArgb(156, 234, 226, 210)
+        };
+        for (int i = 0; i + 2 < PaperTri.Length; i += 3)
+        {
+            float px0, py0, px1, py1, px2, py2; bool v0, v1, v2;
+            var f0 = PaperTri[i]; var f1 = PaperTri[i + 1]; var f2 = PaperTri[i + 2];
+            ProjPaper(f0[0], f0[1], f0[2], cosL, sinL, cosT, sinT, r, cx, cy, out px0, out py0, out v0);
+            ProjPaper(f1[0], f1[1], f1[2], cosL, sinL, cosT, sinT, r, cx, cy, out px1, out py1, out v1);
+            ProjPaper(f2[0], f2[1], f2[2], cosL, sinL, cosT, sinT, r, cx, cy, out px2, out py2, out v2);
+            float mx = (f0[0] + f1[0] + f2[0]) / 3f, my = (f0[1] + f1[1] + f2[1]) / 3f, mz = (f0[2] + f1[2] + f2[2]) / 3f;
+            float mpx, mpy; bool mv;
+            ProjPaper(mx, my, mz, cosL, sinL, cosT, sinT, r, cx, cy, out mpx, out mpy, out mv);
+            if (!mv) continue;
+            using (var b2 = new SolidBrush(cols[(i / 3) % 4]))
+                bmpG.FillPolygon(b2, new[] { new PointF(px0 * sxS + cx * (1 - sxS), py0 * syS + cy * (1 - syS)), new PointF(px1 * sxS + cx * (1 - sxS), py1 * syS + cy * (1 - syS)), new PointF(px2 * sxS + cx * (1 - sxS), py2 * syS + cy * (1 - syS)) });
+        }
+        using (var penL = new Pen(Color.FromArgb(180, 156, 140, 108), Math.Max(1.1f, r * 0.06f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (var penD = new Pen(Color.FromArgb(206, 148, 132, 100), Math.Max(1.2f, r * 0.085f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            float px0 = 0, py0 = 0; bool has = false, any = false;
+            for (int i = 0; i < PaperLine.Length; i++)
+            {
+                var v = PaperLine[i];
+                float px, py; bool vis;
+                ProjPaper(v[0], v[1], v[2], cosL, sinL, cosT, sinT, r, cx, cy, out px, out py, out vis);
+                float qx = px * sxS + cx * (1 - sxS), qy = py * syS + cy * (1 - syS);
+                if (v[4] > 0.5f) { px0 = qx; py0 = qy; has = true; any = vis; }
+                else if (has && vis && any) { bmpG.DrawLine(v[3] > 0.5f ? penD : penL, px0, py0, qx, qy); px0 = qx; py0 = qy; }
+                else if (!vis) { any = false; }
+            }
+        }
+        bmpG.Restore(cs);
+        using (var inner = PaperOutline(cx, cy, r, roll, sxS, syS, 0.95f, 54))
+        using (var pen = new Pen(Color.FromArgb(190, 150, 136, 108), Math.Max(1.2f, r * 0.12f)) { LineJoin = LineJoin.Round })
+            bmpG.DrawPath(pen, inner);
+        outline.Dispose();
+    }
+    GraphicsPath PaperOutline(float cx, float cy, float r, float roll, float sxS, float syS, float scale, int N)
+    {
+        var gp = new GraphicsPath();
+        var pts = new PointF[N];
+        for (int i = 0; i < N; i++)
+        {
+            double a = i / (double)N * Math.PI * 2;
+            double rr = r * PaperShape(a - roll) * scale;
+            pts[i] = new PointF(cx + (float)Math.Cos(a) * (float)rr * sxS, cy + (float)Math.Sin(a) * (float)rr * syS);
+        }
+        gp.AddPolygon(pts);
+        return gp;
     }
 }

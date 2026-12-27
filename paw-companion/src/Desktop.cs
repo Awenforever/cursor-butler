@@ -141,12 +141,19 @@ partial class DesktopCat : Form
     DateTime lastHideBoost = DateTime.MinValue;
     DateTime lastPreviewPoll = DateTime.MinValue;
     readonly PawHintOverlay hintOverlay = new PawHintOverlay();
-    readonly PawToyOverlay toyOverlay = new PawToyOverlay();
+    readonly PawToyOverlay toyYarnOv = new PawToyOverlay("yarn");
+    readonly PawToyOverlay toyPaperOv = new PawToyOverlay("paper");
+    readonly PawToyOverlay toyBirdOv = new PawToyOverlay("bird");
+    readonly PawToyOverlay toyFlitOv = new PawToyOverlay("butterfly");
     static string companionToy = "yarn";
     static bool companionToyFromReg;
-    // persistent toy physics + autonomous life session (all toy / virtual-pointer coordinates are area-local pixels)
-    bool toyPlaced, toyGrabbed;
-    double toyX, toyY, toyVX, toyVY;
+    static bool companionToyDirty;
+    string lifeToy = "yarn", swatToy = "yarn";
+    sealed class BallToy { public double X, Y, VX, VY; public bool Placed, Grabbed; }
+    readonly BallToy toyYarnB = new BallToy();
+    readonly BallToy toyPaperB = new BallToy();
+    double toyRBase = 26.0;
+    double toyAreaW = 1200, toyAreaH = 800;
     double lastInputSec = -1;
     Point lastRealPos;
     int lastRealButtons;
@@ -156,14 +163,26 @@ partial class DesktopCat : Form
     double lifePlayLeft = 0, lifeAutoSwatAt = -9;
     double vpX = 0, vpY = 0, fixX = 0, fixY = 0, pawDestX = 0, pawDestY = 0;
     int swatSide, wanderLegs;
-    // alive 3D bird toy (companion mode): perch/peck/hop, flush & fly a random curved path, caught -> struggle + feathers -> free
+    // crumpled paper ball roll / bob / squash
+    double paperRoll, paperRollV, paperBob, paperSq, paperPrevVY, paperLX, paperLY;
+    bool paperSimInit;
+    // alive 3D bird toy (area-local px; birdY = ground anchor, birdH = height above ground)
+    bool birdPlaced;
     int birdState; // 0 perch, 1 takeoff, 2 fly, 3 caught
-    double birdT, birdReact, birdY, birdFlapPh, birdFlap, birdPeck, birdPeckT = .8, birdHopT, birdHopWait = 1.5, birdLookT = 2, birdStepT = 2;
-    double birdFlyT, birdFlyDur = 1, birdFlyMax = 60, birdCurve = 1, birdWob = 20, birdWobPh, birdSx, birdSz, birdTx, birdTz, birdSy;
+    double birdX, birdY, birdH, birdT, birdReact;
+    double birdPeck, birdPeckT = .8, birdHopT, birdHopWait = 1.5, birdLookT = 2, birdLook, birdLookTarget, birdStepT = 2, birdStepPh, birdStepAmt;
+    double birdBlinkT = 2, birdBlink, birdTail, birdCrest = 0, birdTailFan = .3, birdPitch, birdRoll = 0, birdFold = 1, birdGlide;
+    double birdFlyT, birdFlyDur = 1, birdFlyMax = 60, birdCurve = 1, birdWob = 20, birdWobPh, birdSX, birdSY, birdSH, birdTX, birdTY;
+    double birdFlap, birdFlapPh;
     int birdDir = 1;
-    double birdTilt, birdStruggleT, birdStruggleDur = 1.4, birdNextFeather;
+    double birdStruggleT, birdStruggleDur = 1.4, birdNextFeather;
     bool birdEscape;
-    double paperAngle;
+    // alive 3D butterfly toy (never caught: flutter / bask / flee)
+    bool flitPlaced;
+    int flitState; // 0 flutter, 1 flee, 2 bask
+    double flitX, flitY, flitH, flitTX, flitTY, flitTH, flitVX, flitVY, flitVH, flitT, flitDur = 1, flitPh;
+    double flitFlapPh, flitFlapAmp = 1, flitGlide = 1, flitTilt, flitRoll, flitAlert, flitAlertLim = .3, flitBaskT = 6, flitSpeed = 85, flitFlee = 0, flitSize = 1;
+    int flitDir = 1, flitPal;
     Random lifeRng = new Random();
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
@@ -357,9 +376,9 @@ partial class DesktopCat : Form
                     v = k.GetValue("Prop_toy");
                     if (v != null)
                     {
-                        string t = v.ToString().Trim().ToLowerInvariant();
-                        if (t == "mouse") t = "bird";
-                        if (t == "yarn" || t == "bird" || t == "paper" || t == "none") { companionToy = t; companionToyFromReg = true; }
+                        string nt = NormToys(v.ToString());
+                        if (nt != companionToy) { companionToy = nt; companionToyDirty = true; }
+                        companionToyFromReg = true;
                     }
                 }
             }
@@ -406,6 +425,102 @@ partial class DesktopCat : Form
     double LifeRestDir(double ux, double uy) { const double dv = .374606593415912; return LifeRest() / Math.Sqrt(ux * ux + (uy / dv) * (uy / dv)); }
     double LifeArrive() { return LifeRest() * .75 + 26 * dpi; }
     double LifeReach() { return 26 * dpi + 96 * dpi; }
+    static string NormToys(string raw)
+    {
+        if (raw == null) return "none";
+        bool y = false, p = false, b = false, f = false;
+        string[] parts = raw.ToLowerInvariant().Split(new char[] { ',', ';', '|', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string s = parts[i].Trim();
+            if (s == "yarn") y = true;
+            else if (s == "paper") p = true;
+            else if (s == "bird" || s == "mouse") b = true;
+            else if (s == "butterfly" || s == "bfly") f = true;
+        }
+        var list = new List<string>();
+        if (y) list.Add("yarn");
+        if (p) list.Add("paper");
+        if (b) list.Add("bird");
+        if (f) list.Add("butterfly");
+        return list.Count == 0 ? "none" : String.Join(",", list.ToArray());
+    }
+    bool ToyOn(string k)
+    {
+        if (companionToy == k) return true;
+        string[] arr = companionToy.Split(',');
+        for (int i = 0; i < arr.Length; i++) if (arr[i] == k) return true;
+        return false;
+    }
+    void PickLifeToy(bool preferDifferent)
+    {
+        var list = new List<string>();
+        if (ToyOn("yarn")) list.Add("yarn");
+        if (ToyOn("paper")) list.Add("paper");
+        if (ToyOn("bird")) list.Add("bird");
+        if (ToyOn("butterfly")) list.Add("butterfly");
+        if (list.Count == 0) { lifeToy = "yarn"; return; }
+        if (preferDifferent && list.Count > 1) list.Remove(lifeToy);
+        lifeToy = list[lifeRng.Next(list.Count)];
+        swatToy = lifeToy;
+    }
+    bool MaybeSwitchToy(double p)
+    {
+        int n = 0;
+        if (ToyOn("yarn")) n++;
+        if (ToyOn("paper")) n++;
+        if (ToyOn("bird")) n++;
+        if (ToyOn("butterfly")) n++;
+        if (n < 2) return false;
+        if (lifeRng.NextDouble() >= p) return false;
+        PickLifeToy(true);
+        LifeLog("toy=" + lifeToy);
+        return true;
+    }
+    void ToyCenter(out double tx, out double ty)
+    {
+        if (lifeToy == "bird") { tx = birdX; ty = birdY; }
+        else if (lifeToy == "butterfly") { tx = flitX; ty = flitY; }
+        else if (lifeToy == "paper") { tx = toyPaperB.X; ty = toyPaperB.Y; }
+        else { tx = toyYarnB.X; ty = toyYarnB.Y; }
+    }
+    double ToyReach()
+    {
+        if (lifeToy == "bird") return 84 * dpi;
+        if (lifeToy == "butterfly") return 76 * dpi;
+        return LifeReach();
+    }
+    double ToySpeed()
+    {
+        if (lifeToy == "bird" || lifeToy == "butterfly") return 0;
+        BallToy b = lifeToy == "paper" ? toyPaperB : toyYarnB;
+        return Math.Sqrt(b.VX * b.VX + b.VY * b.VY);
+    }
+    string NearestToy(double px, double py)
+    {
+        string best = ""; double bestD = 1e18;
+        if (ToyOn("yarn") && toyYarnB.Placed) { double d = Math.Sqrt((px - toyYarnB.X) * (px - toyYarnB.X) + (py - toyYarnB.Y) * (py - toyYarnB.Y)) / (toyRBase * dpi + 26 * dpi); if (d < bestD) { bestD = d; best = "yarn"; } }
+        if (ToyOn("paper") && toyPaperB.Placed) { double d = Math.Sqrt((px - toyPaperB.X) * (px - toyPaperB.X) + (py - toyPaperB.Y) * (py - toyPaperB.Y)) / (toyRBase * dpi + 26 * dpi); if (d < bestD) { bestD = d; best = "paper"; } }
+        if (ToyOn("bird") && birdPlaced) { double d = Math.Sqrt((px - birdX) * (px - birdX) + (py - (birdY - birdH - 8 * dpi)) * (py - (birdY - birdH - 8 * dpi))) / (96 * dpi); if (d < bestD) { bestD = d; best = "bird"; } }
+        if (ToyOn("butterfly") && flitPlaced) { double d = Math.Sqrt((px - flitX) * (px - flitX) + (py - (flitY - flitH - 6 * dpi)) * (py - (flitY - flitH - 6 * dpi))) / (86 * dpi); if (d < bestD) { bestD = d; best = "butterfly"; } }
+        return best;
+    }
+    void HideToyOverlays() { toyYarnOv.HideOverlay(); toyPaperOv.HideOverlay(); toyBirdOv.HideOverlay(); toyFlitOv.HideOverlay(); }
+    void RaiseToyOverlays() { toyYarnOv.RaiseTop(); toyPaperOv.RaiseTop(); toyBirdOv.RaiseTop(); toyFlitOv.RaiseTop(); }
+    void DisposeToyOverlays() { toyYarnOv.Dispose(); toyPaperOv.Dispose(); toyBirdOv.Dispose(); toyFlitOv.Dispose(); }
+    void BallStep(BallToy b, double dt, double aw, double ah, double r)
+    {
+        if (!b.Placed || b.Grabbed) return;
+        b.X += b.VX * dt; b.Y += b.VY * dt;
+        double fr = Math.Exp(-dt * 2.4);
+        b.VX *= fr; b.VY *= fr;
+        if (Math.Abs(b.VX) < 6) b.VX = 0;
+        if (Math.Abs(b.VY) < 6) b.VY = 0;
+        if (b.X < r) { b.X = r; b.VX = Math.Abs(b.VX) * 0.55; }
+        if (b.X > aw - r) { b.X = aw - r; b.VX = -Math.Abs(b.VX) * 0.55; }
+        if (b.Y < r) { b.Y = r; b.VY = Math.Abs(b.VY) * 0.55; }
+        if (b.Y > ah - r) { b.Y = ah - r; b.VY = -Math.Abs(b.VY) * 0.55; }
+    }
     void LifeLog(string s) { if (!companionPreview) CompanionLog("life " + s); }
     void SetPawPointer(Input input, double x, double y, double ax, double ay, double aw, double ah)
     {
@@ -428,6 +543,7 @@ partial class DesktopCat : Form
     }
     void DoPawSwat(Input input, double nowSec, double cx, double cy, double ux, double uy, double bd, double ax, double ay)
     {
+        swatToy = lifeToy;
         double rest = LifeRestDir(ux, uy);
         double rp = Math.Min(bd, Math.Max(rest, bd - 70 * dpi));
         fixX = cx + ux * rp; fixY = cy + uy * rp;
@@ -470,10 +586,12 @@ partial class DesktopCat : Form
             if (int.TryParse(Environment.GetEnvironmentVariable("PAWCURSOR_LIFE_FAST"), out lf) && lf > 1) { lifeScale = lf; lifeRng = new Random(424242); }
         }
         if (!lifeTuneArmed) { lifeTuneArmed = true; kitten.restLieAt = 1e9; kitten.restSleepAt = 1e9; observeDur = LifeRnd(48, 78); }
-        if (companionToy == "bird" && birdState == 3) return; // spellbound by the struggling bird
+        if (lifeToy == "bird" && birdState == 3) return; // spellbound by the struggling bird
         lifeT += dt;
         double cx = kitten.x, cy = kitten.y;
-        double bx = toyX - cx, by = toyY - cy, bd = Math.Sqrt(bx * bx + by * by) + 1e-6;
+        double tX0, tY0;
+        ToyCenter(out tX0, out tY0);
+        double bx = tX0 - cx, by = tY0 - cy, bd = Math.Sqrt(bx * bx + by * by) + 1e-6;
         if (lifeMode == "return")
         {
             double rdx = input.pointer.X - ax - cx, rdy = input.pointer.Y - ay - cy;
@@ -488,8 +606,9 @@ partial class DesktopCat : Form
         if (lifeMode == "off")
         {
             double idle = lastInputSec < 0 ? 0 : nowSec - lastInputSec;
-            if (idle >= observeDur / lifeScale && !toyGrabbed && !Down(1))
+            if (idle >= observeDur / lifeScale && !toyYarnB.Grabbed && !toyPaperB.Grabbed && !Down(1))
             {
+                PickLifeToy(false);
                 lifeMode = "find"; lifeHideHint = true; lifeT = 0; findDur = LifeRnd(1.0, 1.8);
                 lifePlayLeft = LifeRnd(240, 360) / lifeScale; swatSide = lifeRng.Next(2);
                 LifeLog("start");
@@ -503,7 +622,7 @@ partial class DesktopCat : Form
             if (lifePlayLeft <= 0 && lifeMode != "windup") { GoTired(aw, ah); return; }
         }
         double ux = bx / bd, uy = by / bd;
-        double reach = companionToy == "bird" ? 84 * dpi : LifeReach();
+        double reach = ToyReach();
         if (lifeMode == "find")
         {
             if (lifeT >= findDur) { lifeMode = "approach"; lifeT = 0; }
@@ -512,25 +631,33 @@ partial class DesktopCat : Form
         if (lifeMode == "approach")
         {
             if (bd <= reach) { EnterPawWindup(cx, cy, ux, uy); return; }
-            if (companionToy == "bird" && bd > 250 * dpi) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
-            SetPawPointer(input, toyX, toyY, ax, ay, aw, ah);
+            if ((lifeToy == "bird" || lifeToy == "butterfly") && bd > 250 * dpi) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
+            SetPawPointer(input, tX0, tY0, ax, ay, aw, ah);
             return;
         }
         if (lifeMode == "windup")
         {
-            if (companionToy == "bird")
+            if (bd > reach + ((lifeToy == "bird" || lifeToy == "butterfly") ? 140 * dpi : 90 * dpi))
             {
-                if (bd > reach + 140 * dpi) { lifeMode = "chase"; lifeT = 0; return; }
-                SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+                lifeMode = (lifeToy == "bird" || lifeToy == "butterfly") ? "chase" : "approach"; lifeT = 0;
+                if (lifeMode == "chase") LifeLog("chase");
+                return;
+            }
+            SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+            if (lifeToy == "bird")
+            {
                 if (birdState == 0 && lifeRng.NextDouble() < dt * 1.15) BirdScare();
                 if (lifeT >= windT && bd <= reach + 30 * dpi) DoPawSwat(input, nowSec, cx, cy, ux, uy, bd, ax, ay);
                 return;
             }
-            if (bd > reach + 90 * dpi) { lifeMode = "approach"; lifeT = 0; return; }
-            SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+            if (lifeToy == "butterfly")
+            {
+                if (lifeT >= windT && bd <= reach + 50 * dpi) DoPawSwat(input, nowSec, cx, cy, ux, uy, bd, ax, ay);
+                return;
+            }
             if (lifeT >= windT)
             {
-                double tv = Math.Sqrt(toyVX * toyVX + toyVY * toyVY);
+                double tv = ToySpeed();
                 if (bd <= reach + 20 * dpi && tv < 260 * dpi) DoPawSwat(input, nowSec, cx, cy, ux, uy, bd, ax, ay);
                 else if (bd > reach + 20 * dpi && tv < 120 * dpi) { lifeMode = "approach"; lifeT = 0; }
             }
@@ -539,10 +666,11 @@ partial class DesktopCat : Form
         if (lifeMode == "watch")
         {
             SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
-            if (companionToy == "bird" && birdState == 3) return;
+            if (lifeToy == "bird" && birdState == 3) return;
             if (lifeT >= watchT)
             {
                 lifeAutoSwatAt = -9;
+                if (MaybeSwitchToy(0.26)) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
                 double w = lifeRng.NextDouble();
                 if (w < 0.50) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); }
                 else if (w < 0.70) StartPawStalk(cx, cy);
@@ -554,7 +682,7 @@ partial class DesktopCat : Form
         if (lifeMode == "chase")
         {
             if (bd <= reach) { EnterPawWindup(cx, cy, ux, uy); return; }
-            SetPawPointer(input, toyX, toyY, ax, ay, aw, ah);
+            SetPawPointer(input, tX0, tY0, ax, ay, aw, ah);
             if (bd > 640 * dpi && lifeT > 10) StartPawStalk(cx, cy);
             return;
         }
@@ -563,6 +691,7 @@ partial class DesktopCat : Form
             SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
             if (lifeT >= (lifeMode == "stalk" ? stalkDur : pauseT))
             {
+                if (MaybeSwitchToy(0.24)) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
                 double w = lifeRng.NextDouble();
                 if (w < 0.56) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); }
                 else if (w < 0.74) StartPawStalk(cx, cy);
@@ -628,6 +757,7 @@ partial class DesktopCat : Form
         {
             if (kitten.state == "idle" || kitten.state == "walk" || kitten.state == "sit" || lifeT > 10)
             {
+                if (lifeRng.NextDouble() < 0.5) { PickLifeToy(true); LifeLog("toy=" + lifeToy); }
                 lifeMode = "find"; lifeT = 0; findDur = LifeRnd(0.8, 1.5);
                 lifePlayLeft = LifeRnd(14, 30) / lifeScale;
                 LifeLog("wakeplay");
@@ -636,138 +766,391 @@ partial class DesktopCat : Form
         }
     }
     double LifeRng01() { return lifeRng.NextDouble(); }
+    static double ClampD(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
     void BirdReset()
     {
-        birdState = 0; birdT = 0; birdY = 0; birdDir = lifeRng.Next(2) == 0 ? 1 : -1; birdFlap = 0; birdFlapPh = 0; birdPeck = 0; birdPeckT = .6;
-        birdHopT = 0; birdHopWait = 1.5; birdLookT = 2.0; birdStepT = 2.0; birdTilt = 0; birdEscape = false;
-        birdStruggleT = 0; birdNextFeather = 0; toyOverlay.Feathers.Clear(); toyOverlay.BirdDir = birdDir;
-        toyVX = 0; toyVY = 0;
+        double aw = toyAreaW, ah = toyAreaH;
+        birdX = ClampD(aw * 0.76, 80 * dpi, Math.Max(81 * dpi, aw - 80 * dpi));
+        birdY = ClampD(ah * 0.72, 120 * dpi, Math.Max(121 * dpi, ah - 70 * dpi));
+        birdH = 0; birdState = 0; birdT = 0;
+        birdDir = lifeRng.Next(2) == 0 ? 1 : -1;
+        birdFlap = 0.06; birdFlapPh = 0; birdFold = 1; birdGlide = 1;
+        birdPeck = 0; birdPeckT = LifeRnd(0.5, 1.8); birdHopT = 0; birdHopWait = LifeRnd(1.0, 2.8);
+        birdLookT = LifeRnd(1.0, 2.8); birdLook = 0; birdLookTarget = 0; birdStepT = LifeRnd(1.6, 3.6); birdStepPh = 0; birdStepAmt = 0;
+        birdBlinkT = LifeRnd(1.5, 4.5); birdBlink = 0; birdTail = 0; birdCrest = 0; birdTailFan = 0.3;
+        birdPitch = 0; birdRoll = 0; birdEscape = false;
+        birdStruggleT = 0; birdNextFeather = 0; birdStruggleDur = 1.4;
+        toyBirdOv.Feathers.Clear();
     }
     void SpawnFeathers(int n, bool burst)
     {
+        double K = dpi;
+        double sx = birdX, sy = birdY - birdH - 8 * K;
         for (int i = 0; i < n; i++)
         {
             var f = new PawToyOverlay.Fea();
-            double a = LifeRnd(0, Math.PI * 2), v = LifeRnd(40, 150) * dpi;
-            f.X = (float)(LifeRnd(-8, 8) * dpi); f.Y = (float)(-LifeRnd(0, 12) * dpi);
-            f.Vx = (float)(Math.Cos(a) * v * (burst ? 1.4 : 0.6)); f.Vy = (float)(-LifeRnd(40, 130) * dpi);
-            f.Rot = (float)LifeRnd(0, 360); f.Vr = (float)LifeRnd(-260, 260); f.Life = 0; f.Max = (float)LifeRnd(1.3, 2.4); f.Size = (float)(LifeRnd(4.6, 8.2) * dpi);
-            if (toyOverlay.Feathers.Count >= 48) toyOverlay.Feathers.RemoveAt(0);
-            toyOverlay.Feathers.Add(f);
+            double a = LifeRnd(0, Math.PI * 2), v = LifeRnd(40, 150) * K;
+            f.X = (float)(sx + LifeRnd(-8, 8) * K); f.Y = (float)(sy - LifeRnd(0, 12) * K);
+            f.Vx = (float)(Math.Cos(a) * v * (burst ? 1.5 : 0.6)); f.Vy = (float)(-LifeRnd(40, 140) * K);
+            f.Rot = (float)LifeRnd(0, 360); f.Vr = (float)LifeRnd(-280, 280); f.Life = 0; f.Max = (float)LifeRnd(1.3, 2.5); f.Size = (float)(LifeRnd(4.6, 8.2) * K);
+            if (toyBirdOv.Feathers.Count >= 48) toyBirdOv.Feathers.RemoveAt(0);
+            toyBirdOv.Feathers.Add(f);
         }
     }
     void BirdScare()
     {
         if (birdState != 0) return;
-        birdState = 1; birdT = 0; birdReact = LifeRnd(0.14, 0.46); birdFlap = 0.3;
+        birdState = 1; birdT = 0; birdReact = LifeRnd(0.10, 0.26);
+        birdHopT = 0; birdPeck = 0; birdGlide = 1; birdFold = 1; birdFlap = 0.3; birdFlapPh = 0;
         LifeLog("bird flush");
     }
-    void BirdStartFly(bool escape, double aw, double ah)
+    void BirdStartFly(bool escape)
     {
-        double sx = toyX, sz = toyY, sy = Math.Max(0, birdY);
+        double aw = toyAreaW, ah = toyAreaH, K = dpi;
+        double sx = birdX, sy = birdY, sh = Math.Max(0, birdH);
         double cxp = kitten.x, cyp = kitten.y;
-        double bx = -1, bz = -1, best = -1e9;
-        for (int k = 0; k < 18; k++)
+        double bxT = -1, byT = -1, best = -1e9;
+        double mX = 60 * K, mTop = Math.Min(110 * K, ah * 0.35), mBot = 60 * K;
+        for (int k = 0; k < 20; k++)
         {
-            double tx = LifeRnd(30 * dpi, Math.Max(31 * dpi, aw - 30 * dpi)), ty = LifeRnd(30 * dpi, Math.Max(31 * dpi, ah - 30 * dpi));
-            double dSelf = Math.Sqrt((tx - sx) * (tx - sx) + (ty - sz) * (ty - sz));
+            double tx = LifeRnd(mX, Math.Max(mX + 1, aw - mX));
+            double ty = LifeRnd(mTop, Math.Max(mTop + 1, ah - mBot));
+            double dSelf = Math.Sqrt((tx - sx) * (tx - sx) + (ty - sy) * (ty - sy));
             double dCat = Math.Sqrt((tx - cxp) * (tx - cxp) + (ty - cyp) * (ty - cyp));
-            if (dSelf < (escape ? 260 : 150) * dpi || dSelf > (escape ? 820 : 620) * dpi) continue;
-            double sc = dCat * (escape ? 1.2 : 0.8) + LifeRnd(0, 140) * dpi;
-            if (sc > best) { best = sc; bx = tx; bz = ty; }
+            if (dSelf < (escape ? 220 : 160) * K || dSelf > (escape ? 820 : 640) * K) continue;
+            double sc = dCat * (escape ? 1.15 : 0.85) + LifeRnd(0, 120) * K;
+            if (sc > best) { best = sc; bxT = tx; byT = ty; }
         }
-        if (bx < 0) { bx = Math.Max(30 * dpi, Math.Min(aw - 30 * dpi, sx + (LifeRng01() < .5 ? -1 : 1) * LifeRnd(140, 320) * dpi)); bz = Math.Max(30 * dpi, Math.Min(ah - 30 * dpi, sz + LifeRnd(-90, 90) * dpi)); }
-        birdSx = sx; birdSz = sz; birdSy = sy; birdTx = bx; birdTz = bz;
-        double gd = Math.Sqrt((bx - sx) * (bx - sx) + (bz - sz) * (bz - sz));
+        if (bxT < 0) { int side = sx > aw * 0.5 ? -1 : 1; bxT = ClampD(sx + side * LifeRnd(180, 380) * K, mX, Math.Max(mX + 1, aw - mX)); byT = ClampD(sy + LifeRnd(-120, 120) * K, mTop, Math.Max(mTop + 1, ah - mBot)); }
+        birdSX = sx; birdSY = sy; birdSH = sh; birdTX = bxT; birdTY = byT;
+        double gd = Math.Sqrt((bxT - sx) * (bxT - sx) + (byT - sy) * (byT - sy));
         birdState = 2; birdT = 0; birdFlyT = 0;
-        birdFlyDur = Math.Max(0.65, gd / ((escape ? LifeRnd(470, 640) : LifeRnd(240, 400)) * dpi));
-        birdFlyMax = (escape ? LifeRnd(86, 122) : LifeRnd(50, 90)) * dpi;
-        birdCurve = (LifeRng01() < .5 ? -1 : 1) * LifeRnd(0.6, 1.5);
-        birdWob = LifeRnd(14, 46) * dpi; birdWobPh = LifeRnd(0, Math.PI * 2); birdEscape = escape;
-        if (bx < sx - 4) birdDir = -1; else if (bx > sx + 4) birdDir = 1;
+        birdFlyDur = Math.Max(0.55, gd / ((escape ? LifeRnd(520, 700) : LifeRnd(270, 420)) * K));
+        birdFlyMax = (escape ? LifeRnd(100, 150) : LifeRnd(56, 100)) * K;
+        birdCurve = (LifeRng01() < .5 ? -1 : 1) * LifeRnd(0.5, 1.4);
+        birdWob = LifeRnd(16, 46) * K; birdWobPh = LifeRnd(0, Math.PI * 2); birdEscape = escape;
+        birdGlide = 1; birdFold = 1; birdFlapPh = 0; birdPitch = 0; birdRoll = 0; birdTailFan = 0.95; birdCrest = -0.2;
+        if (bxT < sx - 4) birdDir = -1; else if (bxT > sx + 4) birdDir = 1;
         LifeLog(escape ? "bird escape" : "bird fly");
     }
     void BirdCatch()
     {
         if (birdState == 3) return;
         birdState = 3; birdT = 0; birdStruggleT = 0; birdStruggleDur = LifeRnd(1.15, 1.8); birdNextFeather = 0;
-        toyOverlay.Feathers.Clear(); birdY = 22 * dpi;
+        toyBirdOv.Feathers.Clear(); birdH = 20 * dpi; birdPitch = 0; birdFold = 0; birdTailFan = 1;
         SpawnFeathers(12 + lifeRng.Next(7), true);
         LifeLog("bird caught");
     }
-    void BirdSwipeHit(Input input, double nowSec)
+    void BirdSwipeHit(double px, double py, double nowSec, bool auto)
     {
-        Rectangle vs = SystemInformation.VirtualScreen;
-        double px = input.pointer.X - (companionPreview ? 0 : vs.Left);
-        double py = input.pointer.Y - (companionPreview ? 0 : vs.Top);
-        double dd = Math.Sqrt((px - toyX) * (px - toyX) + (py - toyY) * (py - toyY));
-        double catchR = 165 * dpi;
-        bool auto = lifeAutoSwatAt >= 0 && nowSec - lifeAutoSwatAt < 1.4 && lifeMode != "off" && lifeMode != "return";
-        if (auto) lifeAutoSwatAt = -9;
-        if (birdState == 0) { if (dd < catchR) BirdCatch(); else BirdScare(); return; }
-        if (birdState == 1 || (birdState == 2 && birdFlyT < 0.5)) { if (dd < catchR) BirdCatch(); return; }
-    }
-    void BirdStep(double dt, double aw, double ah)
-    {
-        double cxp = kitten.x, cyp = kitten.y;
-        for (int i = toyOverlay.Feathers.Count - 1; i >= 0; i--)
+        double K = dpi;
+        double visx = birdX, visy = birdY - birdH - 8 * K;
+        double dvis = Math.Sqrt((px - visx) * (px - visx) + (py - visy) * (py - visy));
+        double dgr = Math.Sqrt((px - birdX) * (px - birdX) + (py - birdY) * (py - birdY));
+        double dd = Math.Min(dvis, dgr);
+        double catchR = 106 * K;
+        if (birdState == 3) return;
+        if (birdState == 0)
         {
-            var f = toyOverlay.Feathers[i];
+            if (dd < catchR && lifeRng.NextDouble() < 0.15) { BirdCatch(); return; }
+            if (dd < catchR + 46 * K) { SpawnFeathers(1 + lifeRng.Next(2), true); LifeLog("bird dodge"); BirdScare(); }
+            return;
+        }
+        if (birdState == 1 || birdState == 2)
+        {
+            bool early = (birdState == 1 && birdT < 0.13) || (birdState == 2 && birdFlyT < 0.20);
+            if (early && dd < catchR + 16 * K && lifeRng.NextDouble() < 0.28) { BirdCatch(); return; }
+            if (dd < 82 * K && lifeRng.NextDouble() < 0.12) { BirdCatch(); return; }
+            if (dd < catchR + 60 * K)
+            {
+                SpawnFeathers(2 + lifeRng.Next(3), true);
+                LifeLog("bird dodge");
+                if (birdState == 1) { birdH = Math.Max(birdH, 6 * K); BirdStartFly(true); }
+                else { birdEscape = true; birdFlyMax = Math.Max(birdFlyMax, 110 * K); birdFlyDur *= 0.78; birdCurve *= 1.35; }
+            }
+            else if (birdState == 2 && dd < 92 * K) { SpawnFeathers(1, false); LifeLog("bird graze"); }
+        }
+    }
+    void BirdStep(double dt)
+    {
+        double K = dpi, aw = toyAreaW, ah = toyAreaH;
+        double cxp = kitten.x, cyp = kitten.y;
+        for (int i = toyBirdOv.Feathers.Count - 1; i >= 0; i--)
+        {
+            var f = toyBirdOv.Feathers[i];
             f.Life += (float)dt;
-            if (f.Life > f.Max) { toyOverlay.Feathers.RemoveAt(i); continue; }
-            f.Vy = (float)Math.Min(55 * dpi, f.Vy + 64 * dpi * dt);
+            if (f.Life > f.Max) { toyBirdOv.Feathers.RemoveAt(i); continue; }
+            f.Vy = (float)Math.Min(52 * K, f.Vy + 64 * K * dt);
             f.Vx *= (float)Math.Exp(-dt * 2.0);
-            f.X += (float)((f.Vx + Math.Sin(f.Life * 5 + f.X * 0.05) * 24 * dpi) * dt);
+            f.X += (float)((f.Vx + Math.Sin(f.Life * 5 + f.X * 0.05) * 24 * K) * dt);
             f.Y += (float)(f.Vy * dt);
             f.Rot += f.Vr * (float)dt;
         }
         birdT += dt;
+        birdBlinkT -= dt;
+        if (birdBlinkT <= 0) { birdBlinkT = LifeRnd(1.8, 4.6); birdBlink = 1; }
+        if (birdBlink > 0) birdBlink = Math.Max(0, birdBlink - dt * 6.5);
         if (birdState == 0)
         {
-            birdY = 0; birdPeckT -= dt; birdHopWait -= dt; birdLookT -= dt; birdStepT -= dt;
-            if (birdHopT > 0) { birdHopT -= dt; double hp = 1 - Math.Max(0, birdHopT) / 0.3; birdY = Math.Sin(Math.Min(1, hp) * Math.PI) * 8 * dpi; }
-            if (birdPeck > 0) birdPeck = Math.Max(0, birdPeck - dt * 3.4);
-            if (birdPeckT <= 0) { birdPeckT = LifeRnd(1.5, 4.4); birdPeck = 1; }
-            if (birdHopWait <= 0 && birdHopT <= 0) { birdHopWait = LifeRnd(2.0, 5.5); birdHopT = 0.3; }
-            if (birdLookT <= 0) { birdLookT = LifeRnd(2.0, 5.0); birdDir = LifeRng01() < .5 ? -1 : 1; }
-            if (birdStepT <= 0) { birdStepT = LifeRnd(2.2, 5.0); toyX = Math.Max(20 * dpi, Math.Min(aw - 20 * dpi, toyX + birdDir * LifeRnd(14, 42) * dpi)); birdHopWait = Math.Min(birdHopWait, 0.2); }
-            if (Math.Sqrt((cxp - toyX) * (cxp - toyX) + (cyp - toyY) * (cyp - toyY)) < 88 * dpi) BirdScare();
+            birdH = 0;
+            birdPeckT -= dt; birdHopWait -= dt; birdLookT -= dt; birdStepT -= dt;
+            if (birdHopT > 0) { birdHopT -= dt; double hp = 1 - Math.Max(0, birdHopT) / 0.34; birdH = Math.Sin(Math.Min(1, hp) * Math.PI) * 7 * K; }
+            if (birdPeck > 0) birdPeck = Math.Max(0, birdPeck - dt * 3.2);
+            if (birdPeckT <= 0 && birdHopT <= 0) { birdPeckT = LifeRnd(1.6, 4.6); birdPeck = 1; }
+            if (birdHopWait <= 0 && birdHopT <= 0) { birdHopWait = LifeRnd(2.2, 6.0); birdHopT = 0.34; }
+            if (birdLookT <= 0) { birdLookT = LifeRnd(1.8, 4.6); birdLookTarget = (LifeRng01() - 0.5) * 2; if (LifeRng01() < 0.45) birdDir = LifeRng01() < .5 ? -1 : 1; }
+            birdLook += (birdLookTarget - birdLook) * Math.Min(1, dt * 4.5);
+            if (birdStepT <= 0 && birdHopT <= 0) { birdStepT = LifeRnd(2.4, 5.4); birdHopWait = Math.Min(birdHopWait, 0.25); birdX = ClampD(birdX + birdDir * LifeRnd(12, 36) * K, 50 * K, Math.Max(51 * K, aw - 50 * K)); }
+            birdStepAmt += ((birdHopT > 0 ? 1.0 : 0.0) - birdStepAmt) * Math.Min(1, dt * 9);
+            birdStepPh += dt * 12 * birdStepAmt;
+            birdFlap = 0.06 + Math.Sin(birdT * 1.7) * 0.015;
+            birdFold = 1; birdGlide = 0;
+            birdTailFan = 0.25 + Math.Sin(birdT * 1.3) * 0.05 + birdPeck * 0.15;
+            birdPitch = birdPeck > 0 ? Math.Sin(birdPeck * Math.PI) * 0.22 : 0;
+            birdRoll = 0; birdCrest = Math.Sin(birdT * 2.1) * 0.12;
+            birdY = ClampD(birdY, 90 * K, Math.Max(91 * K, ah - 50 * K));
+            if (Math.Sqrt((cxp - birdX) * (cxp - birdX) + (cyp - birdY) * (cyp - birdY)) < 118 * K) BirdScare();
             return;
         }
         if (birdState == 1)
         {
-            birdFlapPh += dt * 26; birdFlap = 0.35 + 0.65 * Math.Sin(birdFlapPh);
-            birdY = Math.Min(12 * dpi, birdY + dt * 26 * dpi);
-            if (birdT >= birdReact) { birdY = 2 * dpi; BirdStartFly(false, aw, ah); }
+            double tp = Math.Min(1, birdT / Math.Max(0.05, birdReact));
+            birdFlapPh += dt * 30;
+            birdFlap = Math.Sin(birdFlapPh); birdFold = 1 - 0.78 * tp; birdGlide = 1;
+            birdH = Math.Max(birdH, tp * 9 * K);
+            birdTailFan = 0.5 + tp * 0.5; birdPitch = -tp * 0.22; birdCrest = -tp * 0.25;
+            if (birdT >= birdReact) BirdStartFly(false);
             return;
         }
         if (birdState == 3)
         {
-            birdStruggleT += dt; birdFlapPh += dt * 42; birdFlap = Math.Sin(birdFlapPh); birdTilt = Math.Sin(birdStruggleT * 21) * 0.34;
-            toyX = Math.Max(24 * dpi, Math.Min(aw - 24 * dpi, cxp + Math.Sin(kitten.path.yaw) * 22 * dpi));
-            toyY = Math.Max(30 * dpi, Math.Min(ah - 24 * dpi, cyp + 4 * dpi));
-            birdY = (26 + Math.Abs(Math.Sin(birdStruggleT * 17)) * 6) * dpi;
-            if (birdStruggleT >= birdNextFeather) { birdNextFeather = birdStruggleT + 0.11; SpawnFeathers(1 + lifeRng.Next(2), true); }
-            if (birdStruggleT >= birdStruggleDur) { LifeLog("bird free"); SpawnFeathers(3, true); birdTilt = 0; BirdStartFly(true, aw, ah); }
+            birdStruggleT += dt; birdFlapPh += dt * 44; birdFlap = Math.Sin(birdFlapPh);
+            birdRoll = Math.Sin(birdStruggleT * 21) * 0.30; birdPitch = Math.Sin(birdStruggleT * 15) * 0.16;
+            birdFold = 0; birdTailFan = 1; birdEscape = false; birdLook = 0;
+            birdX = ClampD(cxp + Math.Sin(kitten.path.yaw) * 20 * K, 40 * K, Math.Max(41 * K, aw - 40 * K));
+            birdY = ClampD(cyp + 10 * K, 80 * K, Math.Max(81 * K, ah - 40 * K));
+            birdH = 24 * K + Math.Abs(Math.Sin(birdStruggleT * 17)) * 5 * K;
+            if (birdStruggleT >= birdNextFeather) { birdNextFeather = birdStruggleT + 0.12; SpawnFeathers(1 + lifeRng.Next(2), true); }
+            if (birdStruggleT >= birdStruggleDur) { LifeLog("bird free"); SpawnFeathers(3, true); birdRoll = 0; birdPitch = 0; BirdStartFly(true); }
             return;
         }
         if (birdState == 2)
         {
-            birdFlyT += dt; double u = Math.Min(1, birdFlyT / birdFlyDur), su = u * u * (3 - 2 * u);
-            double dx = birdTx - birdSx, dy = birdTz - birdSz, pl = Math.Sqrt(dx * dx + dy * dy) + 1e-6;
-            double px = -dy / pl, py = dx / pl;
+            birdFlyT += dt;
+            double u = Math.Min(1, birdFlyT / birdFlyDur), su = u * u * (3 - 2 * u);
+            double dx = birdTX - birdSX, dy = birdTY - birdSY;
+            double dl = Math.Sqrt(dx * dx + dy * dy) + 1e-6, px = -dy / dl, py = dx / dl;
             double env = Math.Sin(Math.Min(1, u * 1.15) * Math.PI);
             double wob = Math.Sin(u * Math.PI * 1.7 + birdWobPh) * birdWob * env * birdCurve;
-            toyX = Math.Max(20 * dpi, Math.Min(aw - 20 * dpi, birdSx + dx * su + px * wob));
-            toyY = Math.Max(20 * dpi, Math.Min(ah - 20 * dpi, birdSz + dy * su + py * wob));
+            birdX = ClampD(birdSX + dx * su + px * wob, 40 * K, Math.Max(41 * K, aw - 40 * K));
+            birdY = ClampD(birdSY + dy * su + py * wob, 80 * K, Math.Max(81 * K, ah - 40 * K));
             double climb = Math.Sin(Math.Min(1, u * 2.6) * Math.PI * 0.5), land = Math.Sin(Math.Min(1, (1 - u) * 2.8) * Math.PI * 0.5);
-            birdY = birdSy * (1 - Math.Min(1, u * 3)) + birdFlyMax * climb * land + Math.Sin(birdFlyT * 7 + birdWobPh) * 3 * dpi;
-            bool glide = birdFlyDur > 1.1 && u > 0.46 && u < 0.63 && !birdEscape;
-            birdFlapPh += dt * (birdEscape ? 34 : 28); birdFlap = Math.Sin(birdFlapPh) * (glide ? 0.14 : 1.0);
-            birdTilt = Math.Max(-0.12, Math.Min(0.12, -Math.Cos(birdFlapPh) * 0.06));
-            if (dx < -4) birdDir = -1; else if (dx > 4) birdDir = 1;
-            if (u >= 1) { birdState = 0; birdT = 0; birdY = 0; birdTilt = 0; birdPeckT = .5; birdHopWait = 1.0; birdStepT = 1.5; LifeLog("bird perch"); }
+            birdH = Math.Max(0, birdSH * (1 - Math.Min(1, u * 3)) + birdFlyMax * climb * land + Math.Sin(birdFlyT * 7 + birdWobPh) * 2.2 * K);
+            birdH = Math.Min(birdH, Math.Max(0, birdY - 30 * K));
+            double glideT = (birdFlyDur > 1.1 && !birdEscape && u > 0.44 && u < 0.62) ? 0.12 : 1.0;
+            birdGlide += (glideT - birdGlide) * Math.Min(1, dt * 9);
+            birdFold += (0 - birdFold) * Math.Min(1, dt * 12);
+            birdFlapPh += dt * (birdEscape ? 35 : 28);
+            birdFlap = Math.Sin(birdFlapPh) * birdGlide;
+            double pitchT = (u < 0.35 ? -0.12 : (u > 0.8 ? 0.12 : 0.0));
+            birdPitch += (pitchT - birdPitch) * Math.Min(1, dt * 8);
+            birdRoll = 0; birdTailFan = 0.85 + Math.Sin(birdFlyT * 6) * 0.12; birdCrest = -0.15;
+            birdDir = dx < -2 ? -1 : (dx > 2 ? 1 : birdDir);
+            if (u > 0.86) { birdFold += (1 - birdFold) * Math.Min(1, dt * 10); birdFlap *= 0.55; birdFlapPh += dt * 6; }
+            if (u >= 1)
+            {
+                birdState = 0; birdH = 0; birdT = 0; birdPitch = 0; birdRoll = 0; birdFold = 1; birdGlide = 0;
+                birdStepT = LifeRnd(1.2, 3.2); birdPeckT = LifeRnd(0.4, 1.6); birdLookT = LifeRnd(0.9, 2.4); birdHopWait = LifeRnd(0.5, 1.8); birdHopT = 0.26;
+                LifeLog("bird perch");
+            }
         }
+    }
+
+    // ---- alive 3D butterfly: flutters erratically, basks with slow wing fanning, dodges & flees; never caught ----
+    void FlitReset()
+    {
+        double aw = toyAreaW, ah = toyAreaH, K = dpi;
+        flitX = ClampD(aw * LifeRnd(0.25, 0.75), 80 * K, Math.Max(81 * K, aw - 80 * K));
+        flitY = ClampD(ah * LifeRnd(0.30, 0.70), 110 * K, Math.Max(111 * K, ah - 90 * K));
+        flitH = LifeRnd(36, 96) * K;
+        flitH = Math.Min(flitH, Math.Max(8 * K, flitY - 30 * K));
+        flitTX = flitX; flitTY = flitY; flitTH = flitH;
+        flitVX = 0; flitVY = 0; flitVH = 0;
+        flitState = 0; flitT = 0; flitDur = 1; flitPh = LifeRnd(0, Math.PI * 2); flitDir = LifeRng01() < .5 ? -1 : 1;
+        flitFlapPh = LifeRnd(0, Math.PI * 2); flitFlapAmp = 1; flitGlide = 1; flitTilt = 0; flitRoll = 0;
+        flitSpeed = LifeRnd(62, 108); flitFlee = 0; flitSize = LifeRnd(0.86, 1.14); flitPal = lifeRng.Next(3);
+        flitBaskT = LifeRnd(4, 9); flitAlert = 0; flitAlertLim = LifeRnd(0.18, 0.5);
+        toyFlitOv.Dusts.Clear();
+    }
+    void FlitPickTarget()
+    {
+        double K = dpi, aw = toyAreaW, ah = toyAreaH;
+        double btx = flitX, bty = flitY, bth = 60 * K; bool found = false;
+        for (int k = 0; k < 12; k++)
+        {
+            double ang = LifeRnd(0, Math.PI * 2), d = LifeRnd(150, 420) * K;
+            double tx = ClampD(flitX + Math.Cos(ang) * d, 60 * K, Math.Max(61 * K, aw - 60 * K));
+            double ty = ClampD(flitY + Math.Sin(ang) * d * 0.7, 110 * K, Math.Max(111 * K, ah - 70 * K));
+            if (Math.Sqrt((tx - kitten.x) * (tx - kitten.x) + (ty - kitten.y) * (ty - kitten.y)) < 130 * K) continue;
+            btx = tx; bty = ty; bth = LifeRnd(34, 120) * K; found = true; break;
+        }
+        if (!found) { int side = LifeRng01() < .5 ? -1 : 1; btx = ClampD(flitX + side * 220 * K, 60 * K, Math.Max(61 * K, aw - 60 * K)); bty = ClampD(flitY + LifeRnd(-80, 80) * K, 110 * K, Math.Max(111 * K, ah - 70 * K)); bth = LifeRnd(40, 110) * K; }
+        flitTX = btx; flitTY = bty; flitTH = bth; flitDur = LifeRnd(1.1, 2.4); flitT = 0; flitAlert = 0;
+        flitSpeed = LifeRnd(62, 108);
+    }
+    void FlitStartFlee()
+    {
+        double K = dpi, aw = toyAreaW, ah = toyAreaH;
+        double fromX = flitX, fromY = flitY, btx = -1, bty = -1, best = -1e9;
+        for (int k = 0; k < 16; k++)
+        {
+            double ang = LifeRnd(0, Math.PI * 2), d = LifeRnd(260, 620) * K;
+            double tx = ClampD(fromX + Math.Cos(ang) * d, 60 * K, Math.Max(61 * K, aw - 60 * K));
+            double ty = ClampD(fromY + Math.Sin(ang) * d * 0.75, 110 * K, Math.Max(111 * K, ah - 70 * K));
+            double dc = Math.Sqrt((tx - kitten.x) * (tx - kitten.x) + (ty - kitten.y) * (ty - kitten.y));
+            if (dc < 230 * K) continue;
+            double sc = dc + LifeRnd(0, 120) * K;
+            if (sc > best) { best = sc; btx = tx; bty = ty; }
+        }
+        if (btx < 0) { int s = fromX > aw * 0.5 ? -1 : 1; btx = ClampD(fromX + s * 320 * K, 60 * K, Math.Max(61 * K, aw - 60 * K)); bty = ClampD(fromY - 100 * K, 110 * K, Math.Max(111 * K, ah - 70 * K)); }
+        flitState = 1; flitAlert = 0; flitTX = btx; flitTY = bty; flitTH = LifeRnd(110, 175) * K;
+        flitDur = LifeRnd(1.0, 1.9); flitT = 0; flitSpeed = LifeRnd(300, 420);
+        if (btx < fromX - 4 * K) flitDir = -1; else if (btx > fromX + 4 * K) flitDir = 1;
+        double fsy = flitY - flitH - 6 * K;
+        for (int i = 0; i < 5; i++)
+        {
+            var d = new PawToyOverlay.Dust();
+            d.X = (float)(flitX + LifeRnd(-6, 6) * K); d.Y = (float)(fsy + LifeRnd(-6, 6) * K);
+            d.Vx = (float)(LifeRnd(-40, 40) * K); d.Vy = (float)(LifeRnd(-50, 10) * K);
+            d.Life = 0; d.Max = (float)LifeRnd(0.35, 0.7); d.R = (float)(LifeRnd(1.2, 2.6) * K);
+            if (toyFlitOv.Dusts.Count >= 24) toyFlitOv.Dusts.RemoveAt(0);
+            toyFlitOv.Dusts.Add(d);
+        }
+        LifeLog("butterfly flee");
+    }
+    void FlitSwipeHit(double px, double py)
+    {
+        double K = dpi;
+        double visy = flitY - flitH - 6 * K;
+        double dvis = Math.Sqrt((px - flitX) * (px - flitX) + (py - visy) * (py - visy));
+        double dg = Math.Sqrt((px - flitX) * (px - flitX) + (py - flitY) * (py - flitY));
+        if (dvis < 92 * K || dg < 98 * K) { FlitStartFlee(); LifeLog("butterfly dodge"); }
+    }
+    void FlitStep(double dt)
+    {
+        double K = dpi, aw = toyAreaW, ah = toyAreaH;
+        flitT += dt;
+        for (int di = toyFlitOv.Dusts.Count - 1; di >= 0; di--)
+        {
+            var d = toyFlitOv.Dusts[di]; d.Life += (float)dt;
+            if (d.Life > d.Max) { toyFlitOv.Dusts.RemoveAt(di); continue; }
+            d.X += (float)(d.Vx * dt); d.Y += (float)(d.Vy * dt); d.Vy += (float)(26 * K * dt);
+        }
+        flitX = ClampD(flitX, 46 * K, Math.Max(47 * K, aw - 46 * K));
+        flitY = ClampD(flitY, 106 * K, Math.Max(107 * K, ah - 60 * K));
+        double cd = Math.Sqrt((kitten.x - flitX) * (kitten.x - flitX) + (kitten.y - flitY) * (kitten.y - flitY));
+        double scareR = (flitState == 2 ? 96 : 60) * K;
+        if (flitState != 1)
+        {
+            if (cd < scareR) flitAlert += dt * (flitState == 2 ? 2.4 : 1.5);
+            else flitAlert = Math.Max(0, flitAlert - dt * 1.8);
+            if (flitAlert > flitAlertLim) { flitAlert = 0; FlitStartFlee(); }
+        }
+        if (flitState == 2)
+        {
+            flitH += (3 * K - flitH) * Math.Min(1, dt * 4.5);
+            flitFlapPh += dt * 2.6;
+            flitFlapAmp += (0.45 - flitFlapAmp) * Math.Min(1, dt * 5);
+            flitTilt = Math.Sin(flitT * 1.2) * 0.08;
+            flitBaskT -= dt;
+            if (flitBaskT <= 0) { flitState = 0; flitFlapAmp = 1; flitT = 0; FlitPickTarget(); LifeLog("butterfly takeoff"); }
+            return;
+        }
+        double dx = flitTX - flitX, dy = flitTY - flitY, dh = flitTH - flitH;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        double sp = (flitState == 1 ? flitSpeed : flitSpeed * 0.85) * K;
+        double desiredVx = dist > 1 ? (dx / dist) * sp : 0;
+        double desiredVy = dist > 1 ? (dy / dist) * sp * 0.85 : 0;
+        double wobA = (flitState == 1 ? 26 : 44) * K;
+        double perpX = dist > 1 ? -dy / dist : 0, perpY = dist > 1 ? dx / dist : 0;
+        double wob = Math.Sin(flitT * 6.7 + flitPh) * wobA;
+        desiredVx += perpX * wob; desiredVy += perpY * wob * 0.6;
+        double kk = 1 - Math.Exp(-dt * (flitState == 1 ? 6.5 : 3.6));
+        flitVX += (desiredVx - flitVX) * kk;
+        flitVY += (desiredVy - flitVY) * kk;
+        flitVH += (dh * 2.2 - flitVH) * Math.Min(1, dt * 3.2);
+        flitX = ClampD(flitX + flitVX * dt, 50 * K, Math.Max(51 * K, aw - 50 * K));
+        flitY = ClampD(flitY + flitVY * dt, 106 * K, Math.Max(107 * K, ah - 64 * K));
+        flitH = Math.Max(6 * K, flitH + flitVH * dt + Math.Sin(flitT * 5.1 + flitPh) * 16 * K * dt);
+        flitH = Math.Min(flitH, Math.Max(8 * K, flitY - 30 * K));
+        if (Math.Abs(flitVX) > 12 * K) flitDir = flitVX < 0 ? -1 : 1;
+        flitRoll += (ClampD(flitVY * 0.004, -0.32, 0.32) - flitRoll) * Math.Min(1, dt * 5);
+        flitTilt += (ClampD(-flitVY * 0.002, -0.2, 0.2) - flitTilt) * Math.Min(1, dt * 5);
+        double rate = flitState == 1 ? 26 : (14 + Math.Sin(flitT * 0.9 + flitPh) * 2.5);
+        double gl = (flitState != 1 && Math.Sin(flitT * 1.3 + flitPh * 2) > 0.72) ? 0.35 : 1.0;
+        flitGlide += (gl - flitGlide) * Math.Min(1, dt * (gl < 1 ? 6 : 3));
+        flitFlapAmp += ((flitGlide > 0.8 ? 1.0 : 0.55) - flitFlapAmp) * Math.Min(1, dt * 4);
+        flitFlapPh += dt * rate;
+        if (flitState == 0)
+        {
+            if (dist < 34 * K || flitT > flitDur)
+            {
+                if (LifeRng01() < 0.28 && Math.Sqrt((kitten.x - flitX) * (kitten.x - flitX) + (kitten.y - flitY) * (kitten.y - flitY)) > 210 * K)
+                {
+                    flitState = 2; flitTY = ClampD(flitY + LifeRnd(-30, 30) * K, 110 * K, Math.Max(111 * K, ah - 70 * K)); flitTX = flitX; flitTH = 3 * K; flitT = 0; flitBaskT = LifeRnd(3.5, 8.5); flitFlee = 0;
+                    LifeLog("butterfly bask");
+                }
+                else FlitPickTarget();
+            }
+        }
+        else if (flitState == 1)
+        {
+            if (dist < 48 * K || flitT > flitDur * 1.4) { flitState = 0; flitFlee = 0; flitT = 0; flitFlapAmp = 1; FlitPickTarget(); }
+        }
+    }
+    static double Smooth01D(double x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+    static double PaperShape(double ang)
+    {
+        double a = ang % (Math.PI * 2); if (a < 0) a += Math.PI * 2;
+        double flat = 1.0 + 0.028 * Math.Sin(a * 3.0 + 0.4) + 0.014 * Math.Sin(a * 5.0 + 2.1);
+        if (a > 4.15 && a < 6.283)
+        {
+            double w = Smooth01D((a - 4.15) / 0.42) * Smooth01D((6.283 - a) / 0.36);
+            if (w > 0.001)
+            {
+                double u = (a - 4.15) / 2.133;
+                double steep = 1.0 - 0.30 * Math.Sin(u * Math.PI) + 0.07 * Math.Sin(u * Math.PI * 5.0 + 0.4) + 0.03 * Math.Sin(u * Math.PI * 11.0);
+                return flat * (1 - w) + steep * w;
+            }
+        }
+        return flat;
+    }
+    void PaperStep(BallToy b, double dt)
+    {
+        double r = toyRBase * dpi;
+        if (!paperSimInit) { paperSimInit = true; paperRoll = LifeRnd(0, Math.PI * 2); paperLX = b.X; paperLY = b.Y; paperRollV = 0; paperBob = 0; paperSq = 0; paperPrevVY = 0; }
+        double dxp = b.X - paperLX, dzp = b.Y - paperLY;
+        double spd = Math.Sqrt(dxp * dxp + dzp * dzp) / Math.Max(dt, 0.004);
+        paperLX = b.X; paperLY = b.Y;
+        double rC = Math.Max(0.55, PaperShape(paperRoll));
+        bool rolling = spd > 6 * dpi;
+        if (rolling)
+        {
+            double rpx = Math.Max(5 * dpi, r * rC);
+            double dirSign = Math.Abs(dxp) >= Math.Abs(dzp) ? (dxp >= 0 ? 1 : -1) : (dzp >= 0 ? -1 : 1);
+            double w = (spd / rpx) * 4.6 * (rC < 0.86 ? 1.12 : 0.88);
+            paperRollV += (w * dirSign - paperRollV) * Math.Min(1, dt * 12);
+        }
+        else paperRollV *= Math.Exp(-dt * 3.2);
+        paperRoll += paperRollV * dt;
+        double rNow = PaperShape(paperRoll);
+        double targetBob = (rNow - 0.93) * r * 0.95;
+        paperBob += (targetBob - paperBob) * Math.Min(1, dt * 15);
+        double targetSq = rolling ? Math.Min(0.09, spd / (2400 * dpi)) + Math.Min(0.10, Math.Abs(paperRollV) / 26) : 0;
+        paperSq += (targetSq - paperSq) * Math.Min(1, dt * 11);
+        double vy = b.VY;
+        if (paperPrevVY < -90 * dpi && vy > 40 * dpi) paperSq = Math.Min(0.26, paperSq + Math.Abs(vy) / (1500 * dpi));
+        paperPrevVY = vy;
     }
     void CompanionWriteStatus(Pose pose)
     {
@@ -1004,7 +1387,7 @@ partial class DesktopCat : Form
             Close();
         };
         LoadOptions();
-        if (companion) { CompanionReadHint(); if (companionToyFromReg) yarn = companionToy == "yarn"; }
+        if (companion) { CompanionReadHint(); if (companionToyFromReg) yarn = companionToy == "yarn"; PickLifeToy(false); }
         tray.Visible = !test && !companion;
         timer.Interval = 10;
         timer.Tick += Tick;
@@ -1013,7 +1396,7 @@ partial class DesktopCat : Form
         {
             if (hintHeld) { PawCursors.RestoreAll(); hintHeld = false; }
             hintOverlay.HideOverlay();
-            toyOverlay.HideOverlay();
+            HideToyOverlays();
             CursorToys.Restore();
             laserOverlay.HideOverlay();
             EndRenderer();
@@ -1094,7 +1477,7 @@ partial class DesktopCat : Form
             studio.Dispose();
             laserOverlay.Dispose();
             hintOverlay.Dispose();
-            toyOverlay.Dispose();
+            DisposeToyOverlays();
             icon.Dispose();
             Release();
         }
@@ -1240,7 +1623,7 @@ partial class DesktopCat : Form
                     Hide();
                 laserOverlay.HideOverlay();
                 hintOverlay.HideOverlay();
-                toyOverlay.HideOverlay();
+                HideToyOverlays();
                 ready = false;
                 effects.Stop();
                 timer.Interval = 80;
@@ -1258,24 +1641,49 @@ partial class DesktopCat : Form
             var input = Sample(cursor);
             if (companionPreview && !previewInside) { input.press = 0; input.scroll = 0; input.grab = false; input.volume = 0; }
             // ---- companion persistent toy + autonomous life (cat-cursor parity) ----
+            if (companionToyDirty)
+            {
+                companionToyDirty = false;
+                if (!ToyOn(lifeToy)) PickLifeToy(false);
+                if (!ToyOn("yarn")) { toyYarnB.Placed = false; toyYarnB.Grabbed = false; toyYarnB.VX = 0; toyYarnB.VY = 0; }
+                if (!ToyOn("paper")) { toyPaperB.Placed = false; toyPaperB.Grabbed = false; toyPaperB.VX = 0; toyPaperB.VY = 0; paperSimInit = false; }
+                if (!ToyOn("bird")) { birdPlaced = false; }
+                if (!ToyOn("butterfly")) { flitPlaced = false; }
+                if (companionToy == "none") { lifeMode = "off"; lifeHideHint = false; HideToyOverlays(); }
+                else if (lifeMode == "approach" || lifeMode == "chase" || lifeMode == "windup" || lifeMode == "watch") { lifeMode = "approach"; lifeT = 0; }
+                if (lifeTuneArmed && companionToy != "none") { kitten.restLieAt = 1e9; kitten.restSleepAt = 1e9; }
+                CompanionLog("toy=" + companionToy);
+            }
             bool toyOn = !test && companion && companionToy != "none";
-            double toyR = 26.0 * dpi;
+            double toyR = toyRBase * dpi;
             Rectangle vs = SystemInformation.VirtualScreen;
             int arX = companionPreview ? 0 : vs.Left, arY = companionPreview ? 0 : vs.Top;
             double aw0 = companionPreview ? companionPreviewW : Math.Max(1, vs.Width);
             double ah0 = companionPreview ? companionPreviewH : Math.Max(1, vs.Height);
+            toyAreaW = aw0; toyAreaH = ah0;
             if (toyOn)
             {
                 double nowSec = input.time;
-                if (!toyPlaced)
+                if (ToyOn("yarn") && !toyYarnB.Placed)
                 {
-                    toyPlaced = true;
-                    if (companionPreview) { toyX = aw0 * 0.66; toyY = ah0 * 0.64; }
-                    else { toyX = screenPos.X - arX + 120 * dpi; toyY = screenPos.Y - arY + 36 * dpi; }
-                    toyX = Math.Max(toyR + 4, Math.Min(aw0 - toyR - 4, toyX));
-                    toyY = Math.Max(toyR + 4, Math.Min(ah0 - toyR - 4, toyY));
-                    if (companionToy == "bird") BirdReset();
+                    toyYarnB.Placed = true; toyYarnB.Grabbed = false;
+                    if (companionPreview) { toyYarnB.X = aw0 * 0.66; toyYarnB.Y = ah0 * 0.64; }
+                    else { toyYarnB.X = screenPos.X - arX + 120 * dpi; toyYarnB.Y = screenPos.Y - arY + 36 * dpi; }
+                    toyYarnB.X = Math.Max(toyR + 4, Math.Min(aw0 - toyR - 4, toyYarnB.X));
+                    toyYarnB.Y = Math.Max(toyR + 4, Math.Min(ah0 - toyR - 4, toyYarnB.Y));
+                    toyYarnB.VX = 0; toyYarnB.VY = 0;
                 }
+                if (ToyOn("paper") && !toyPaperB.Placed)
+                {
+                    toyPaperB.Placed = true; toyPaperB.Grabbed = false;
+                    if (companionPreview) { toyPaperB.X = aw0 * 0.84; toyPaperB.Y = ah0 * 0.36; }
+                    else { toyPaperB.X = screenPos.X - arX - 140 * dpi; toyPaperB.Y = screenPos.Y - arY - 40 * dpi; }
+                    toyPaperB.X = Math.Max(toyR + 4, Math.Min(aw0 - toyR - 4, toyPaperB.X));
+                    toyPaperB.Y = Math.Max(toyR + 4, Math.Min(ah0 - toyR - 4, toyPaperB.Y));
+                    toyPaperB.VX = 0; toyPaperB.VY = 0; paperSimInit = false;
+                }
+                if (ToyOn("bird") && !birdPlaced) { birdPlaced = true; BirdReset(); }
+                if (ToyOn("butterfly") && !flitPlaced) { flitPlaced = true; FlitReset(); }
                 int rb = (Down(1) ? 1 : 0) | (Down(2) ? 2 : 0) | (Down(4) ? 4 : 0);
                 if (screenPos != lastRealPos || rb != lastRealButtons || lastInputSec < 0)
                 {
@@ -1288,41 +1696,45 @@ partial class DesktopCat : Form
                         LifeLog("return");
                     }
                 }
-                // user can grab and drag the toy with the left button while the cat is idle at the cursor
                 double ptrLX = input.pointer.X - arX, ptrLY = input.pointer.Y - arY;
-                double pdx = ptrLX - toyX, pdy = ptrLY - toyY;
-                double pdist = Math.Sqrt(pdx * pdx + pdy * pdy);
-                if (Down(1) && pdist < toyR + 16 * dpi && lifeMode == "off" && companionToy != "bird")
+                // user can grab & drag either ball with the left button while the cat is idle at the cursor
+                if (Down(1) && lifeMode == "off")
                 {
-                    if (!toyGrabbed) { toyGrabbed = true; toyVX = 0; toyVY = 0; }
-                    toyVX = (ptrLX - toyX) / Math.Max(0.008, input.dt);
-                    toyVY = (ptrLY - toyY) / Math.Max(0.008, input.dt);
-                    toyX = ptrLX; toyY = ptrLY;
+                    if (toyYarnB.Grabbed || toyPaperB.Grabbed)
+                    {
+                        BallToy gb = toyYarnB.Grabbed ? toyYarnB : toyPaperB;
+                        gb.VX = (ptrLX - gb.X) / Math.Max(0.008, input.dt);
+                        gb.VY = (ptrLY - gb.Y) / Math.Max(0.008, input.dt);
+                        gb.X = ptrLX; gb.Y = ptrLY;
+                    }
+                    else
+                    {
+                        string near = NearestToy(ptrLX, ptrLY);
+                        if (near == "yarn" || near == "paper")
+                        {
+                            BallToy gb = near == "paper" ? toyPaperB : toyYarnB;
+                            double gd = Math.Sqrt((ptrLX - gb.X) * (ptrLX - gb.X) + (ptrLY - gb.Y) * (ptrLY - gb.Y));
+                            if (gd < toyR + 16 * dpi) { gb.Grabbed = true; gb.VX = 0; gb.VY = 0; gb.X = ptrLX; gb.Y = ptrLY; }
+                        }
+                    }
                 }
-                else if (toyGrabbed)
+                else
                 {
-                    toyGrabbed = false;
-                    toyVX = Math.Max(-1600, Math.Min(1600, toyVX * 0.6));
-                    toyVY = Math.Max(-1600, Math.Min(1600, toyVY * 0.6));
+                    for (int bi = 0; bi < 2; bi++)
+                    {
+                        BallToy gb = bi == 0 ? toyYarnB : toyPaperB;
+                        if (gb.Grabbed)
+                        {
+                            gb.Grabbed = false;
+                            gb.VX = Math.Max(-1600 * dpi, Math.Min(1600 * dpi, gb.VX * 0.6));
+                            gb.VY = Math.Max(-1600 * dpi, Math.Min(1600 * dpi, gb.VY * 0.6));
+                        }
+                    }
                 }
-                if (companionToy == "bird")
-                {
-                    toyGrabbed = false; toyVX = 0; toyVY = 0;
-                    BirdStep(input.dt, aw0, ah0);
-                }
-                else if (!toyGrabbed)
-                {
-                    toyX += toyVX * input.dt; toyY += toyVY * input.dt;
-                    double fr = Math.Exp(-input.dt * 2.4);
-                    toyVX *= fr; toyVY *= fr;
-                    if (Math.Abs(toyVX) < 6) toyVX = 0;
-                    if (Math.Abs(toyVY) < 6) toyVY = 0;
-                    if (toyX < toyR) { toyX = toyR; toyVX = Math.Abs(toyVX) * 0.55; }
-                    if (toyX > aw0 - toyR) { toyX = aw0 - toyR; toyVX = -Math.Abs(toyVX) * 0.55; }
-                    if (toyY < toyR) { toyY = toyR; toyVY = Math.Abs(toyVY) * 0.55; }
-                    if (toyY > ah0 - toyR) { toyY = ah0 - toyR; toyVY = -Math.Abs(toyVY) * 0.55; }
-                    if (companionToy == "paper") paperAngle += (Math.Abs(toyVX) + Math.Abs(toyVY)) * input.dt / Math.Max(6.0, toyR * 1.15);
-                }
+                if (ToyOn("yarn")) BallStep(toyYarnB, input.dt, aw0, ah0, toyR);
+                if (ToyOn("paper")) { BallStep(toyPaperB, input.dt, aw0, ah0, toyR); PaperStep(toyPaperB, input.dt); }
+                if (ToyOn("bird")) BirdStep(input.dt);
+                if (ToyOn("butterfly")) FlitStep(input.dt);
                 PawLifeTick(input, nowSec, input.dt, arX, arY, aw0, ah0);
             }
             var mon = MonitorFromPoint(screenPos, 2);
@@ -1343,24 +1755,47 @@ partial class DesktopCat : Form
             effects.Step(pose.state, input.time, coat == 1, pose.hit, pose.voice);
             if (toyOn && pose.hit != 0)
             {
-                if (companionToy == "bird") BirdSwipeHit(input, input.time);
-                else {
-                double kdx = toyX - kitten.x, kdy = toyY - kitten.y;
-                double kd = Math.Sqrt(kdx * kdx + kdy * kdy);
-                if (lifeAutoSwatAt >= 0 && input.time - lifeAutoSwatAt < 1.4 && lifeMode != "off" && lifeMode != "return")
+                bool autoHit = lifeAutoSwatAt >= 0 && input.time - lifeAutoSwatAt < 1.4 && lifeMode != "off" && lifeMode != "return";
+                if (autoHit) lifeAutoSwatAt = -9;
+                double hpX = input.pointer.X - arX, hpY = input.pointer.Y - arY;
+                string target = autoHit ? lifeToy : NearestToy(hpX, hpY);
+                if (String.IsNullOrEmpty(target)) target = swatToy;
+                if (target == "bird")
                 {
-                    lifeAutoSwatAt = -1;
-                    double ang = Math.Atan2(kdy, kdx) + LifeRnd(-0.9, 0.9);
-                    double sp = LifeRnd(520, 1750) * dpi;
-                    toyVX = Math.Cos(ang) * sp; toyVY = Math.Sin(ang) * sp;
-                    LifeLog("push sp=" + (int)(sp / dpi) + " ang=" + (int)(ang * 57.3));
+                    if (ToyOn("bird") && birdPlaced) BirdSwipeHit(hpX, hpY, input.time, autoHit);
                 }
-                else if (kd < 175 * dpi)
+                else if (target == "butterfly")
                 {
-                    double nx = kd > 1 ? kdx / kd : 1, ny = kd > 1 ? kdy / kd : 0;
-                    double sp = 560 + 170 * Math.Abs(Math.Sin(input.time * 3.1));
-                    toyVX = nx * sp + toyVX * 0.25; toyVY = ny * sp + toyVY * 0.25;
+                    if (ToyOn("butterfly") && flitPlaced) FlitSwipeHit(hpX, hpY);
                 }
+                else
+                {
+                    if (target != "paper") target = "yarn";
+                    BallToy bt = target == "paper" ? toyPaperB : toyYarnB;
+                    bool ok = ToyOn(target) && bt.Placed;
+                    if (!ok)
+                    {
+                        if (ToyOn("yarn") && toyYarnB.Placed) { target = "yarn"; bt = toyYarnB; ok = true; }
+                        else if (ToyOn("paper") && toyPaperB.Placed) { target = "paper"; bt = toyPaperB; ok = true; }
+                    }
+                    if (ok)
+                    {
+                        double kdx = bt.X - hpX, kdy = bt.Y - hpY;
+                        double kd = Math.Sqrt(kdx * kdx + kdy * kdy);
+                        if (autoHit)
+                        {
+                            double ang = Math.Atan2(bt.Y - kitten.y, bt.X - kitten.x) + LifeRnd(-0.9, 0.9);
+                            double sp = LifeRnd(520, 1650) * dpi;
+                            bt.VX = Math.Cos(ang) * sp; bt.VY = Math.Sin(ang) * sp;
+                            LifeLog("push:" + target + " sp=" + (int)(sp / dpi) + " ang=" + (int)(ang * 57.3));
+                        }
+                        else if (kd < 175 * dpi)
+                        {
+                            double nx = kd > 1 ? kdx / kd : 1, ny = kd > 1 ? kdy / kd : 0;
+                            double sp = (560 + 170 * Math.Abs(Math.Sin(input.time * 3.1))) * dpi;
+                            bt.VX = nx * sp + bt.VX * 0.25; bt.VY = ny * sp + bt.VY * 0.25;
+                        }
+                    }
                 }
             }
             bool laserActive = !test && !paused && cursorToy == CursorToys.Laser && laserTrail;
@@ -1374,7 +1809,7 @@ partial class DesktopCat : Form
                 SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
                 if (companion)
                 {
-                    if (toyOn || companionToy != "none") toyOverlay.RaiseTop();
+                    if (toyOn || companionToy != "none") RaiseToyOverlays();
                     hintOverlay.RaiseTop();
                 }
                 raise = input.time + 0.18;
@@ -1420,13 +1855,42 @@ partial class DesktopCat : Form
                 }
                 if (toyOn)
                 {
-                    toyOverlay.BirdDir = birdDir; toyOverlay.BirdFlap = (float)birdFlap; toyOverlay.BirdPeck = (float)birdPeck; toyOverlay.BirdTilt = (float)birdTilt; toyOverlay.PaperAngle = (float)paperAngle;
-                    double tyOff = companionToy == "bird" ? birdY * 0.94 : 0;
-                    Point ts = new Point((int)Math.Round(area.X + toyX), (int)Math.Round(area.Y + toyY - tyOff));
                     Rectangle? clip = companionPreview ? new Rectangle(companionPreviewX, companionPreviewY, companionPreviewW, companionPreviewH) : (Rectangle?)null;
-                    toyOverlay.Step(ts, dpi, companionToy, clip);
+                    if (ToyOn("yarn") && toyYarnB.Placed)
+                    {
+                        double ycx = area.X + toyYarnB.X, ycy = area.Y + toyYarnB.Y;
+                        toyYarnOv.Step(new Point((int)Math.Round(ycx), (int)Math.Round(ycy)), (float)ycx, (float)ycy, (float)dpi, clip);
+                    }
+                    else toyYarnOv.HideOverlay();
+                    if (ToyOn("paper") && toyPaperB.Placed)
+                    {
+                        double pcx = area.X + toyPaperB.X, pcy = area.Y + toyPaperB.Y - paperBob;
+                        toyPaperOv.PaperRoll = (float)paperRoll; toyPaperOv.PaperBob = (float)(paperBob / dpi); toyPaperOv.PaperSq = (float)paperSq;
+                        toyPaperOv.Step(new Point((int)Math.Round(pcx), (int)Math.Round(pcy)), (float)pcx, (float)pcy, (float)dpi, clip);
+                    }
+                    else toyPaperOv.HideOverlay();
+                    if (ToyOn("bird") && birdPlaced)
+                    {
+                        double bcx = area.X + birdX, bcy = area.Y + birdY - birdH - 8 * dpi;
+                        toyBirdOv.BirdDir = birdDir; toyBirdOv.BirdPitch = (float)birdPitch; toyBirdOv.BirdRoll = (float)birdRoll;
+                        toyBirdOv.BirdFlap = (float)birdFlap; toyBirdOv.BirdFold = (float)birdFold; toyBirdOv.BirdTail = (float)birdTail; toyBirdOv.BirdTailFan = (float)birdTailFan;
+                        toyBirdOv.BirdPeck = (float)birdPeck; toyBirdOv.BirdLook = (float)birdLook; toyBirdOv.BirdBlink = (float)birdBlink; toyBirdOv.BirdCrest = (float)birdCrest;
+                        toyBirdOv.BirdStepPh = (float)birdStepPh; toyBirdOv.BirdStepAmt = (float)birdStepAmt; toyBirdOv.BirdH = (float)birdH;
+                        toyBirdOv.BirdGrounded = birdState == 0 || (birdState == 1 && birdT < 0.08);
+                        toyBirdOv.Step(new Point((int)Math.Round(bcx), (int)Math.Round(bcy)), (float)bcx, (float)bcy, (float)dpi, clip);
+                    }
+                    else toyBirdOv.HideOverlay();
+                    if (ToyOn("butterfly") && flitPlaced)
+                    {
+                        double fcx = area.X + flitX, fcy = area.Y + flitY - flitH - 6 * dpi;
+                        toyFlitOv.FlitDir = flitDir; toyFlitOv.FlitPal = flitPal; toyFlitOv.FlitSize = (float)flitSize;
+                        toyFlitOv.FlitH = (float)flitH; toyFlitOv.FlitT = (float)flitT; toyFlitOv.FlitFlapPh = (float)flitFlapPh; toyFlitOv.FlitFlapAmp = (float)flitFlapAmp;
+                        toyFlitOv.FlitTilt = (float)flitTilt; toyFlitOv.FlitRoll = (float)flitRoll; toyFlitOv.FlitState = flitState;
+                        toyFlitOv.Step(new Point((int)Math.Round(fcx), (int)Math.Round(fcy)), (float)fcx, (float)fcy, (float)dpi, clip);
+                    }
+                    else toyFlitOv.HideOverlay();
                 }
-                else toyOverlay.HideOverlay();
+                else HideToyOverlays();
             }
             if (test)
                 VerifyFrame(pose);
@@ -1515,9 +1979,8 @@ partial class DesktopCat : Form
             else if (a == "--yarn" && i + 1 < args.Length) companionYarn = args[++i] != "0";
             else if (a == "--toy" && i + 1 < args.Length)
             {
-                string tv = args[++i].ToLowerInvariant();
-                if (tv == "mouse") tv = "bird";
-                if (tv == "yarn" || tv == "bird" || tv == "paper" || tv == "none") { companionToy = tv; companionToyFromReg = true; }
+                string tv = NormToys(args[++i]);
+                companionToy = tv; companionToyFromReg = true;
             }
             else if (a == "--status" && i + 1 < args.Length) companionStatus = args[++i];
             else if (a == "--log" && i + 1 < args.Length) companionLog = args[++i];

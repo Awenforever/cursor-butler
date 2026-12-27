@@ -155,9 +155,8 @@ namespace JadeCursor
                         if (IsHexColor(ho)) s.HintOutline = ho.ToUpperInvariant();
                         string hf = (k.GetValue("HintFill") as string ?? "").Trim();
                         if (IsHexColor(hf)) s.HintFill = hf.ToUpperInvariant();
-                        string t = (k.GetValue("Prop_toy") as string ?? "").ToLowerInvariant();
-                        if (t == "mouse") t = "bird";
-                        if (t == "yarn" || t == "bird" || t == "paper" || t == "none") s.Toy = t;
+                        object tv = k.GetValue("Prop_toy");
+                        if (tv != null) s.Toy = NormalizeToyCsv(tv.ToString());
                         string tr = (k.GetValue("Prop_trail") as string ?? "").ToLowerInvariant();
                         if (tr == "short" || tr == "normal" || tr == "long") s.Trail = tr;
                         string hsh = (k.GetValue("HintShape") as string ?? "").ToLowerInvariant();
@@ -174,6 +173,34 @@ namespace JadeCursor
         public static bool IsHintShape(string s)
         {
             return s == "default" || s == "ring" || s == "star";
+        }
+        public static string NormalizeToyCsv(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "none";
+            bool y = false, p = false, b = false, f = false;
+            string[] parts = raw.ToLowerInvariant().Split(new char[] { ',', ';', '|', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string s = parts[i].Trim();
+                if (s == "yarn") y = true;
+                else if (s == "paper") p = true;
+                else if (s == "bird" || s == "mouse") b = true;
+                else if (s == "butterfly" || s == "bfly") f = true;
+            }
+            var l = new List<string>();
+            if (y) l.Add("yarn");
+            if (p) l.Add("paper");
+            if (b) l.Add("bird");
+            if (f) l.Add("butterfly");
+            return l.Count == 0 ? "none" : String.Join(",", l.ToArray());
+        }
+        public static bool ToyHas(string csv, string k)
+        {
+            string c = NormalizeToyCsv(csv);
+            if (c == "none") return false;
+            string[] a = c.Split(',');
+            for (int i = 0; i < a.Length; i++) if (a[i] == k) return true;
+            return false;
         }
         public static bool IsHexColor(string s)
         {
@@ -193,7 +220,7 @@ namespace JadeCursor
                 k.SetValue("HintColor", (s.HintColor == "custom" || s.HintColor == "contrast") ? s.HintColor : "default", RegistryValueKind.String);
                 k.SetValue("HintOutline", IsHexColor(s.HintOutline) ? s.HintOutline : "#FF3B30", RegistryValueKind.String);
                 k.SetValue("HintFill", IsHexColor(s.HintFill) ? s.HintFill : "#FFFFFF", RegistryValueKind.String);
-                k.SetValue("Prop_toy", (s.Toy == "bird" || s.Toy == "paper" || s.Toy == "none") ? s.Toy : "yarn", RegistryValueKind.String);
+                k.SetValue("Prop_toy", NormalizeToyCsv(s.Toy), RegistryValueKind.String);
                 k.SetValue("Prop_trail", (s.Trail == "short" || s.Trail == "long") ? s.Trail : "normal", RegistryValueKind.String);
                 k.SetValue("HintShape", IsHintShape(s.HintShape) ? s.HintShape : "default", RegistryValueKind.String);
                 k.SetValue("PawSound", s.PawSound ? 1 : 0, RegistryValueKind.DWord);

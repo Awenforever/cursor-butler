@@ -577,7 +577,8 @@ namespace JadeCursor
         CompanionList compList;
         GlassToggle compEnable;
         GlassButton btnCompStore, btnCompSelf, btnCompUpdates, btnHintStyle;
-        GlassSegmented segMode, segHint, segToy, segTrail, segPawSound, segPawToy;
+        GlassSegmented segMode, segHint, segTrail, segPawSound;
+        GlassToggle tYarn, tPaper, tBird, tFlit, pYarn, pPaper, pBird, pFlit;
         GlassRangeSlider compScale;
         GlassCard settingsCard;
         string compActId = Companion.BuiltinId;
@@ -781,11 +782,10 @@ namespace JadeCursor
             compScale.ValueChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(compScale);
 
-            segToy = new GlassSegmented();
-            segToy.Items = new string[] { "毛线球", "小鸟", "纸团", "无" };
-            segToy.Bounds = Ui.Ri(16, 250, 248, 32);
-            segToy.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
-            settingsCard.Controls.Add(segToy);
+            tYarn = MakeToyToggle("毛线球", 14, 248);
+            tPaper = MakeToyToggle("纸团", 142, 248);
+            tBird = MakeToyToggle("小鸟", 14, 280);
+            tFlit = MakeToyToggle("蝴蝶", 142, 280);
 
             segTrail = new GlassSegmented();
             segTrail.Items = new string[] { "短", "标准", "长" };
@@ -799,11 +799,10 @@ namespace JadeCursor
             segPawSound.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segPawSound);
 
-            segPawToy = new GlassSegmented();
-            segPawToy.Items = new string[] { "毛线球", "小鸟", "纸团", "无" };
-            segPawToy.Bounds = Ui.Ri(16, 250, 248, 32);
-            segPawToy.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
-            settingsCard.Controls.Add(segPawToy);
+            pYarn = MakeToyToggle("毛线球", 14, 248);
+            pPaper = MakeToyToggle("纸团", 142, 248);
+            pBird = MakeToyToggle("小鸟", 14, 280);
+            pFlit = MakeToyToggle("蝴蝶", 142, 280);
 
             compEnable = new GlassToggle();
             compEnable.Text = "启用光标替身";
@@ -845,6 +844,24 @@ namespace JadeCursor
             UpdateHintStyleButton();
             SaveCompanionSettings();
         }
+        static string ToyCsv(bool y, bool p, bool b, bool f)
+        {
+            var l = new List<string>();
+            if (y) l.Add("yarn");
+            if (p) l.Add("paper");
+            if (b) l.Add("bird");
+            if (f) l.Add("butterfly");
+            return l.Count == 0 ? "none" : String.Join(",", l.ToArray());
+        }
+        GlassToggle MakeToyToggle(string label, int x, int y)
+        {
+            var tg = new GlassToggle();
+            tg.Text = label;
+            tg.Bounds = Ui.Ri(x, y, 122, 26);
+            tg.CheckedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
+            settingsCard.Controls.Add(tg);
+            return tg;
+        }
         void SaveCompanionSettings()
         {
             string id = compActId ?? Companion.ActiveId;
@@ -854,7 +871,7 @@ namespace JadeCursor
                 s.Mode = "follow";
                 s.Scale = compScale.Value;
                 s.PawSound = segPawSound.SelectedIndex == 1;
-                s.Toy = segPawToy.SelectedIndex == 0 ? "yarn" : (segPawToy.SelectedIndex == 1 ? "bird" : (segPawToy.SelectedIndex == 2 ? "paper" : "none"));
+                s.Toy = ToyCsv(pYarn.Checked, pPaper.Checked, pBird.Checked, pFlit.Checked);
                 s.PawYarn = s.Toy == "yarn";
                 s.Hint = segHint.SelectedIndex == 0 ? "off" : "on";
                 s.HintShape = string.IsNullOrEmpty(curHintShape) ? "default" : curHintShape;
@@ -873,7 +890,7 @@ namespace JadeCursor
             s.HintOutline = curHintOutline;
             s.HintFill = curHintFill;
             if (string.Equals(id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase))
-                s.Toy = segToy.SelectedIndex == 0 ? "yarn" : (segToy.SelectedIndex == 1 ? "bird" : (segToy.SelectedIndex == 2 ? "paper" : "none"));
+                s.Toy = ToyCsv(tYarn.Checked, tPaper.Checked, tBird.Checked, tFlit.Checked);
             if (string.Equals(id, "little-fairy", StringComparison.OrdinalIgnoreCase))
                 s.Trail = segTrail.SelectedIndex == 0 ? "short" : (segTrail.SelectedIndex == 2 ? "long" : "normal");
             Program.UiCompanionSaveSettings(id, s);
@@ -908,10 +925,10 @@ namespace JadeCursor
             segHint.Visible = !p0;
             btnHintStyle.Visible = !p0;
             compScale.Visible = !p0;
-            segToy.Visible = !p0 && cat;
+            tYarn.Visible = !p0 && cat; tPaper.Visible = !p0 && cat; tBird.Visible = !p0 && cat; tFlit.Visible = !p0 && cat;
             segTrail.Visible = !p0 && fairy;
             segPawSound.Visible = !p0 && paw;
-            segPawToy.Visible = !p0 && paw;
+            pYarn.Visible = !p0 && paw; pPaper.Visible = !p0 && paw; pBird.Visible = !p0 && paw; pFlit.Visible = !p0 && paw;
             ApplyCompanionLayout(paw);
             settingsCard.Invalidate(true);
             Invalidate(true);
@@ -1022,7 +1039,7 @@ namespace JadeCursor
                 Ui.Text(g, "热点样式", lf, Ui.TextHi, Ui.R(112, 38, 152, 20), StringAlignment.Near, StringAlignment.Center, false);
                 Ui.Text(g, "大小", lf, Ui.TextHi, Ui.R(16, 102, 90, 20), StringAlignment.Near, StringAlignment.Center, false);
                 Ui.Text(g, "声音", lf, Ui.TextHi, Ui.R(16, 164, 60, 20), StringAlignment.Near, StringAlignment.Center, false);
-                Ui.Text(g, "玩具", lf, Ui.TextHi, Ui.R(16, 228, 90, 20), StringAlignment.Near, StringAlignment.Center, false);
+                Ui.Text(g, "玩具（可多选）", lf, Ui.TextHi, Ui.R(16, 226, 160, 20), StringAlignment.Near, StringAlignment.Center, false);
             }
             else
             {
@@ -1032,7 +1049,7 @@ namespace JadeCursor
                 Ui.Text(g, "大小", lf, Ui.TextHi, Ui.R(16, 166, 90, 20), StringAlignment.Near, StringAlignment.Center, false);
                 bool cat = string.Equals(compActId, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
                 bool fairy = string.Equals(compActId, "little-fairy", StringComparison.OrdinalIgnoreCase);
-                if (cat) Ui.Text(g, "玩具", lf, Ui.TextHi, Ui.R(16, 228, 90, 20), StringAlignment.Near, StringAlignment.Center, false);
+                if (cat) Ui.Text(g, "玩具（可多选）", lf, Ui.TextHi, Ui.R(16, 226, 160, 20), StringAlignment.Near, StringAlignment.Center, false);
                 else if (fairy) Ui.Text(g, "尾迹", lf, Ui.TextHi, Ui.R(16, 228, 90, 20), StringAlignment.Near, StringAlignment.Center, false);
             }
         }
@@ -1080,10 +1097,11 @@ namespace JadeCursor
                     curHintOutline = string.IsNullOrEmpty(cs.HintOutline) ? "#FF3B30" : cs.HintOutline;
                     curHintFill = string.IsNullOrEmpty(cs.HintFill) ? "#FFFFFF" : cs.HintFill;
                     UpdateHintStyleButton();
-                    segToy.SetSelectedSilent(cs.Toy == "yarn" ? 0 : ((cs.Toy == "bird" || cs.Toy == "mouse") ? 1 : (cs.Toy == "paper" ? 2 : 3)));
+                    bool ty = Companion.ToyHas(cs.Toy, "yarn"), tp = Companion.ToyHas(cs.Toy, "paper"), tb = Companion.ToyHas(cs.Toy, "bird"), tf = Companion.ToyHas(cs.Toy, "butterfly");
+                    tYarn.SetCheckedSilent(ty); tPaper.SetCheckedSilent(tp); tBird.SetCheckedSilent(tb); tFlit.SetCheckedSilent(tf);
+                    pYarn.SetCheckedSilent(ty); pPaper.SetCheckedSilent(tp); pBird.SetCheckedSilent(tb); pFlit.SetCheckedSilent(tf);
                     segTrail.SetSelectedSilent(cs.Trail == "short" ? 0 : (cs.Trail == "long" ? 2 : 1));
                     segPawSound.SetSelectedSilent(cs.PawSound ? 1 : 0);
-                    segPawToy.SetSelectedSilent(cs.Toy == "yarn" ? 0 : ((cs.Toy == "bird" || cs.Toy == "mouse") ? 1 : (cs.Toy == "paper" ? 2 : 3)));
                     compScale.SetValueSilent(cs.Scale);
                     ApplyPageVisibility();
                 }

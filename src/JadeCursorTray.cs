@@ -288,10 +288,16 @@ namespace JadeCursor
                 {
                     string cid = Companion.ActiveId;
                     var cs = Companion.ReadSettings(cid);
+                    string toyAcc = null;
                     foreach (var kv in cset.Split(','))
                     {
                         int eq = kv.IndexOf('=');
-                        if (eq <= 0) continue;
+                        if (eq <= 0)
+                        {
+                            string bare = kv.Trim().ToLowerInvariant();
+                            if (toyAcc != null && (bare == "yarn" || bare == "paper" || bare == "bird" || bare == "butterfly" || bare == "mouse")) toyAcc += "," + bare;
+                            continue;
+                        }
                         string k = kv.Substring(0, eq).Trim().ToLowerInvariant(), v = kv.Substring(eq + 1).Trim().ToLowerInvariant();
                         if (k == "mode" && (v == "replace" || v == "follow")) cs.Mode = v;
                         else if (k == "hint" && (v == "off" || v == "on" || v == "auto" || v == "always")) cs.Hint = (v == "off") ? "off" : "on";
@@ -299,12 +305,13 @@ namespace JadeCursor
                         else if (k == "outline" && Companion.IsHexColor(v)) cs.HintOutline = v;
                         else if (k == "fill" && Companion.IsHexColor(v)) cs.HintFill = v;
                         else if (k == "scale") { int sc; if (int.TryParse(v, out sc)) cs.Scale = Math.Max(50, Math.Min(200, sc)); }
-                        else if (k == "toy" && (v == "yarn" || v == "mouse" || v == "paper" || v == "none")) cs.Toy = v;
+                        else if (k == "toy") { toyAcc = v; }
                         else if (k == "trail" && (v == "short" || v == "normal" || v == "long")) cs.Trail = v;
                         else if (k == "hintshape" && Companion.IsHintShape(v)) cs.HintShape = v;
                         else if (k == "sound") cs.PawSound = (v == "on" || v == "1" || v == "true");
                         else if (k == "yarn") cs.PawYarn = (v == "on" || v == "1" || v == "true");
                     }
+                    if (toyAcc != null) cs.Toy = Companion.NormalizeToyCsv(toyAcc);
                     Companion.SaveSettings(cid, cs);
                     IntPtr hw = FindMsgWindow();
                     if (hw != IntPtr.Zero) Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_CHG, IntPtr.Zero, IntPtr.Zero);

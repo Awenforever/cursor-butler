@@ -707,11 +707,13 @@ impl Raster {
                     if cov == 0 { continue; }
                     let si = idx * 4;
                     if src[si] == 0 && src[si + 1] == 0 && src[si + 2] == 0 && src[si + 3] == 0 { continue; }
-                    let inv = 255 - cov;
+                    let sa = src[si + 3] as u32;
+                    let k = (sa * cov) / 255;
+                    let inv = 255 - k;
                     dst[si] = ((src[si] as u32 * cov + dst[si] as u32 * inv) / 255) as u8;
                     dst[si + 1] = ((src[si + 1] as u32 * cov + dst[si + 1] as u32 * inv) / 255) as u8;
                     dst[si + 2] = ((src[si + 2] as u32 * cov + dst[si + 2] as u32 * inv) / 255) as u8;
-                    dst[si + 3] = ((src[si + 3] as u32 * cov + dst[si + 3] as u32 * inv) / 255) as u8;
+                    dst[si + 3] = ((sa * cov + dst[si + 3] as u32 * inv) / 255) as u8;
                 }
             }
             self.clip = Some(mask);
@@ -1354,6 +1356,25 @@ fn mem_info() -> (f64, f64) {
 }
 
 // ================= Settings =================
+fn norm_toy(raw: &str) -> String {
+    let mut has_yarn = false; let mut has_paper = false; let mut has_bird = false; let mut has_bfly = false;
+    for part in raw.split(|c: char| c == ',' || c == ';' || c == '|' || c.is_whitespace()) {
+        match part.trim().to_lowercase().as_str() {
+            "yarn" => has_yarn = true,
+            "paper" => has_paper = true,
+            "bird" | "mouse" => has_bird = true,
+            "butterfly" | "bfly" => has_bfly = true,
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    if has_yarn { v.push("yarn"); }
+    if has_paper { v.push("paper"); }
+    if has_bird { v.push("bird"); }
+    if has_bfly { v.push("butterfly"); }
+    if v.is_empty() { "none".to_string() } else { v.join(",") }
+}
+
 #[derive(Clone)]
 struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_color: String, hint_outline: String, hint_fill: String, trail: String, hint_shape: String }
 impl Default for Settings {
@@ -1374,9 +1395,8 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
         else if h == "on" || h == "auto" || h == "always" { s.hint = "on".to_string(); any = true; }
     }
     if let Some(t) = reg_str(&sub, "Prop_toy") {
-        let t = t.trim().to_lowercase();
-        let t = if t == "mouse" { "bird".to_string() } else { t };
-        if t == "yarn" || t == "bird" || t == "paper" || t == "none" { s.toy = t; any = true; }
+        s.toy = norm_toy(&t);
+        any = true;
     }
     if let Some(hc) = reg_str(&sub, "HintColor") {
         let hc = hc.trim().to_lowercase();
@@ -1492,7 +1512,7 @@ fn main() {
         if h == "off" { settings.hint = "off".to_string(); }
         else if h == "on" || h == "auto" || h == "always" { settings.hint = "on".to_string(); }
     }
-    if let Some(ref t) = cli_toy { let tv = if t == "mouse" { "bird".to_string() } else { t.clone() }; if tv == "yarn" || tv == "bird" || tv == "paper" || tv == "none" { settings.toy = tv; } }
+    if let Some(ref t) = cli_toy { settings.toy = norm_toy(t); }
     if let Some(ref hc) = cli_hint_color { if hc == "default" || hc == "custom" || hc == "contrast" { settings.hint_color = hc.clone(); } }
     if let Some(ref ho) = cli_outline { if parse_hex(ho).is_some() { settings.hint_outline = ho.trim().to_string(); } }
     if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
@@ -1674,19 +1694,21 @@ fn main() {
     let mut dib = Dib::new(win_w, win_h).expect("dib");
     let mut tick_w = win_w; let mut tick_h = win_h;
 
-    // second layered window for the yarn-ball toy
-    let ball_hwnd = unsafe {
-        let hinst = GetModuleHandleW(ptr::null());
-        let class_name = wide("JadeCursorCompanionW");
-        let title = wide("JadeCursorCompanionBall");
-        let ex = 0x00080000u32 | 0x00000020u32 | 0x00000080u32 | 0x08000000u32 | 0x00000008u32;
-        let h = CreateWindowExW(ex, class_name.as_ptr(), title.as_ptr(), 0x80000000u32, -32000, -32000, 200, 200, ptr::null_mut(), ptr::null_mut(), hinst, ptr::null_mut());
-        h
-    };
-    let mut ball_raster = Raster::new(200, 200);
-    let mut ball_dib = Dib::new(200, 200).expect("ball dib");
-    let mut ball_w = 200i32; let mut ball_h2 = 200i32;
-    let mut ball_shown = false; let mut ball_front = false; let mut left_is_toy = false;
+    // up to 4 layered overlay windows for the enabled toys (yarn / paper / bird / butterfly)
+    struct ToySlot { hwnd: HWND, raster: Raster, dib: Dib, w: i32, h: i32, shown: bool, front: bool }
+    let mut toy_slots: Vec<ToySlot> = Vec::new();
+    for slot_i in 0..4 {
+        let title_s = if slot_i == 0 { "JadeCursorCompanionBall".to_string() } else { format!("JadeCursorCompanionBall{}", slot_i + 1) };
+        let hwnd_s = unsafe {
+            let hinst = GetModuleHandleW(ptr::null());
+            let class_name = wide("JadeCursorCompanionW");
+            let title = wide(&title_s);
+            let ex = 0x00080000u32 | 0x00000020u32 | 0x00000080u32 | 0x08000000u32 | 0x00000008u32;
+            CreateWindowExW(ex, class_name.as_ptr(), title.as_ptr(), 0x80000000u32, -32000, -32000, 200, 200, ptr::null_mut(), ptr::null_mut(), hinst, ptr::null_mut())
+        };
+        toy_slots.push(ToySlot { hwnd: hwnd_s, raster: Raster::new(200, 200), dib: Dib::new(200, 200).expect("toy dib"), w: 200, h: 200, shown: false, front: false });
+    }
+    let mut left_is_toy = false;
 
     // third layered window: hotspot hint (laser-dot / wand / star marker that tracks the cursor anywhere on screen)
     let hint_side: i32 = ((96.0 * dpi_scale) as i32).max(96);
@@ -1850,10 +1872,11 @@ fn main() {
                 if held { restore_all(&log); held = false; }
                 unsafe {
                     ShowWindow(hwnd, 0);
-                    if ball_shown && !ball_hwnd.is_null() { ShowWindow(ball_hwnd, 0); }
+                    for ts in toy_slots.iter() { if ts.shown && !ts.hwnd.is_null() { ShowWindow(ts.hwnd, 0); } }
                     if hint_shown && !hint_hwnd.is_null() { ShowWindow(hint_hwnd, 0); }
                 }
-                ball_shown = false; ball_front = false; hint_shown = false;
+                for ts in toy_slots.iter_mut() { ts.shown = false; ts.front = false; }
+                hint_shown = false;
                 log.log(&format!("suspended (desktopOk={} fullscreen={} lock={})", desktop_ok, fullscreen, lock_susp));
             }
             if let Some(ref sp) = status_path {
@@ -1907,9 +1930,11 @@ fn main() {
             last_top_boost = Instant::now();
             unsafe {
                 SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
-                if ball_shown && !ball_hwnd.is_null() {
-                    if ball_front { SetWindowPos(ball_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
-                    else { SetWindowPos(ball_hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                for ts in toy_slots.iter() {
+                    if ts.shown && !ts.hwnd.is_null() {
+                        if ts.front { SetWindowPos(ts.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                        else { SetWindowPos(ts.hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                    }
                 }
                 if hint_shown && !hint_hwnd.is_null() && !hint_hidden_js {
                     SetWindowPos(hint_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
@@ -2178,52 +2203,65 @@ fn main() {
                 }
             }
 
-            // yarn ball overlay (second layered window)
-            if parts.len() >= 12 && !ball_hwnd.is_null() {
-                let tf: Vec<&str> = parts[11].split(',').collect();
-                if tf.len() >= 7 && (tf[0] == "toy" || tf[0] == "yarn") {
+            // toy overlays (up to 4 layered windows: yarn / paper / bird / butterfly)
+            if parts.len() >= 12 {
+                let mut used = [false; 4];
+                let mut gi = 0usize;
+                for grp in parts[11].split(';') {
+                    if gi >= 4 { break; }
+                    let tf: Vec<&str> = grp.split(',').collect();
+                    if tf.len() < 7 || (tf[0] != "toy" && tf[0] != "yarn") { continue; }
+                    let si = gi;
+                    gi += 1;
+                    let ts = &mut toy_slots[si];
+                    if ts.hwnd.is_null() { continue; }
                     let tbx: i32 = tf[1].parse().unwrap_or(0);
                     let tby: i32 = tf[2].parse().unwrap_or(0);
                     let tbw: i32 = tf[3].parse().unwrap_or(0);
                     let tbh: i32 = tf[4].parse().unwrap_or(0);
                     let tfront = tf[5] == "1";
                     let mut nb: usize = tf[6].parse().unwrap_or(0);
+                    let off: usize = if tf.len() >= 8 { tf[7].parse().unwrap_or(0) } else { 0 };
                     if nb > 0 && tbw > 0 && tbh > 0 {
-                        if tbw != ball_w || tbh != ball_h2 {
-                            ball_w = tbw; ball_h2 = tbh;
-                            ball_raster.resize(tbw as u32, tbh as u32);
-                            ball_dib.free();
-                            ball_dib = Dib::new(tbw, tbh).expect("ball dib resize");
+                        if tbw != ts.w || tbh != ts.h {
+                            ts.w = tbw; ts.h = tbh;
+                            ts.raster.resize(tbw as u32, tbh as u32);
+                            ts.dib.free();
+                            ts.dib = Dib::new(tbw, tbh).expect("toy dib resize");
                         }
-                        if nb > b_cap { nb = b_cap; }
-                        let bops: &[f32] = unsafe { std::slice::from_raw_parts(b_ptr, nb) };
-                        ball_raster.rasterize(bops);
-                        let bbgra = ball_raster.to_bgra();
-                        unsafe {
-                            if !ball_dib.bits.is_null() && bbgra.len() == (ball_w as usize) * (ball_h2 as usize) * 4 {
-                                ptr::copy_nonoverlapping(bbgra.as_ptr(), ball_dib.bits, bbgra.len());
-                            }
-                            let bdst = POINT { x: if preview_mode { stage_x + tbx } else { tbx }, y: if preview_mode { stage_y + tby } else { tby } };
-                            let bsize = SIZE { cx: ball_w, cy: ball_h2 };
-                            let bsrc = POINT { x: 0, y: 0 };
-                            let bbf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
-                            UpdateLayeredWindow(ball_hwnd, ptr::null_mut(), &bdst, &bsize, ball_dib.mem_dc, &bsrc, 0, &bbf, 2);
-                        }
-                        if !ball_shown { unsafe { ShowWindow(ball_hwnd, 8); } ball_shown = true; }
-                        if tfront != ball_front {
-                            ball_front = tfront;
+                        if off >= b_cap { nb = 0; } else if off + nb > b_cap { nb = b_cap - off; }
+                        if nb > 0 {
+                            let bops: &[f32] = unsafe { std::slice::from_raw_parts(b_ptr.add(off), nb) };
+                            ts.raster.rasterize(bops);
+                            let bbgra = ts.raster.to_bgra();
                             unsafe {
-                                if tfront { SetWindowPos(ball_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
-                                else { SetWindowPos(ball_hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                                if !ts.dib.bits.is_null() && bbgra.len() == (ts.w as usize) * (ts.h as usize) * 4 {
+                                    ptr::copy_nonoverlapping(bbgra.as_ptr(), ts.dib.bits, bbgra.len());
+                                }
+                                let bdst = POINT { x: if preview_mode { stage_x + tbx } else { tbx }, y: if preview_mode { stage_y + tby } else { tby } };
+                                let bsize = SIZE { cx: ts.w, cy: ts.h };
+                                let bsrc = POINT { x: 0, y: 0 };
+                                let bbf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
+                                UpdateLayeredWindow(ts.hwnd, ptr::null_mut(), &bdst, &bsize, ts.dib.mem_dc, &bsrc, 0, &bbf, 2);
                             }
+                            if !ts.shown { unsafe { ShowWindow(ts.hwnd, 8); } ts.shown = true; }
+                            if tfront != ts.front {
+                                ts.front = tfront;
+                                unsafe {
+                                    if tfront { SetWindowPos(ts.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                                    else { SetWindowPos(ts.hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                                }
+                            }
+                            used[si] = true;
                         }
-                    } else if ball_shown {
-                        ball_shown = false;
-                        unsafe { ShowWindow(ball_hwnd, 0); }
                     }
-                } else if ball_shown {
-                    ball_shown = false;
-                    unsafe { ShowWindow(ball_hwnd, 0); }
+                }
+                for (si, ts) in toy_slots.iter_mut().enumerate() {
+                    if !used[si] && ts.shown {
+                        ts.shown = false;
+                        ts.front = false;
+                        unsafe { ShowWindow(ts.hwnd, 0); }
+                    }
                 }
             }
         }
@@ -2273,16 +2311,19 @@ fn main() {
                 let _ = fs::write(dd.join("cat.bgra"), sl);
                 let _ = fs::write(dd.join("cat.txt"), format!("{} {}", tick_w, tick_h));
             }
-            if !ball_dib.bits.is_null() && ball_w > 0 && ball_h2 > 0 {
-                let len = (ball_w as usize) * (ball_h2 as usize) * 4;
-                let sl = std::slice::from_raw_parts(ball_dib.bits, len);
-                let _ = fs::write(dd.join("ball.bgra"), sl);
-                let _ = fs::write(dd.join("ball.txt"), format!("{} {}", ball_w, ball_h2));
+            for (bi, ts) in toy_slots.iter().enumerate() {
+                if !ts.dib.bits.is_null() && ts.w > 0 && ts.h > 0 {
+                    let len = (ts.w as usize) * (ts.h as usize) * 4;
+                    let sl = std::slice::from_raw_parts(ts.dib.bits, len);
+                    let bn = if bi == 0 { "ball".to_string() } else { format!("ball{}", bi + 1) };
+                    let _ = fs::write(dd.join(format!("{}.bgra", bn)), sl);
+                    let _ = fs::write(dd.join(format!("{}.txt", bn)), format!("{} {}", ts.w, ts.h));
+                }
             }
         }
         log.log("frame dump written");
     }
-    ball_dib.free();
+    for ts in toy_slots.iter() { ts.dib.free(); }
     // cleanup
     if held { restore_all(&log); }
     unsafe {
