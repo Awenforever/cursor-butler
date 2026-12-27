@@ -92,6 +92,7 @@ namespace JadeCursor
         public const int WM_APP_FLYOUT = 0x8000 + 7;
         public const int WM_APP_REFRESH = 0x8000 + 8;
         public const int WM_APP_STORE = 0x8000 + 9;
+        public const int WM_APP_COMP_STORE = 0x8000 + 19;
         public const int WM_APP_COMPANION_ON = 0x8000 + 10;
         public const int WM_APP_COMPANION_OFF = 0x8000 + 11;
         public const int WM_APP_COMPANION_CHG = 0x8000 + 12;
@@ -147,6 +148,9 @@ namespace JadeCursor
                     break;
                 case WM_APP_STORE:
                     ThemeStoreForm.ShowStore();
+                    break;
+                case WM_APP_COMP_STORE:
+                    ThemeStoreForm.ShowStore(1);
                     break;
                 case WM_APP_COMPANION_ON:
                     Program.OnCompanionOnMsg();
@@ -356,6 +360,11 @@ namespace JadeCursor
             {
                 IntPtr hw = FindMsgWindow();
                 if (hw != IntPtr.Zero) { Native.PostMessage(hw, MsgWindow.WM_APP_STORE, IntPtr.Zero, IntPtr.Zero); return; }
+            }
+            if (args.Any(delegate(string a) { return a == "--comp-store"; }))
+            {
+                IntPtr hw = FindMsgWindow();
+                if (hw != IntPtr.Zero) { Native.PostMessage(hw, MsgWindow.WM_APP_COMP_STORE, IntPtr.Zero, IntPtr.Zero); return; }
             }
 
             bool isNew = false;

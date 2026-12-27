@@ -794,8 +794,9 @@ namespace JadeCursor
                     }
                     else if (b.Style == 2)
                     {
-                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(170, 248, 113, 113), Ui.P(10));
-                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
+                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(190, 220, 38, 38), Ui.P(10));
+                        else Ui.StrokeRound(g, b.Rect, Color.FromArgb(85, 255, 255, 255), Ui.P(10), Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Color.White : Color.FromArgb(238, 226, 232, 240), b.Rect, StringAlignment.Center);
                     }
                     else
                     {
@@ -867,8 +868,9 @@ namespace JadeCursor
                     }
                     else if (b.Style == 2)
                     {
-                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(170, 248, 113, 113), Ui.P(10));
-                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Color.White : Color.FromArgb(220, 150, 150, 160), b.Rect, StringAlignment.Center);
+                        if (bh) Ui.FillRound(g, b.Rect, Color.FromArgb(190, 220, 38, 38), Ui.P(10));
+                        else Ui.StrokeRound(g, b.Rect, Color.FromArgb(85, 255, 255, 255), Ui.P(10), Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(9.5f, bh), bh ? Color.White : Color.FromArgb(238, 226, 232, 240), b.Rect, StringAlignment.Center);
                     }
                     else
                     {

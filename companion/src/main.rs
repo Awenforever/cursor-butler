@@ -1239,21 +1239,21 @@ fn contrast_pair(bg: (u8, u8, u8)) -> ([u8; 3], [u8; 3]) {
     }
 }
 
-fn draw_hint_ring_sk(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, outline: [u8; 3], fill: [u8; 3]) {
+fn draw_hint_ring_sk(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, outline: [u8; 3], dpi: f32) {
     let w = pm.width() as f32; let h = pm.height() as f32;
-    if cx < -16.0 || cy < -16.0 || cx > w + 16.0 || cy > h + 16.0 { return; }
+    if cx < -24.0 || cy < -24.0 || cx > w + 24.0 || cy > h + 24.0 { return; }
     let tr = tiny_skia::Transform::identity();
-    if let Some(halo) = tiny_skia::PathBuilder::from_circle(cx, cy, 5.8) {
-        let paint = paint_rgba(outline[0], outline[1], outline[2], 0.16);
-        let stroke = tiny_skia::Stroke { width: 5.2, ..Default::default() };
-        pm.stroke_path(&halo, &paint, &stroke, tr, None);
+    let r = 6.4 * dpi;
+    // faint soft halo so the thin ring stays visible on dark desktops; the interior is fully transparent
+    if let Some(halo) = tiny_skia::PathBuilder::from_circle(cx, cy, r) {
+        let hp = paint_rgba(outline[0], outline[1], outline[2], 0.12);
+        let hs = tiny_skia::Stroke { width: 3.4 * dpi, ..Default::default() };
+        pm.stroke_path(&halo, &hp, &hs, tr, None);
     }
-    if let Some(dot) = tiny_skia::PathBuilder::from_circle(cx, cy, 5.8) {
-        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.94);
-        pm.fill_path(&dot, &fp, tiny_skia::FillRule::Winding, tr, None);
-        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
-        let ostroke = tiny_skia::Stroke { width: 2.1, ..Default::default() };
-        pm.stroke_path(&dot, &op, &ostroke, tr, None);
+    if let Some(ring) = tiny_skia::PathBuilder::from_circle(cx, cy, r) {
+        let op = paint_rgba(outline[0], outline[1], outline[2], 0.96);
+        let os = tiny_skia::Stroke { width: 1.45 * dpi, ..Default::default() };
+        pm.stroke_path(&ring, &op, &os, tr, None);
     }
 }
 
@@ -1375,7 +1375,8 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     }
     if let Some(t) = reg_str(&sub, "Prop_toy") {
         let t = t.trim().to_lowercase();
-        if t == "yarn" || t == "mouse" || t == "paper" || t == "none" { s.toy = t; any = true; }
+        let t = if t == "mouse" { "bird".to_string() } else { t };
+        if t == "yarn" || t == "bird" || t == "paper" || t == "none" { s.toy = t; any = true; }
     }
     if let Some(hc) = reg_str(&sub, "HintColor") {
         let hc = hc.trim().to_lowercase();
@@ -1491,7 +1492,7 @@ fn main() {
         if h == "off" { settings.hint = "off".to_string(); }
         else if h == "on" || h == "auto" || h == "always" { settings.hint = "on".to_string(); }
     }
-    if let Some(ref t) = cli_toy { if t == "yarn" || t == "mouse" || t == "paper" || t == "none" { settings.toy = t.clone(); } }
+    if let Some(ref t) = cli_toy { let tv = if t == "mouse" { "bird".to_string() } else { t.clone() }; if tv == "yarn" || tv == "bird" || tv == "paper" || tv == "none" { settings.toy = tv; } }
     if let Some(ref hc) = cli_hint_color { if hc == "default" || hc == "custom" || hc == "contrast" { settings.hint_color = hc.clone(); } }
     if let Some(ref ho) = cli_outline { if parse_hex(ho).is_some() { settings.hint_outline = ho.trim().to_string(); } }
     if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
@@ -1741,6 +1742,7 @@ fn main() {
     let mut last_fs_poll = Instant::now() - Duration::from_secs(10);
     let mut desktop_ok = true; let mut fullscreen = false;
     let mut last_frame = Instant::now();
+    let mut last_top_boost = Instant::now() - Duration::from_secs(1);
     let mut quit = false;
     let mut last_events_poll = Instant::now();
     let t_start = Instant::now();
@@ -1900,6 +1902,20 @@ fn main() {
         }
         let dt = elapsed.as_secs_f64().clamp(1.0 / 240.0, 1.0 / 20.0);
         last_frame = now;
+        // keep the companion, toy and hotspot hint at the very top of the topmost band (above taskbar / tray flyouts / other topmost dialogs)
+        if last_top_boost.elapsed() >= Duration::from_millis(180) {
+            last_top_boost = Instant::now();
+            unsafe {
+                SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                if ball_shown && !ball_hwnd.is_null() {
+                    if ball_front { SetWindowPos(ball_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                    else { SetWindowPos(ball_hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                }
+                if hint_shown && !hint_hwnd.is_null() && !hint_hidden_js {
+                    SetWindowPos(hint_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                }
+            }
+        }
 
         // synthetic demo driver (deterministic visual verification of fairy states)
         if sim_mode {
@@ -2108,7 +2124,8 @@ fn main() {
                     let dpi_f = if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
                     draw_hint_star_sk(pm, c, c, h_out, h_fill, star_charge, star_pulse, dpi_f);
                 } else {
-                    draw_hint_ring_sk(pm, c, c, h_out, h_fill);
+                    let dpi_f = if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
+                    draw_hint_ring_sk(pm, c, c, h_out, dpi_f);
                 }
                 let data = pm.data();
                 hint_bgra.clear();

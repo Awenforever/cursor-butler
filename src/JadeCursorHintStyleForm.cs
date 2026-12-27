@@ -159,9 +159,8 @@ namespace JadeCursor
                 }
                 else
                 {
-                    using (var b = new SolidBrush(Color.FromArgb(28, col.R, col.G, col.B))) g.FillEllipse(b, cx - Ui.P(30), cy - Ui.P(30), Ui.P(60), Ui.P(60));
-                    using (var b = new SolidBrush(fil)) g.FillEllipse(b, cx - Ui.P(13), cy - Ui.P(13), Ui.P(26), Ui.P(26));
-                    using (var p = new Pen(col, Math.Max(2.2f, 3.2f * Ui.S))) g.DrawEllipse(p, cx - Ui.P(13), cy - Ui.P(13), Ui.P(26), Ui.P(26));
+                    using (var hp = new Pen(Color.FromArgb(34, col.R, col.G, col.B), Ui.P(7))) g.DrawEllipse(hp, cx - Ui.P(15), cy - Ui.P(15), Ui.P(30), Ui.P(30));
+                    using (var p = new Pen(col, Math.Max(1.6f, 2.2f * Ui.S))) g.DrawEllipse(p, cx - Ui.P(15), cy - Ui.P(15), Ui.P(30), Ui.P(30));
                 }
                 Ui.Text(g, st.Label, Ui.F(10f, sel), sel ? Color.White : Ui.TextMid, new RectangleF(r.X, r.Y + Ui.P(122), r.Width, Ui.P(24)), StringAlignment.Center);
             }

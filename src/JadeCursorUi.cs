@@ -782,7 +782,7 @@ namespace JadeCursor
             settingsCard.Controls.Add(compScale);
 
             segToy = new GlassSegmented();
-            segToy.Items = new string[] { "毛线球", "小老鼠", "纸团", "无" };
+            segToy.Items = new string[] { "毛线球", "小鸟", "纸团", "无" };
             segToy.Bounds = Ui.Ri(16, 250, 248, 32);
             segToy.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segToy);
@@ -800,7 +800,7 @@ namespace JadeCursor
             settingsCard.Controls.Add(segPawSound);
 
             segPawToy = new GlassSegmented();
-            segPawToy.Items = new string[] { "毛线球", "小老鼠", "纸团", "无" };
+            segPawToy.Items = new string[] { "毛线球", "小鸟", "纸团", "无" };
             segPawToy.Bounds = Ui.Ri(16, 250, 248, 32);
             segPawToy.SelectedChanged += delegate { if (!Program.UiSyncing) SaveCompanionSettings(); };
             settingsCard.Controls.Add(segPawToy);
@@ -854,7 +854,7 @@ namespace JadeCursor
                 s.Mode = "follow";
                 s.Scale = compScale.Value;
                 s.PawSound = segPawSound.SelectedIndex == 1;
-                s.Toy = segPawToy.SelectedIndex == 0 ? "yarn" : (segPawToy.SelectedIndex == 1 ? "mouse" : (segPawToy.SelectedIndex == 2 ? "paper" : "none"));
+                s.Toy = segPawToy.SelectedIndex == 0 ? "yarn" : (segPawToy.SelectedIndex == 1 ? "bird" : (segPawToy.SelectedIndex == 2 ? "paper" : "none"));
                 s.PawYarn = s.Toy == "yarn";
                 s.Hint = segHint.SelectedIndex == 0 ? "off" : "on";
                 s.HintShape = string.IsNullOrEmpty(curHintShape) ? "default" : curHintShape;
@@ -873,7 +873,7 @@ namespace JadeCursor
             s.HintOutline = curHintOutline;
             s.HintFill = curHintFill;
             if (string.Equals(id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase))
-                s.Toy = segToy.SelectedIndex == 0 ? "yarn" : (segToy.SelectedIndex == 1 ? "mouse" : (segToy.SelectedIndex == 2 ? "paper" : "none"));
+                s.Toy = segToy.SelectedIndex == 0 ? "yarn" : (segToy.SelectedIndex == 1 ? "bird" : (segToy.SelectedIndex == 2 ? "paper" : "none"));
             if (string.Equals(id, "little-fairy", StringComparison.OrdinalIgnoreCase))
                 s.Trail = segTrail.SelectedIndex == 0 ? "short" : (segTrail.SelectedIndex == 2 ? "long" : "normal");
             Program.UiCompanionSaveSettings(id, s);
@@ -1080,10 +1080,10 @@ namespace JadeCursor
                     curHintOutline = string.IsNullOrEmpty(cs.HintOutline) ? "#FF3B30" : cs.HintOutline;
                     curHintFill = string.IsNullOrEmpty(cs.HintFill) ? "#FFFFFF" : cs.HintFill;
                     UpdateHintStyleButton();
-                    segToy.SetSelectedSilent(cs.Toy == "yarn" ? 0 : (cs.Toy == "mouse" ? 1 : (cs.Toy == "paper" ? 2 : 3)));
+                    segToy.SetSelectedSilent(cs.Toy == "yarn" ? 0 : ((cs.Toy == "bird" || cs.Toy == "mouse") ? 1 : (cs.Toy == "paper" ? 2 : 3)));
                     segTrail.SetSelectedSilent(cs.Trail == "short" ? 0 : (cs.Trail == "long" ? 2 : 1));
                     segPawSound.SetSelectedSilent(cs.PawSound ? 1 : 0);
-                    segPawToy.SetSelectedSilent(cs.Toy == "yarn" ? 0 : (cs.Toy == "mouse" ? 1 : (cs.Toy == "paper" ? 2 : 3)));
+                    segPawToy.SetSelectedSilent(cs.Toy == "yarn" ? 0 : ((cs.Toy == "bird" || cs.Toy == "mouse") ? 1 : (cs.Toy == "paper" ? 2 : 3)));
                     compScale.SetValueSilent(cs.Scale);
                     ApplyPageVisibility();
                 }

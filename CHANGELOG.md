@@ -16,6 +16,20 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加 2（2026-12-27 · 圆环空心细描边 + 全窗置顶 + 除“热点旁抽搐” + 清退纸片人替身 + 玩具 3D 纸团/活的小鸟 + 路径 B v7 玉足）
+- **热点圆环改回空心细描边**：默认不填充、内部完全透明，只留一圈细轮廓（1.45·dpi）+ 极淡外晕；helper `draw_hint_ring_sk`、Paw `HintLayer` 圆环分支、样式对话框预览三处同步（四芒星维持白+淡青蓝描边；自定义/反差色不变）。valentines 截图确认细空心红环。
+- **替身/玩具/热点全窗置顶**：helper 主窗、玩具窗（保持猫前/球前后序）、热点窗与 Paw 主窗/玩具/热点窗每 180ms 重新 `SetWindowPos(HWND_TOPMOST, SWP_NOMOVE|NOSIZE|NOACTIVATE)`；valentines 实测猫与星形提示绘制在任务栏之上（top1 截图）。注：Windows UAC 安全桌面是独立桌面，普通进程无法绘制其上（如把 UAC 设为“不调暗桌面”且以管理员运行管家，可尽量覆盖提示窗）；任务栏/托盘浮窗/置顶弹窗可由高频重提覆盖，窗口均保持 WS_EX_TRANSPARENT 点击穿透。
+- **修复 Mouse without Borders 回原机后“热点旁抽搐/原地循环”**：根因=鼠标切走后原机热点停在屏幕边缘，猫开始玩耍但球被逼到角落、反复贴身挥爪；且指针微抖动会不断打断/重置观察。修复（runtime.js）：`move()` <4px 抖动不打断自主生活、<2.5px 不重置观察计时；挥爪后若球仍停在首次锚点 190px 内连续 2 次→强制 2 段远距离闲逛（≥240px 且远离起始点 220px+）；玩耍中持续停留在起始点 190px 内超过 28s→提前累→去远离起始点的随机点睡；goTired 选点评分偏向远离起始点；watch/stalk/pause 均检查近球计数。
+- **清退纸片人替身**：按用户要求移除全部 2D 纸片/贴纸/精灵图风格替身——cursor-themes 删除 `companions/{orbit,galleon,sticker-×10,dalveny}` 与 `tools/*`（git `4d5ef65`，已 push），`companions.json` 恢复为 14 项（仅 little-fairy 为非内置），library Release 删除 13 个 zip 并上传新 `companions.json` 4,887 B `f826d9a2…`；valentines 卸载对应注册表项与目录（本机仅留 cat-cursor / little-fairy）。注：NAS 镜像 15 分钟定时器尚未刷新（其返回旧 27 项），客户端优先 GitHub 资产为 14 项。
+- **替身库「移除」按钮**：核查 `ButtonsForCompanion`/`CompanionList` 对外部已装替身（小精灵）本就有 `移除`，但库窗口 `Style 2` 为无边框灰字不显眼易被当成没有；已将主题库/替身库的移除按钮统一改为带描边亮字（与主窗一致），并新增 `--comp-store` 便于验证；截图 `store3.png` 可见小精灵行 `[移除] [应用]`。内置替身（内置猫 + 12 只 3D 猫）为随包内置，不可移除。
+- **玩具重做（内置猫 + Paw 3D 猫）**：
+  - 纸团 3D 化：内置猫 `drawPaperToy` 改为球面投影（随机碎纸三角面 + 折痕线随 `oA.b.m` 旋转矩阵滚动，纸质暖色；与毛线球同物理/同尺寸）；Paw `PawToyOverlay.DrawPaper` 用累积滚动角 `paperAngle` 旋转碎面/折痕并做径向纸色渐变。
+  - 去掉小老鼠→换**活的小鸟**（`toy=bird`，旧 `mouse` 值自动映射；UI 选项「毛线球/小鸟/纸团/无」）：
+    - 内置猫：3D 向量小鸟（渐变蓝身/白肚皮/橙喙爪/白眼圈描边/3D 拍翅与尾羽，头点地啄食、跳跃、张望、随机小步）；猫靠近 102px 惊飞，沿随机曲线路径（随机方向/弧度/波动/高度/滑翔）飞向随机新落点；挥爪命中（栖息或刚起飞 0.5s 内且距爪 ≤112px）→ 被按住挣扎 1.15–1.8s、爆出 12–18 片随重力/空气阻力飘落的羽毛、再挣脱高速逃向远处；自动生活复用同一套 find/approach/windup/chase/stalk/wander，捕获期间猫定格注视。
+    - Paw 3D 猫：等价状态机 + GDI+ 渐变白描边 3D 风小鸟/羽毛/挣扎与 `bird flush/fly/caught/free/escape/perch` 日志；`Prop_toy`/`--toy` 支持 bird。
+    - 验证：Node 仿真无异常（states perch/caught/fly/takeoff，羽毛峰值 38 片）；valentines 内置猫（life-fast 14）：`bird:flush→fly→swat→hit→bird:caught→(1.4s)→bird:free/escape→perch→…` 截图 `bird_crops.jpg` 可见 3D 小鸟、被按住挣扎+羽毛飞散、重定位；Paw（life-fast 14）同样 `bird flush/fly/caught/free/escape` 循环，截图 `pawbird_crops.jpg`。
+- **路径 B v7（玉足+薄丝带）**：以 v6 为基准去掉高跟凉鞋→裸足（玉足），脚踝/脚背缠绕少量半透明淡紫薄丝带并轻垂：`gemini/n2_tpose_turnaround_v7_barefoot.jpg`（其余保持 v6：胸围适中、深 V 露肩高开叉露背裙、蝶翼、9 头身、2×2 白底）。抠图 `input/n2_front_v7_rgba.png` 612×950；Hunyuan3D-2mini turbo 形状 ``mesh/n2_shape_v7.glb`（328,672 顶点 / 657,778 面 / 11,838,188 B，78.0 s），对比图 `mesh/n2_v6_vs_v7_preview.png`、`gemini/n2_v2_v3_v6_v7_front.png``。
+
 ## v5.2.0 追加（2026-12-27 · 四芒星白配色 + 猫的“自主生活”重写 + 路径 B v6）
 - **热点四芒星改白**：默认配色不再红色——四芒星为「白色星体 + 淡青蓝(#CDE4FF)描边/光晕」（helper `draw_hint_star_sk` 默认分支、Paw `PawHintOverlay.DrawStar`、样式对话框预览三处同步；圆环默认仍红白、自定义/反差色不变）；valentines 真机截图确认白星。
 - **内置猫自主生活系统重写（companion/js/runtime.js）**：替换旧「绕球乱挥」的 8.5s 玩耍——

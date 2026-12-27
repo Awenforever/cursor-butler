@@ -25,7 +25,7 @@ namespace JadeCursor
         public string HintColor = "default"; // default | custom | contrast
         public string HintOutline = "#FF3B30";
         public string HintFill = "#FFFFFF";
-        public string Toy = "yarn";          // cat-cursor: yarn | mouse | paper | none
+        public string Toy = "yarn";          // cat-cursor / paw: yarn | bird | paper | none
         public string Trail = "normal";      // little-fairy: short | normal | long
         public string HintShape = "default"; // default | ring | wand-a..d | star-a..d
         public bool PawSound = true;         // PawCursor 3D cats: sound on/off
@@ -156,7 +156,8 @@ namespace JadeCursor
                         string hf = (k.GetValue("HintFill") as string ?? "").Trim();
                         if (IsHexColor(hf)) s.HintFill = hf.ToUpperInvariant();
                         string t = (k.GetValue("Prop_toy") as string ?? "").ToLowerInvariant();
-                        if (t == "yarn" || t == "mouse" || t == "paper" || t == "none") s.Toy = t;
+                        if (t == "mouse") t = "bird";
+                        if (t == "yarn" || t == "bird" || t == "paper" || t == "none") s.Toy = t;
                         string tr = (k.GetValue("Prop_trail") as string ?? "").ToLowerInvariant();
                         if (tr == "short" || tr == "normal" || tr == "long") s.Trail = tr;
                         string hsh = (k.GetValue("HintShape") as string ?? "").ToLowerInvariant();
@@ -192,7 +193,7 @@ namespace JadeCursor
                 k.SetValue("HintColor", (s.HintColor == "custom" || s.HintColor == "contrast") ? s.HintColor : "default", RegistryValueKind.String);
                 k.SetValue("HintOutline", IsHexColor(s.HintOutline) ? s.HintOutline : "#FF3B30", RegistryValueKind.String);
                 k.SetValue("HintFill", IsHexColor(s.HintFill) ? s.HintFill : "#FFFFFF", RegistryValueKind.String);
-                k.SetValue("Prop_toy", (s.Toy == "mouse" || s.Toy == "paper" || s.Toy == "none") ? s.Toy : "yarn", RegistryValueKind.String);
+                k.SetValue("Prop_toy", (s.Toy == "bird" || s.Toy == "paper" || s.Toy == "none") ? s.Toy : "yarn", RegistryValueKind.String);
                 k.SetValue("Prop_trail", (s.Trail == "short" || s.Trail == "long") ? s.Trail : "normal", RegistryValueKind.String);
                 k.SetValue("HintShape", IsHintShape(s.HintShape) ? s.HintShape : "default", RegistryValueKind.String);
                 k.SetValue("PawSound", s.PawSound ? 1 : 0, RegistryValueKind.DWord);
