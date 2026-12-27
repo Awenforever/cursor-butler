@@ -313,6 +313,7 @@ namespace JadeCursor
             {
                 try
                 {
+                    if (previewActive) return true;
                     if (!Enabled) return false;
                     string id = ActiveId;
                     // Works across processes: prefer the helper's fresh status file; fall back to local process handle.
@@ -334,6 +335,32 @@ namespace JadeCursor
                 }
                 catch { return false; }
             }
+        }
+
+        static bool previewActive;
+        public static bool PreviewActive { get { return previewActive; } }
+        // While the preview dialog is open the active companion is parked and the preview engine owns the cursor.
+        public static void BeginPreview()
+        {
+            if (previewActive) return;
+            previewActive = true;
+            try
+            {
+                if (IsRunning) StopHelper(false);
+                Program.ApplyDesiredForce();
+            }
+            catch { }
+        }
+        public static void EndPreview()
+        {
+            if (!previewActive) return;
+            previewActive = false;
+            try
+            {
+                Program.ApplyDesiredForce();
+                if (Enabled && !IsRunning) StartActive();
+            }
+            catch { }
         }
 
         public static void Boot()
@@ -384,7 +411,7 @@ namespace JadeCursor
                     p.Exited += delegate { OnHelperExited(p); };
                 }
                 catch { }
-                Log("helper started id=" + id + " pid=" + p.Id);
+                Log("helper started id=" + id + " pid=" + p.Id + " args=" + args);
                 return true;
             }
             catch (Exception ex) { Log("start err " + ex.Message); return false; }
@@ -393,16 +420,19 @@ namespace JadeCursor
         public static void StopHelper(bool restoreCursors)
         {
             var p = proc;
+            string wasId = runningId;
             proc = null;
             runningId = null;
             if (p == null) return;
             stopping = true;
             try
             {
-                if (!p.WaitForExit(2200))
+                // paw does not watch the registry Active key: stop it quickly; helper exits on its own (~0.5s poll)
+                int waitMs = IsPawId(wasId) ? 120 : 900;
+                if (!p.WaitForExit(waitMs))
                 {
                     try { p.Kill(); } catch { }
-                    try { p.WaitForExit(800); } catch { }
+                    try { p.WaitForExit(600); } catch { }
                 }
             }
             catch { }
@@ -425,7 +455,8 @@ namespace JadeCursor
             {
                 try
                 {
-                    Log("helper exited unexpectedly");
+                    int ec = -1; try { ec = p.ExitCode; } catch { }
+                    Log("helper exited unexpectedly pid=" + p.Id + " exit=" + ec);
                     if (Enabled)
                     {
                         try { Program.ApplyDesired(); } catch { }
@@ -543,21 +574,28 @@ namespace JadeCursor
         }
     }
 
-    // Companion list control for the MainForm companion tab (rows with badge/summary + explicit [应用] button;
-    // the bottom-left "启用光标替身" toggle stays as the global on/off master switch).
+    // Companion list for the MainForm companion tab: rows with logo/badge/summary and explicit
+    // [应用] / [更新] / [移除] actions; clicking the row opens the interactive preview.
     public class CompanionList : Control
     {
         public class Item
         {
             public CompanionEntry Entry;
             public bool Active;
+            public bool Removable;
+            public string UpdateTo;
         }
         List<Item> items = new List<Item>();
-        int hover = -1, hoverBtn = 0; // hoverBtn 1 = apply button
+        int hover = -1, hoverBtn = 0; // hoverBtn: 0 none, 1 apply, 2 remove, 3 update
         int scroll;
         public event Action<int> ApplyRequested;
         public event Action<int> PreviewRequested;
-        const float RowH = 96f, Gap = 10f, RightGutter = 14f;
+        public event Action<int> RemoveRequested;
+        public event Action<int> UpdateRequested;
+        const float RowH = 92f, Gap = 10f, RightGutter = 12f;
+        static readonly Color ChipGreen = Color.FromArgb(232, 21, 128, 61);
+        static readonly Color ChipBlue = Color.FromArgb(232, 2, 132, 199);
+        static readonly Color ChipSlate = Color.FromArgb(225, 71, 85, 105);
 
         public CompanionList()
         {
@@ -569,9 +607,10 @@ namespace JadeCursor
         public List<Item> ItemsSnapshot() { return new List<Item>(items); }
         public void SetItems(List<Item> list)
         {
+            int oldCount = items.Count;
             items = list ?? new List<Item>();
             hover = -1; hoverBtn = 0;
-            scroll = 0;
+            if (items.Count != oldCount) scroll = 0;
             Invalidate();
         }
         float ContentH { get { return items.Count <= 0 ? 0f : items.Count * RowH + (items.Count - 1) * Gap; } }
@@ -580,25 +619,48 @@ namespace JadeCursor
         RectangleF LogoRect(int i)
         {
             var r = RowRect(i);
-            float d = Ui.P(64);
-            return new RectangleF(r.X + Ui.P(18), r.Y + (r.Height - d) / 2f, d, d);
+            float d = Ui.P(60);
+            return new RectangleF(r.X + Ui.P(16), r.Y + (r.Height - d) / 2f, d, d);
         }
-        RectangleF ApplyRect(int i)
+        struct Btn { public int Kind; public string Label; public RectangleF R; }
+        List<Btn> Buttons(int i)
         {
+            var res = new List<Btn>();
+            if (i < 0 || i >= items.Count) return res;
+            var it = items[i];
             var r = RowRect(i);
-            float w = Ui.P(88), h = Ui.P(38);
-            return new RectangleF(r.Right - w - Ui.P(18), r.Y + (r.Height - h) / 2f, w, h);
+            float w = 72f, h = 34f, gap = 8f;
+            float y = r.Y / Ui.S + (RowH - h) / 2f;
+            float x = (r.X + r.Width) / Ui.S - 14f - w;
+            string mainLabel = it.Active ? "使用中" : "应用";
+            res.Add(new Btn { Kind = 1, Label = mainLabel, R = Ui.R(x, y, w, h) });
+            x -= gap + w;
+            if (it.Removable)
+            {
+                if (!string.IsNullOrEmpty(it.UpdateTo))
+                {
+                    res.Add(new Btn { Kind = 3, Label = "更新", R = Ui.R(x, y, w, h) });
+                    x -= gap + w;
+                }
+                res.Add(new Btn { Kind = 2, Label = "移除", R = Ui.R(x, y, 62f, h) });
+            }
+            return res;
         }
         int RowAt(int x, int y)
         {
             for (int i = 0; i < items.Count; i++) if (RowRect(i).Contains(x, y)) return i;
             return -1;
         }
+        int ButtonAt(int i, int x, int y)
+        {
+            if (i < 0) return 0;
+            foreach (var b in Buttons(i)) if (b.R.Contains(x, y)) return b.Kind;
+            return 0;
+        }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            int nh = RowAt(e.X, e.Y), nk = 0;
-            if (nh >= 0 && !items[nh].Active && ApplyRect(nh).Contains(e.Location)) nk = 1;
+            int nh = RowAt(e.X, e.Y), nk = ButtonAt(nh, e.X, e.Y);
             if (nh != hover || nk != hoverBtn) { hover = nh; hoverBtn = nk; Invalidate(); }
         }
         protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverBtn = 0; Invalidate(); base.OnMouseLeave(e); }
@@ -616,14 +678,11 @@ namespace JadeCursor
             if (e.Button != MouseButtons.Left) return;
             int i = RowAt(e.X, e.Y);
             if (i < 0) return;
-            if (!items[i].Active && ApplyRect(i).Contains(e.Location))
-            {
-                if (ApplyRequested != null) ApplyRequested(i);
-            }
-            else
-            {
-                if (PreviewRequested != null) PreviewRequested(i);
-            }
+            int kind = ButtonAt(i, e.X, e.Y);
+            if (kind == 1 && !items[i].Active) { if (ApplyRequested != null) ApplyRequested(i); return; }
+            if (kind == 2) { if (RemoveRequested != null) RemoveRequested(i); return; }
+            if (kind == 3) { if (UpdateRequested != null) UpdateRequested(i); return; }
+            if (PreviewRequested != null) PreviewRequested(i);
         }
         protected override void OnPaintBackground(PaintEventArgs e) { Ui.PaintBackdropFor(this, e.Graphics); }
         protected override void OnPaint(PaintEventArgs e)
@@ -632,7 +691,6 @@ namespace JadeCursor
             Ui.SetupGfx(g);
             float max = Math.Max(0f, ContentH - ViewH);
             if (scroll > max) scroll = (int)max;
-            float rowW = (Width - Ui.P(RightGutter)) / Ui.S;
             for (int i = 0; i < items.Count; i++)
             {
                 var it = items[i];
@@ -641,32 +699,53 @@ namespace JadeCursor
                 bool hov = (hover == i);
                 Ui.Glass(g, r, Ui.P(16), 16, hov || it.Active, false);
                 if (it.Active) Ui.StrokeRound(g, r, Color.FromArgb(130, 52, 211, 153), Ui.P(16), Math.Max(1f, 1.2f * Ui.S));
-                float rx = r.X / Ui.S, ry = r.Y / Ui.S;
+                float rx = r.X / Ui.S, ry = r.Y / Ui.S, rw = r.Width / Ui.S;
                 CompanionLogos.Draw(g, it.Entry, LogoRect(i), Ui.P(14));
-                float tx = rx + 98;
-                Ui.Text(g, it.Entry.Name, Ui.F(12.5f, true), Color.White, Ui.R(tx, ry + 13, rowW - 98 - 130, 26), StringAlignment.Near, StringAlignment.Center, false);
-                float chipX = tx + Ui.Measure(g, it.Entry.Name, Ui.F(12.5f, true)).Width / Ui.S + 10;
-                Font cf = Ui.F(9f, false);
-                if (string.Equals(it.Entry.Engine, "paw-3d", StringComparison.OrdinalIgnoreCase))
-                    Ui.Chip(g, "3D", cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
-                else if (it.Entry.Builtin)
-                    Ui.Chip(g, "内置", cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(60, 52, 211, 153), Color.FromArgb(167, 243, 208));
-                else
-                    Ui.Chip(g, "v" + it.Entry.Version, cf, Ui.P(chipX), Ui.P(ry + 16), Color.FromArgb(56, 56, 189, 248), Color.FromArgb(186, 230, 253));
-                Ui.Text(g, it.Entry.Summary ?? "", Ui.F(9.5f, false), Ui.TextMid, Ui.R(tx, ry + 46, rowW - 98 - 130, 24), StringAlignment.Near, StringAlignment.Center, false);
-                var br = ApplyRect(i);
-                float rad = Math.Min(Ui.P(12), br.Height / 2f);
-                if (it.Active)
+                var btns = Buttons(i);
+                float btnLeft = rx + rw - 12f;
+                foreach (var b in btns) { float bx = b.R.X / Ui.S - 10f; if (bx < btnLeft) btnLeft = bx; }
+                float tx = rx + 86, textW = Math.Max(60f, btnLeft - tx);
+                Font nf = Ui.F(12.5f, true);
+                Ui.Text(g, it.Entry.Name, nf, Color.White, Ui.R(tx, ry + 11, textW, 24), StringAlignment.Near, StringAlignment.Center, false);
+                float chipX = tx + g.MeasureString(it.Entry.Name, nf).Width / Ui.S + 10;
+                Font cf = Ui.F(9f, true);
+                string chip; Color chipBg;
+                if (string.Equals(it.Entry.Engine, "paw-3d", StringComparison.OrdinalIgnoreCase)) { chip = "3D"; chipBg = ChipBlue; }
+                else if (it.Entry.Builtin) { chip = "内置"; chipBg = ChipGreen; }
+                else { chip = "v" + it.Entry.Version; chipBg = ChipSlate; }
+                if (chipX + Ui.ChipW(g, chip, cf) < tx + textW + 10)
+                    Ui.Chip(g, chip, cf, Ui.P(chipX), Ui.P(ry + 14), chipBg, Color.White);
+                Ui.Text(g, it.Entry.Summary ?? "", Ui.F(9.5f, false), Color.FromArgb(214, 226, 232, 240), Ui.R(tx, ry + 42, textW, 22), StringAlignment.Near, StringAlignment.Center, false);
+                foreach (var b in btns)
                 {
-                    Ui.FillRound(g, br, Color.FromArgb(48, 52, 211, 153), rad);
-                    Ui.StrokeRound(g, br, Color.FromArgb(135, 52, 211, 153), rad, Math.Max(1f, Ui.S));
-                    Ui.Text(g, "使用中", Ui.F(10f, true), Color.FromArgb(167, 243, 208), br, StringAlignment.Center);
-                }
-                else
-                {
-                    bool bh = (hoverBtn == 1 && hover == i);
-                    Ui.FillRound(g, br, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), rad);
-                    Ui.Text(g, "应用", Ui.F(10.5f, true), Ui.AccentText, br, StringAlignment.Center);
+                    bool bh = (hover == i && hoverBtn == b.Kind);
+                    float rad = Math.Min(Ui.P(11), b.R.Height / 2f);
+                    if (b.Kind == 1)
+                    {
+                        if (it.Active)
+                        {
+                            Ui.FillRound(g, b.R, Color.FromArgb(48, 52, 211, 153), rad);
+                            Ui.StrokeRound(g, b.R, Color.FromArgb(135, 52, 211, 153), rad, Math.Max(1f, Ui.S));
+                            Ui.Text(g, b.Label, Ui.F(10f, true), Color.FromArgb(167, 243, 208), b.R, StringAlignment.Center);
+                        }
+                        else
+                        {
+                            Ui.FillRound(g, b.R, bh ? Color.FromArgb(110, 231, 183) : Color.FromArgb(52, 211, 153), rad);
+                            Ui.Text(g, b.Label, Ui.F(10f, true), Ui.AccentText, b.R, StringAlignment.Center);
+                        }
+                    }
+                    else if (b.Kind == 3)
+                    {
+                        if (bh) Ui.FillRound(g, b.R, Color.FromArgb(60, 245, 158, 11), rad);
+                        else Ui.StrokeRound(g, b.R, Color.FromArgb(150, 245, 158, 11), rad, Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(10f, true), bh ? Color.White : Color.FromArgb(253, 230, 138), b.R, StringAlignment.Center);
+                    }
+                    else
+                    {
+                        if (bh) Ui.FillRound(g, b.R, Color.FromArgb(190, 220, 38, 38), rad);
+                        else Ui.StrokeRound(g, b.R, Color.FromArgb(80, 255, 255, 255), rad, Math.Max(1f, Ui.S));
+                        Ui.Text(g, b.Label, Ui.F(10f, true), bh ? Color.White : Color.FromArgb(238, 226, 232, 240), b.R, StringAlignment.Center);
+                    }
                 }
             }
             if (max > 0.5f)
@@ -678,3 +757,4 @@ namespace JadeCursor
         }
     }
 }
+

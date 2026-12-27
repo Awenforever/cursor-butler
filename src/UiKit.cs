@@ -47,7 +47,7 @@ namespace JadeUi
             Font f;
             if (!fonts.TryGetValue(key, out f))
             {
-                f = new Font("Microsoft YaHei UI", pt, st, GraphicsUnit.Point);
+                f = new Font("Microsoft YaHei", pt, st, GraphicsUnit.Point);
                 fonts[key] = f;
             }
             return f;
@@ -151,6 +151,8 @@ namespace JadeUi
             FillRound(g, r, bg, h / 2f);
             Text(g, s, f, fg, r, StringAlignment.Center);
         }
+        // chip width in design units (keeps sibling chips from crowding)
+        public static float ChipW(Graphics g, string s, Font f) { return (g.MeasureString(s, f).Width + 14 * S) / S; }
 
         // Paint the owning GlassForm's backdrop translated into a child control's coordinates
         // (used as opaque OnPaintBackground so controls never rely on fragile pseudo-transparency).
@@ -520,8 +522,7 @@ namespace JadeUi
         }
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            base.OnMouseWheel(e);
-            Index = index + (e.Delta > 0 ? -1 : 1);
+            // wheel intentionally ignored: size slider is drag-only
         }
         protected override bool IsInputKey(Keys keyData)
         {
@@ -792,7 +793,10 @@ namespace JadeUi
             if (dragging) Value = ValueAt(e.X);
         }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Invalidate(); }
-        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Value = value + (e.Delta > 0 ? step : -step); }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            // wheel intentionally ignored: scale slider is drag-only
+        }
         protected override bool IsInputKey(Keys keyData) { if (keyData == Keys.Left || keyData == Keys.Right) return true; return base.IsInputKey(keyData); }
         protected override void OnKeyDown(KeyEventArgs e)
         {

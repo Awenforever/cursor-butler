@@ -91,7 +91,8 @@ namespace JadeCursor
         }
     }
 
-    // Interactive companion preview window: hosts a temporary helper overlay in follow mode over a stage area.
+    // Interactive companion preview window: parks the active companion + mouse theme, then hosts a
+    // temporary helper / PawCursor overlay in follow mode over a stage area (only hint + preview visible).
     public class CompanionPreviewForm : GlassForm
     {
         readonly int DW = 640, DH = 544;
@@ -102,10 +103,19 @@ namespace JadeCursor
         public static void Show(IWin32Window owner, CompanionEntry e)
         {
             if (e == null) return;
-            using (var f = new CompanionPreviewForm(e))
+            Companion.BeginPreview();
+            try
             {
-                f.StartPosition = FormStartPosition.CenterParent;
-                f.ShowDialog(owner);
+                using (var f = new CompanionPreviewForm(e))
+                {
+                    f.StartPosition = FormStartPosition.CenterParent;
+                    f.ShowDialog(owner);
+                }
+            }
+            finally
+            {
+                Companion.EndPreview();
+                try { Program.NotifyCompanionChanged(); } catch { }
             }
         }
 
@@ -133,27 +143,47 @@ namespace JadeCursor
                 Close();
             };
             Controls.Add(btnApply);
+            KeyPreview = true;
         }
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            if (!Companion.IsPawId(entry.Id)) StartPreview();
+            StartPreview();
         }
 
         void StartPreview()
         {
             try
             {
-                if (!Companion.HelperAvailable) return;
                 Point o = PointToScreen(new Point(Ui.Pi(24), Ui.Pi(80)));
                 int w = Ui.Pi(DW - 48), h = Ui.Pi(352);
-                string log = Path.Combine(Program.AppDir, "companion-preview.log");
-                string args = "--reg-id " + entry.Id + " --preview " + o.X + " " + o.Y + " " + w + " " + h
-                    + " --preview-hwnd " + Handle.ToInt64()
-                    + " --mode follow --hint on --owner-pid " + Process.GetCurrentProcess().Id
-                    + " --log \"" + log + "\"";
-                var psi = new ProcessStartInfo { FileName = Companion.HelperExe, Arguments = args, WorkingDirectory = Program.AppDir, UseShellExecute = false, CreateNoWindow = true };
+                int ownerPid = Process.GetCurrentProcess().Id;
+                var psi = new ProcessStartInfo { WorkingDirectory = Program.AppDir, UseShellExecute = false, CreateNoWindow = true };
+                if (Companion.IsPawId(entry.Id))
+                {
+                    if (!Companion.PawAvailable) return;
+                    var ps = Program.UiCompanionSettings(entry.Id);
+                    string log = Path.Combine(Program.AppDir, "companion-preview-paw.log");
+                    psi.FileName = Companion.PawExe;
+                    psi.Arguments = "--companion --coat " + Companion.PawIndex(entry.Id)
+                        + " --scale " + ps.Scale + " --sound " + (ps.PawSound ? "1" : "0") + " --yarn " + (ps.PawYarn ? "1" : "0")
+                        + " --preview " + o.X + " " + o.Y + " " + w + " " + h
+                        + " --preview-hwnd " + Handle.ToInt64()
+                        + " --reg-id " + entry.Id
+                        + " --owner-pid " + ownerPid
+                        + " --log \"" + log + "\"";
+                }
+                else
+                {
+                    if (!Companion.HelperAvailable) return;
+                    string log = Path.Combine(Program.AppDir, "companion-preview.log");
+                    psi.FileName = Companion.HelperExe;
+                    psi.Arguments = "--reg-id " + entry.Id + " --preview " + o.X + " " + o.Y + " " + w + " " + h
+                        + " --preview-hwnd " + Handle.ToInt64()
+                        + " --mode follow --hint on --owner-pid " + ownerPid
+                        + " --log \"" + log + "\"";
+                }
                 helper = Process.Start(psi);
             }
             catch { }
@@ -166,7 +196,7 @@ namespace JadeCursor
                 if (helper != null && !helper.HasExited)
                 {
                     helper.Kill();
-                    try { helper.WaitForExit(600); } catch { }
+                    try { helper.WaitForExit(700); } catch { }
                 }
             }
             catch { }
@@ -182,12 +212,11 @@ namespace JadeCursor
             Ui.Text(g, "预览 · " + (entry.Name ?? ""), Ui.F(14.5f, true), Color.White, Ui.R(86, 11, 380, 30), StringAlignment.Near, StringAlignment.Center, false);
             string chip = entry.Builtin ? "内置" : ("v" + (entry.Version ?? ""));
             float nameW = g.MeasureString("预览 · " + (entry.Name ?? ""), Ui.F(14.5f, true)).Width / Ui.S;
-            Ui.Chip(g, chip, Ui.F(9f, false), Ui.P(86 + nameW + 10), Ui.P(17), entry.Builtin ? Color.FromArgb(56, 52, 211, 153) : Color.FromArgb(56, 56, 189, 248), entry.Builtin ? Color.FromArgb(167, 243, 208) : Color.FromArgb(186, 230, 253));
+            Ui.Chip(g, chip, Ui.F(9f, true), Ui.P(86 + nameW + 12), Ui.P(17), entry.Builtin ? Color.FromArgb(232, 21, 128, 61) : Color.FromArgb(232, 71, 85, 105), Color.White);
             Ui.Text(g, entry.Summary ?? "", Ui.F(9.5f, false), Ui.TextMid, Ui.R(86, 43, DW - 86 - 24, 20), StringAlignment.Near, StringAlignment.Center, false);
             var sr = Ui.R(24, 80, DW - 48, 352);
             Ui.Glass(g, sr, Ui.P(18), 16, false, false);
             Ui.StrokeRound(g, sr, Color.FromArgb(38, 255, 255, 255), Ui.P(18), Math.Max(1f, Ui.S));
-            // subtle stage atmosphere dots (behind the live companion overlay)
             var dots = new float[,] { { 0.12f, 0.2f, 1.6f }, { 0.24f, 0.72f, 1.2f }, { 0.42f, 0.16f, 1.0f }, { 0.66f, 0.82f, 1.5f }, { 0.82f, 0.26f, 1.2f }, { 0.9f, 0.68f, 1.0f }, { 0.55f, 0.55f, 0.9f } };
             using (var b = new SolidBrush(Color.FromArgb(60, 190, 220, 255)))
                 for (int i = 0; i < dots.GetLength(0); i++)
@@ -195,14 +224,12 @@ namespace JadeCursor
                     float x = sr.X + dots[i, 0] * sr.Width, y = sr.Y + dots[i, 1] * sr.Height, rr = Ui.P(dots[i, 2]);
                     g.FillEllipse(b, x - rr, y - rr, rr * 2, rr * 2);
                 }
-            if (Companion.IsPawId(entry.Id))
-            {
-                CompanionLogos.Draw(g, entry, new RectangleF(Ui.P(DW / 2 - 90), Ui.P(158), Ui.P(180), Ui.P(180)), Ui.P(26));
-                Ui.Text(g, "PawCursor 3D 实时渲染 · 应用后在桌面与它互动", Ui.F(10.5f, true), Ui.TextHi, Ui.R(24, 382, DW - 48, 26), StringAlignment.Center, StringAlignment.Center, false);
-                Ui.Text(g, "12 种 3D 毛绒花色 · 抚摸 / 拍击 / 翻滚 / 飞扑 / 猫叫音效（MIT）", Ui.F(9.5f, false), Ui.TextMid, Ui.R(24, 406, DW - 48, 22), StringAlignment.Center, StringAlignment.Center, false);
-            }
-            else
-                Ui.Text(g, "移动鼠标 / 点击 / 滚轮 与它互动", Ui.F(9.5f, false), Ui.TextLo, Ui.R(28, 448, DW - 56, 22), StringAlignment.Near, StringAlignment.Center, false);
+            Ui.Text(g, "移动鼠标 / 点击 / 拖拽 / 滚轮 与它互动", Ui.F(9.5f, false), Ui.TextLo, Ui.R(28, 448, DW - 56, 22), StringAlignment.Near, StringAlignment.Center, false);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape) Close();
         }
     }
 }

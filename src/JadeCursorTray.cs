@@ -96,6 +96,7 @@ namespace JadeCursor
         public const int WM_APP_COMPANION_OFF = 0x8000 + 11;
         public const int WM_APP_COMPANION_CHG = 0x8000 + 12;
         public const int WM_APP_COMPANION_SWITCH = 0x8000 + 13;
+        public const int WM_APP_EXIT = 0x8000 + 14;
         const int WTS_CONSOLE_CONNECT = 0x1;
         const int WTS_REMOTE_CONNECT = 0x3;
         const int WTS_SESSION_LOGON = 0x5;
@@ -167,6 +168,9 @@ namespace JadeCursor
                     Program.UpdateTooltipPublic();
                     TrayUi.NotifyChanged();
                     break;
+                case WM_APP_EXIT:
+                    Program.UiExit();
+                    break;
             }
             base.WndProc(ref m);
         }
@@ -206,6 +210,11 @@ namespace JadeCursor
         [STAThread]
         static void Main(string[] args)
         {
+            if (args.Any(delegate(string a) { return a == "--replace"; }))
+            {
+                IntPtr oldWnd = FindMsgWindow();
+                if (oldWnd != IntPtr.Zero) { Native.PostMessage(oldWnd, MsgWindow.WM_APP_EXIT, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(500); }
+            }
             int cliPx;
             if (TryGetSetArg(args, out cliPx)) { CliSet(cliPx); return; }
             string argTheme = GetArgValue(args, "--theme");
@@ -349,10 +358,18 @@ namespace JadeCursor
                 if (hw != IntPtr.Zero) { Native.PostMessage(hw, MsgWindow.WM_APP_STORE, IntPtr.Zero, IntPtr.Zero); return; }
             }
 
-            bool isNew;
-            using (var mtx = new Mutex(true, "Local\\JadeCursorTray", out isNew))
+            bool isNew = false;
+            Mutex mtx = null;
+            for (int attempt = 0; attempt < 25; attempt++)
             {
-                if (!isNew) return;
+                mtx = new Mutex(true, "Local\\JadeCursorTray", out isNew);
+                if (isNew) break;
+                mtx.Dispose(); mtx = null;
+                Thread.Sleep(160);
+            }
+            using (mtx)
+            {
+                if (!isNew || mtx == null) return;
                 Ui.InitDpi();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
@@ -891,7 +908,7 @@ namespace JadeCursor
                 }
             }
         }
-        public static bool ApplySize(int px)
+        public static bool ApplySize(int px, bool force = false)
         {
             if (Array.IndexOf(Sizes, px) < 0) return false;
             try
@@ -904,7 +921,7 @@ namespace JadeCursor
                 {
                     ak.SetValue("CursorSize", ExpectAccSize(px), RegistryValueKind.DWord);
                 }
-                if (!Companion.HoldsCursor)
+                if (force || !Companion.HoldsCursor)
                 {
                     Native.SystemParametersInfo(Native.SPI_SETCURSORSIZE, 0, (IntPtr)px, 3);
                     Native.SystemParametersInfo(Native.SPI_SETCURSORS, 0, IntPtr.Zero, 0);
@@ -934,6 +951,23 @@ namespace JadeCursor
                 WriteSchemeRegistry(sp, src, GetCfgStr("SchemeName"));
             }
             return ApplySize(want);
+        }
+        // Force a live cursor refresh even while a companion / preview claims to hold the cursors.
+        public static void ApplyDesiredForce()
+        {
+            try
+            {
+                int want = GetCfgInt("DesiredSize", 0);
+                if (want <= 0) want = ReadBaseSize();
+                string[] sp = CfgSchemePaths();
+                if (sp != null)
+                {
+                    int src = GetCfgInt("SchemeSource", 1);
+                    WriteSchemeRegistry(sp, src, GetCfgStr("SchemeName"));
+                }
+                ApplySize(want, true);
+            }
+            catch { }
         }
         static bool StateOk()
         {
@@ -1287,6 +1321,135 @@ namespace JadeCursor
         public static void UiCompanionSetEnabled(bool on) { Companion.SetEnabled(on); TrayUi.NotifyChanged(); }
         public static void UiCompanionSaveSettings(string id, CompanionSettings s) { Companion.SaveSettings(id, s); TrayUi.NotifyChanged(); }
         public static bool UiCompanionRemove(string id) { bool ok = Companion.Remove(id); TrayUi.NotifyChanged(); return ok; }
+        // ---------- v5.2.0: gear settings dialog (startup modes) ----------
+        const string SvcTaskName = "JadeCursorLogon";
+        const string AdminTaskName = "JadeCursorAdmin";
+        public static bool IsElevated()
+        {
+            try
+            {
+                using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
+                    return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+        static bool TaskExists(string name)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo { FileName = "schtasks.exe", Arguments = "/Query /TN \"" + name + "\"", UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    p.WaitForExit(8000);
+                    return p.HasExited && p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+        static int RunTaskCmd(string name, bool create, bool highest, bool elevate)
+        {
+            string args;
+            if (create)
+                args = "/Create /TN \"" + name + "\" /TR \"\\\"" + Application.ExecutablePath + "\\\" --tray --apply\" /SC ONLOGON /F" + (highest ? " /RL HIGHEST" : "");
+            else
+                args = "/Delete /TN \"" + name + "\" /F";
+            try
+            {
+                var psi = new ProcessStartInfo { FileName = "schtasks.exe", Arguments = args, UseShellExecute = elevate, CreateNoWindow = !elevate };
+                if (elevate) { psi.Verb = "runas"; psi.WindowStyle = ProcessWindowStyle.Hidden; }
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return -1;
+                    if (!p.WaitForExit(20000)) { try { p.Kill(); } catch { } return -1; }
+                    return p.ExitCode;
+                }
+            }
+            catch { return -1; }
+        }
+        public static bool UiServiceModeActive() { return TaskExists(SvcTaskName); }
+        public static bool UiSetServiceMode(bool on)
+        {
+            RunTaskCmd(SvcTaskName, on, false, false);
+            bool now = TaskExists(SvcTaskName);
+            if (on != now && !IsElevated())
+            {
+                // creating a logon task for an admin account needs elevation on a standard desktop token
+                RunTaskCmd(SvcTaskName, on, false, true);
+                now = TaskExists(SvcTaskName);
+            }
+            return on ? now : !now;
+        }
+        public static bool UiAdminModeActive() { return TaskExists(AdminTaskName); }
+        public static bool UiSetAdminStart(bool on)
+        {
+            bool elev = IsElevated();
+            RunTaskCmd(AdminTaskName, on, on, !elev);
+            return on ? TaskExists(AdminTaskName) : !TaskExists(AdminTaskName);
+        }
+        public static bool UiRestartAdmin()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo { FileName = Application.ExecutablePath, Arguments = "--tray --apply --window --replace", UseShellExecute = true, Verb = "runas" };
+                var p = Process.Start(psi);
+                return p != null;
+            }
+            catch { return false; }
+        }
+        public static void UiCheckUpdates() { try { Net.CheckForUpdates(true); } catch { } }
+        // ---------- v5.2.0: companion store cache / update from main list ----------
+        static List<Net.StoreCompanion> compStore;
+        static DateTime compStoreAt = DateTime.MinValue;
+        static bool compStoreFetching;
+        public static void UiEnsureCompanionStore()
+        {
+            if (compStoreFetching) return;
+            if (compStore != null && (DateTime.UtcNow - compStoreAt).TotalSeconds < 180) return;
+            compStoreFetching = true;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    var got = Net.FetchCompanionStore();
+                    if (got != null && got.Count > 0)
+                    {
+                        compStore = got;
+                        compStoreAt = DateTime.UtcNow;
+                        Net.Post(delegate { try { TrayUi.NotifyChanged(); } catch { } });
+                    }
+                }
+                catch { }
+                finally { compStoreFetching = false; }
+            });
+        }
+        public static string UiCompanionNewerVersion(string id, string installed)
+        {
+            var list = compStore;
+            if (list == null) return null;
+            foreach (var c in list)
+                if (string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase))
+                    return Net.CompareVersion(c.Version, installed ?? "") > 0 ? c.Version : null;
+            return null;
+        }
+        public static void UiCompanionInstallOrUpdate(string id, Action<bool, string> done)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = false; string msg = "";
+                try
+                {
+                    var list = Net.FetchCompanionStore();
+                    Net.StoreCompanion hit = null;
+                    if (list != null) foreach (var c in list) if (string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase)) { hit = c; break; }
+                    if (hit == null) msg = "未在替身库找到该替身：" + id;
+                    else ok = Net.InstallCompanion(hit, out msg);
+                    if (ok && list != null) { compStore = list; compStoreAt = DateTime.UtcNow; try { Companion.RestartIfActive(id); } catch { } }
+                }
+                catch (Exception ex) { msg = ex.Message; }
+                Net.Post(delegate { try { NotifyCompanionChanged(); } catch { } if (done != null) done(ok, msg); });
+            });
+        }
         public static void OnCompanionOnMsg() { Companion.SetEnabled(true); TrayUi.NotifyChanged(); }
         public static void OnCompanionOffMsg() { Companion.SetEnabled(false); TrayUi.NotifyChanged(); }
         public static void UiExit()

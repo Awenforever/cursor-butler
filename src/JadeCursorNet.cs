@@ -21,7 +21,7 @@ namespace JadeCursor
     //   themes    : https://github.com/Awenforever/cursor-themes  (themes.json on main)
     public static class Net
     {
-        public const string SoftwareVersion = "5.1.0";
+        public const string SoftwareVersion = "5.2.0";
         // github.com (incl. Release asset downloads) is reachable in CN networks; raw.githubusercontent.com often is not.
         public const string UpdateUrl = "https://github.com/Awenforever/cursor-butler/releases/latest/download/latest.json";
         public const string UpdateUrlFallback = "https://raw.githubusercontent.com/Awenforever/cursor-butler/main/latest.json";
@@ -490,6 +490,8 @@ namespace JadeCursor
         int hover = -1;
         int hoverBtnAction = -1, hoverBtnRow = -1;
         int hoverClose = -1;
+        int scroll = 0;
+        const float ListTop = 112f, RowStep = 84f, RowHh = 74f;
         float xClose, yClose;
 
         public static void ShowStore() { ShowStore(0); }
@@ -533,7 +535,7 @@ namespace JadeCursor
         {
             if (busy) return;
             int m = mode;
-            loading = true; hover = -1; hoverBtnAction = -1; hoverBtnRow = -1;
+            loading = true; hover = -1; hoverBtnAction = -1; hoverBtnRow = -1; scroll = 0;
             status = m == 0 ? "正在连接主题库…" : "正在连接替身库…";
             if (m == 0) items = new List<Net.StoreTheme>(); else compItems = new List<Net.StoreCompanion>();
             Invalidate();
@@ -655,7 +657,26 @@ namespace JadeCursor
             GlassDialog.Info(info);
         }
 
-        RectangleF RowRect(int i) { return Ui.R(24, 112 + i * 84, DW - 48, 74); }
+        float ListBottom { get { return DH - 16f; } }
+        float ListViewH { get { return ListBottom - ListTop; } }
+        float ContentH { get { int n = mode == 0 ? items.Count : compItems.Count; return n <= 0 ? 0f : n * RowStep - 10f; } }
+        void ClampScroll()
+        {
+            float max = Math.Max(0f, ContentH - ListViewH);
+            if (scroll > max) scroll = (int)Math.Ceiling(max);
+            if (scroll < 0) scroll = 0;
+        }
+        RectangleF RowRect(int i) { return Ui.R(24, ListTop + i * RowStep - scroll, DW - 48, RowHh); }
+        bool InListArea(int x, int y) { return y >= Ui.P(ListTop) && y <= Ui.P(ListBottom); }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            int old = scroll;
+            scroll += e.Delta > 0 ? -72 : 72;
+            ClampScroll();
+            if (scroll != old) { hover = -1; hoverBtnAction = -1; hoverBtnRow = -1; Invalidate(); }
+            else { Invalidate(); }
+        }
 
         public class RowBtn { public string Label; public int Action; public int Style; public RectangleF Rect; }
 
@@ -668,7 +689,7 @@ namespace JadeCursor
             bool installed = inst != null;
             bool hasNew = installed && Net.CompareVersion(t.Version, inst) > 0;
             bool active = installed && Program.UiIsStoreThemeActive(t);
-            float right = DW - 24 - 14, y = 112 + i * 84 + 21, w = 64, h = 32, gap = 8;
+            float right = DW - 24 - 14, y = ListTop + i * RowStep - scroll + 21, w = 64, h = 32, gap = 8;
             float x = right;
             if (!installed) { x -= w; res.Add(new RowBtn { Label = "安装", Action = 0, Style = 0, Rect = Ui.R(x, y, w, h) }); }
             else
@@ -696,7 +717,7 @@ namespace JadeCursor
             bool installed = ent != null;
             bool active = installed && Program.UiCompanionEnabled() && string.Equals(Program.UiCompanionActive(), c.Id, StringComparison.OrdinalIgnoreCase);
             bool hasNew = installed && !builtin && Net.CompareVersion(c.Version, ent.Version ?? "") > 0;
-            float right = DW - 24 - 14, y = 112 + i * 84 + 21, w = 64, h = 32, gap = 8;
+            float right = DW - 24 - 14, y = ListTop + i * RowStep - scroll + 21, w = 64, h = 32, gap = 8;
             float x = right;
             if (!installed)
             {
@@ -745,10 +766,13 @@ namespace JadeCursor
                 Ui.Text(g, "暂时没有可显示的主题（可点右上角 × 关闭后重试）", Ui.F(9f, false), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
                 return;
             }
+            ClampScroll();
+            g.SetClip(Ui.R(0, ListTop, DW, ListBottom - ListTop));
             for (int i = 0; i < items.Count; i++)
             {
                 var t = items[i];
                 var r = RowRect(i);
+                if (r.Bottom < Ui.P(ListTop) || r.Top > Ui.P(ListBottom)) continue;
                 bool hov = (hover == i);
                 Ui.Glass(g, r, Ui.P(14), 16, hov, false);
                 Ui.Text(g, t.Name, Ui.F(11.5f, true), Color.White, Ui.R(r.X / Ui.S + 18, r.Y / Ui.S + 7, 340, 24), StringAlignment.Near, StringAlignment.Center, false);
@@ -781,6 +805,18 @@ namespace JadeCursor
                     }
                 }
             }
+            g.ResetClip();
+            PaintStoreScrollbar(g);
+        }
+
+        void PaintStoreScrollbar(Graphics g)
+        {
+            float max = Math.Max(0f, ContentH - ListViewH);
+            if (max <= 0.5f) return;
+            float viewTop = Ui.P(ListTop), viewH = Ui.P(ListViewH);
+            float sbH = Math.Max(Ui.P(28), viewH * (ListViewH / ContentH));
+            float sbY = viewTop + Ui.P(4) + (viewH - Ui.P(8) - sbH) * (scroll / max);
+            Ui.FillRound(g, new RectangleF(Ui.P(DW - 10), sbY, Ui.P(5), sbH), Color.FromArgb(120, 255, 255, 255), Ui.P(2.5f));
         }
 
         void PaintCompanions(Graphics g)
@@ -795,10 +831,13 @@ namespace JadeCursor
                 Ui.Text(g, "暂时没有可显示的替身", Ui.F(9f, false), Ui.TextLo, Ui.R(0, 240, DW, 30), StringAlignment.Center);
                 return;
             }
+            ClampScroll();
+            g.SetClip(Ui.R(0, ListTop, DW, ListBottom - ListTop));
             for (int i = 0; i < compItems.Count; i++)
             {
                 var c = compItems[i];
                 var r = RowRect(i);
+                if (r.Bottom < Ui.P(ListTop) || r.Top > Ui.P(ListBottom)) continue;
                 bool hov = (hover == i);
                 Ui.Glass(g, r, Ui.P(14), 16, hov, false);
                 bool isBuiltinComp = string.Equals(c.Id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
@@ -839,6 +878,8 @@ namespace JadeCursor
                     }
                 }
             }
+            g.ResetClip();
+            PaintStoreScrollbar(g);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -846,7 +887,7 @@ namespace JadeCursor
             base.OnMouseMove(e);
             int nh = -1, na = -1, nr = -1, nc = -1;
             if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) nc = 1;
-            if (mode == 0)
+            if (mode == 0 && InListArea(e.X, e.Y))
             {
                 for (int i = 0; i < items.Count; i++)
                 {
@@ -857,7 +898,7 @@ namespace JadeCursor
                     break;
                 }
             }
-            else
+            else if (mode == 1 && InListArea(e.X, e.Y))
             {
                 for (int i = 0; i < compItems.Count; i++)
                 {
@@ -878,7 +919,7 @@ namespace JadeCursor
             if (e.Button != MouseButtons.Left) return;
             if (e.X >= Ui.P(xClose) && e.X <= Ui.P(xClose + 26) && e.Y >= Ui.P(yClose) && e.Y <= Ui.P(yClose + 26)) { Hide(); return; }
             if (e.Y < Ui.P(60)) { BeginDrag(); return; }
-            if (mode == 0)
+            if (mode == 0 && InListArea(e.X, e.Y))
             {
                 for (int i = 0; i < items.Count; i++)
                 {
@@ -896,7 +937,7 @@ namespace JadeCursor
                     return;
                 }
             }
-            else
+            else if (mode == 1 && InListArea(e.X, e.Y))
             {
                 for (int i = 0; i < compItems.Count; i++)
                 {

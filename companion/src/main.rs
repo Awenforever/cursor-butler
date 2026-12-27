@@ -1706,6 +1706,20 @@ fn main() {
     let mut ball_w = 200i32; let mut ball_h2 = 200i32;
     let mut ball_shown = false; let mut ball_front = false; let mut left_is_toy = false;
 
+    // third layered window: hotspot hint (laser-dot / wand / star marker that tracks the cursor anywhere on screen)
+    let hint_side: i32 = ((96.0 * dpi_scale) as i32).max(96);
+    let hint_hwnd = unsafe {
+        let hinst = GetModuleHandleW(ptr::null());
+        let class_name = wide("JadeCursorCompanionW");
+        let title = wide("JadeCursorCompanionHint");
+        let ex = 0x00080000u32 | 0x00000020u32 | 0x00000080u32 | 0x08000000u32 | 0x00000008u32;
+        CreateWindowExW(ex, class_name.as_ptr(), title.as_ptr(), 0x80000000u32, -32000, -32000, hint_side, hint_side, ptr::null_mut(), ptr::null_mut(), hinst, ptr::null_mut())
+    };
+    let mut hint_dib = Dib::new(hint_side, hint_side).expect("hint dib");
+    let mut hint_pm: Option<tiny_skia::Pixmap> = None;
+    let mut hint_bgra: Vec<u8> = Vec::new();
+    let mut hint_shown = false;
+
     let hook = unsafe { SetWindowsHookExW(14, Some(mouse_hook), GetModuleHandleW(ptr::null()), 0) };
     log.log(&format!("hook={}", if hook.is_null() { 0 } else { 1 }));
 
@@ -1761,6 +1775,8 @@ fn main() {
     let mut hint_bg_at = Instant::now() - Duration::from_secs(5);
     let mut hint_bg_pos: (i32, i32) = (-99999, -99999);
     let mut ptr_seen = false;
+    let mut ptr_moved = false;
+    let mut ptr_x = 0i32; let mut ptr_y = 0i32;
     let mut last_preview_poll = Instant::now();
 
     while !quit {
@@ -1840,7 +1856,8 @@ fn main() {
         }
         let lock_susp = unsafe { LOCK_SUSPENDED };
         let now_susp = !preview_mode && (!desktop_ok || fullscreen || lock_susp);
-        let want_replace = !preview_mode && settings.mode == "replace";
+        // hotspot hint on (or replace mode / preview) suppresses the system cursor theme: only hint + companion show
+        let want_replace = preview_mode || settings.mode == "replace" || settings.hint != "off";
         if now_susp {
             if !suspended {
                 suspended = true;
@@ -1848,8 +1865,9 @@ fn main() {
                 unsafe {
                     ShowWindow(hwnd, 0);
                     if ball_shown && !ball_hwnd.is_null() { ShowWindow(ball_hwnd, 0); }
+                    if hint_shown && !hint_hwnd.is_null() { ShowWindow(hint_hwnd, 0); }
                 }
-                ball_shown = false; ball_front = false;
+                ball_shown = false; ball_front = false; hint_shown = false;
                 log.log(&format!("suspended (desktopOk={} fullscreen={} lock={})", desktop_ok, fullscreen, lock_susp));
             }
             if let Some(ref sp) = status_path {
@@ -1875,11 +1893,11 @@ fn main() {
         if want_replace && !held {
             let ok = hide_all(&log);
             held = ok > 0;
-            if held { log.log("mode=replace -> holdsCursor=1"); }
+            if (held) { log.log("cursor hidden (hint/replace/preview) -> holdsCursor=1"); }
         } else if !want_replace && held {
             restore_all(&log);
             held = false;
-            log.log("mode=follow -> holdsCursor=0");
+            log.log("cursor visible -> holdsCursor=0");
         }
 
         // frame pacing
@@ -1947,12 +1965,14 @@ fn main() {
         if !sim_mode {
         if preview_mode { has_cursor = false; }
         if unsafe { GetCursorPos(&mut p) } != 0 {
+            ptr_x = p.x; ptr_y = p.y;
+            ptr_seen = true;
             let (mx, my) = if preview_mode { (p.x - stage_x, p.y - stage_y) } else { (p.x, p.y) };
             let inside = !preview_mode || (mx >= 0 && mx < stage_w && my >= 0 && my < stage_h);
             if inside {
                 if preview_mode { has_cursor = true; }
-                if !ptr_seen {
-                    ptr_seen = true; cur_x = mx; cur_y = my;
+                if !ptr_moved {
+                    ptr_moved = true; cur_x = mx; cur_y = my;
                     if !preview_mode { has_cursor = true; }
                     let _ = call_fn!(scope, fn_move, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, unsafe { GetTickCount64() } as f64).into());
                 } else if mx != cur_x || my != cur_y {
@@ -2045,19 +2065,19 @@ fn main() {
             if n_ops > f_cap { n_ops = f_cap; }
             let ops: &[f32] = unsafe { std::slice::from_raw_parts(f_ptr, n_ops) };
             raster.rasterize(ops);
-            let hint_on = settings.hint != "off";
-            if hint_on && has_cursor {
-                let hx = cur_x - ox; let hy = cur_y - oy;
+            // hotspot hint overlay (own layered window so it stays visible even when the companion chases far away)
+            let hint_on = settings.hint != "off" || settings.mode == "replace" || preview_mode;
+            if hint_on && ptr_seen && !sim_mode && !hint_hwnd.is_null() {
                 let (h_out, h_fill) = match settings.hint_color.as_str() {
                     "custom" => (
                         parse_hex(&settings.hint_outline).unwrap_or([255, 59, 48]),
                         parse_hex(&settings.hint_fill).unwrap_or([255, 255, 255]),
                     ),
                     "contrast" => {
-                        let moved = (cur_x - hint_bg_pos.0).abs() > 3 || (cur_y - hint_bg_pos.1).abs() > 3;
+                        let moved = (ptr_x - hint_bg_pos.0).abs() > 3 || (ptr_y - hint_bg_pos.1).abs() > 3;
                         if moved || hint_bg_at.elapsed() >= Duration::from_millis(150) {
-                            hint_bg_at = Instant::now(); hint_bg_pos = (cur_x, cur_y);
-                            let bg = sample_bg(if preview_mode { stage_x + cur_x } else { cur_x }, if preview_mode { stage_y + cur_y } else { cur_y }).unwrap_or((0, 0, 0));
+                            hint_bg_at = Instant::now(); hint_bg_pos = (ptr_x, ptr_y);
+                            let bg = sample_bg(ptr_x, ptr_y).unwrap_or((0, 0, 0));
                             hint_out_cache = contrast_pair(bg);
                         }
                         hint_out_cache
@@ -2072,27 +2092,43 @@ fn main() {
                     "star-a" => Some(4), "star-b" => Some(5), "star-c" => Some(6), "star-d" => Some(7),
                     _ => None,
                 };
+                let hs = hint_side;
+                if hint_pm.is_none() { hint_pm = Some(tiny_skia::Pixmap::new(hs as u32, hs as u32).unwrap()); }
+                let pm = hint_pm.as_mut().unwrap();
+                pm.fill(tiny_skia::Color::TRANSPARENT);
+                let c = hs as f32 * 0.5;
                 let mut drawn = false;
                 if let Some(si) = sprite_idx {
-                    if let Some(pm) = hint_sprite(si) {
+                    if let Some(sp) = hint_sprite(si) {
                         let sz = 58.0f32 * if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
-                        let scx = hx as f32 + (0.5 - 0.30) * sz;
-                        let scy = hy as f32 + (0.5 - 0.30) * sz;
-                        blit_atlas(&mut raster.pixmap, pm, 0.0, 0.0, pm.width() as f32, pm.height() as f32, scx, scy, sz, sz, 0.95, 0.0);
+                        blit_atlas(pm, sp, 0.0, 0.0, sp.width() as f32, sp.height() as f32, c + 0.2 * sz, c + 0.2 * sz, sz, sz, 0.95, 0.0);
                         drawn = true;
                     }
                 }
                 if !drawn {
-                    if eff_shape == "wand" || eff_shape == "ring" {
-                        if eff_shape == "wand" {
-                            draw_hint_wand_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
-                        } else {
-                            draw_hint_ring_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
-                        }
-                    } else {
-                        draw_hint_ring_sk(&mut raster.pixmap, hx as f32, hy as f32, h_out, h_fill);
-                    }
+                    if eff_shape == "wand" { draw_hint_wand_sk(pm, c, c, h_out, h_fill); }
+                    else { draw_hint_ring_sk(pm, c, c, h_out, h_fill); }
                 }
+                let data = pm.data();
+                hint_bgra.clear();
+                hint_bgra.reserve((hs as usize) * (hs as usize) * 4);
+                for px in data.chunks_exact(4) {
+                    hint_bgra.push(px[2]); hint_bgra.push(px[1]); hint_bgra.push(px[0]); hint_bgra.push(px[3]);
+                }
+                unsafe {
+                    if !hint_dib.bits.is_null() && hint_bgra.len() == (hs as usize) * (hs as usize) * 4 {
+                        ptr::copy_nonoverlapping(hint_bgra.as_ptr(), hint_dib.bits, hint_bgra.len());
+                    }
+                    let dst = POINT { x: ptr_x - hs / 2, y: ptr_y - hs / 2 };
+                    let size = SIZE { cx: hs, cy: hs };
+                    let srcp = POINT { x: 0, y: 0 };
+                    let bf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
+                    UpdateLayeredWindow(hint_hwnd, ptr::null_mut(), &dst, &size, hint_dib.mem_dc, &srcp, 0, &bf, 2);
+                    if !hint_shown { ShowWindow(hint_hwnd, 8); hint_shown = true; }
+                }
+            } else if hint_shown {
+                unsafe { ShowWindow(hint_hwnd, 0); }
+                hint_shown = false;
             }
             let bgra = raster.to_bgra();
             unsafe {

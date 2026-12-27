@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
@@ -41,6 +41,7 @@ partial class DesktopCat : Form
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorState c);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point pt, int mode);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -132,9 +133,34 @@ partial class DesktopCat : Form
     static string companionStatus = "", companionLog = "", companionRegId = "";
     static DateTime companionStart = DateTime.MinValue, companionLastStatus = DateTime.MinValue, companionLastRegPoll = DateTime.MinValue;
     static long companionFrames;
+    static string companionHint = "on", companionHintColor = "default", companionHintOutline = "#FF3B30", companionHintFill = "#FFFFFF", companionHintShape = "default", companionHintStyle = "ring";
+    static bool companionPreview;
+    static int companionPreviewX, companionPreviewY, companionPreviewW = 640, companionPreviewH = 350;
+    static long companionPreviewHwnd;
+    bool hintHeld;
+    DateTime lastPreviewPoll = DateTime.MinValue;
+    readonly PawHintOverlay hintOverlay = new PawHintOverlay();
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32W pe);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W pe);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct PROCESSENTRY32W { public uint dwSize; public uint cntUsage; public uint th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID; public uint cntThreads; public uint th32ParentProcessID; public int pcPriClassBase; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile; }
+    static bool OwnerAlive(int pid)
+    {
+        IntPtr snap = CreateToolhelp32Snapshot(0x2, 0);
+        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return true;
+        try
+        {
+            var pe = new PROCESSENTRY32W(); pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+            if (Process32FirstW(snap, ref pe))
+                do { if ((int)pe.th32ProcessID == pid) return true; } while (Process32NextW(snap, ref pe));
+            return false;
+        }
+        finally { CloseHandle(snap); }
+    }
     readonly Effects effects;
     readonly HashSet<string> seen = new HashSet<string>();
     readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PawCursor", "settings.txt");
@@ -243,7 +269,7 @@ partial class DesktopCat : Form
     }
     void StartCompanionWatch()
     {
-        CompanionLog("start pid=" + Process.GetCurrentProcess().Id + " coat=" + companionCoat + " scale=" + companionScalePct);
+        CompanionLog("start pid=" + Process.GetCurrentProcess().Id + " coat=" + companionCoat + " scale=" + companionScalePct + " owner=" + companionOwnerPid);
         if (companionOwnerPid <= 0) return;
         var t = new Thread(delegate()
         {
@@ -251,6 +277,12 @@ partial class DesktopCat : Form
             {
                 IntPtr h = OpenProcess(0x00100000, false, companionOwnerPid);
                 if (h != IntPtr.Zero) { WaitForSingleObject(h, 0xFFFFFFFF); CloseHandle(h); }
+                else
+                {
+                    // token/integrity mismatch can deny OpenProcess: fall back to a snapshot poll without handle access
+                    CompanionLog("owner OpenProcess failed err=" + Marshal.GetLastWin32Error() + " -> polling");
+                    while (OwnerAlive(companionOwnerPid)) Thread.Sleep(500);
+                }
             }
             catch { }
             try
@@ -263,11 +295,52 @@ partial class DesktopCat : Form
         t.IsBackground = true;
         t.Start();
     }
+    static bool IsHex6(string s)
+    {
+        if (String.IsNullOrEmpty(s)) return false;
+        string t = s.Trim();
+        if (t.StartsWith("#")) t = t.Substring(1);
+        if (t.Length != 6) return false;
+        for (int i = 0; i < 6; i++) { char c = t[i]; if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false; }
+        return true;
+    }
+    static bool IsHintShape(string s)
+    {
+        return s == "default" || s == "ring" || s == "wand" || s == "wand-a" || s == "wand-b" || s == "wand-c" || s == "wand-d" || s == "star-a" || s == "star-b" || s == "star-c" || s == "star-d";
+    }
+    static void CompanionReadHint()
+    {
+        if (String.IsNullOrEmpty(companionRegId)) { if (companionPreview) companionHint = "on"; return; }
+        try
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companion\Settings\" + companionRegId))
+            {
+                if (k != null)
+                {
+                    object v = k.GetValue("HotspotHint");
+                    if (v != null) companionHint = v.ToString().Trim().ToLowerInvariant() == "off" ? "off" : "on";
+                    v = k.GetValue("HintColor");
+                    if (v != null) { string c = v.ToString().Trim().ToLowerInvariant(); if (c == "default" || c == "custom" || c == "contrast") companionHintColor = c; }
+                    v = k.GetValue("HintOutline");
+                    if (v != null && IsHex6(v.ToString())) companionHintOutline = v.ToString().Trim().ToUpperInvariant();
+                    v = k.GetValue("HintFill");
+                    if (v != null && IsHex6(v.ToString())) companionHintFill = v.ToString().Trim().ToUpperInvariant();
+                    v = k.GetValue("HintShape");
+                    if (v != null) { string hs = v.ToString().Trim().ToLowerInvariant(); if (IsHintShape(hs)) companionHintShape = hs; }
+                    v = k.GetValue("HintStyle");
+                    if (v != null && v.ToString().Trim().Length > 0) companionHintStyle = v.ToString().Trim().ToLowerInvariant();
+                }
+            }
+        }
+        catch { }
+        if (companionPreview) companionHint = "on";
+    }
     void CompanionPollSettings()
     {
         if (String.IsNullOrEmpty(companionRegId)) return;
         if ((DateTime.UtcNow - companionLastRegPoll).TotalMilliseconds < 400) return;
         companionLastRegPoll = DateTime.UtcNow;
+        CompanionReadHint();
         try
         {
             using (var k = Registry.CurrentUser.OpenSubKey(@"Software\JadeCursor\Companion\Settings\" + companionRegId))
@@ -309,7 +382,7 @@ partial class DesktopCat : Form
             try { ws = Process.GetCurrentProcess().WorkingSet64 / 1048576.0; } catch { }
             var sb = new StringBuilder();
             sb.Append("pid=").Append(Process.GetCurrentProcess().Id).Append('\n');
-            sb.Append("mode=follow\nscale=").Append(companionScalePct).Append("\nhint=off\nholdsCursor=0\nsuspended=0\nstate=").Append(pose.state).Append('\n');
+            sb.Append("mode=follow\nscale=").Append(companionScalePct).Append("\nhint=").Append(companionPreview ? "on" : companionHint).Append("\nholdsCursor=").Append(hintHeld ? 1 : 0).Append("\nsuspended=0\nstate=").Append(pose.state).Append('\n');
             sb.Append("frames=").Append(companionFrames).Append("\nfps=").Append(fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("uptimeMs=").Append((long)(up * 1000)).Append("\nox=").Append(pose.origin.X).Append("\noy=").Append(pose.origin.Y).Append("\nwsMB=").Append(ws.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
             string tmp = companionStatus + ".tmp";
@@ -530,12 +603,15 @@ partial class DesktopCat : Form
             Close();
         };
         LoadOptions();
+        if (companion) CompanionReadHint();
         tray.Visible = !test && !companion;
         timer.Interval = 10;
         timer.Tick += Tick;
         Shown += Start;
         FormClosed += delegate
         {
+            if (hintHeld) { PawCursors.RestoreAll(); hintHeld = false; }
+            hintOverlay.HideOverlay();
             CursorToys.Restore();
             laserOverlay.HideOverlay();
             EndRenderer();
@@ -615,6 +691,7 @@ partial class DesktopCat : Form
             tray.Dispose();
             studio.Dispose();
             laserOverlay.Dispose();
+            hintOverlay.Dispose();
             icon.Dispose();
             Release();
         }
@@ -747,6 +824,11 @@ partial class DesktopCat : Form
         try
         {
             if (companion) CompanionPollSettings();
+            if (!test && companionPreview && companionPreviewHwnd != 0 && (DateTime.UtcNow - lastPreviewPoll).TotalMilliseconds >= 300)
+            {
+                lastPreviewPoll = DateTime.UtcNow;
+                if (!IsWindow(new IntPtr(companionPreviewHwnd))) { Close(); return; }
+            }
             var cursor = new CursorState { size = Marshal.SizeOf(typeof(CursorState)) };
             bool visible = GetCursorInfo(ref cursor) && cursor.flags == 1;
             if (!test && !visible)
@@ -754,18 +836,29 @@ partial class DesktopCat : Form
                 if (Visible)
                     Hide();
                 laserOverlay.HideOverlay();
+                hintOverlay.HideOverlay();
                 ready = false;
                 effects.Stop();
                 timer.Interval = 80;
                 return;
             }
+            Point screenPos = cursor.pos;
+            bool previewInside = true;
+            if (!test && companionPreview)
+            {
+                previewInside = screenPos.X >= companionPreviewX && screenPos.Y >= companionPreviewY && screenPos.X < companionPreviewX + companionPreviewW && screenPos.Y < companionPreviewY + companionPreviewH;
+                int lx = Math.Max(0, Math.Min(companionPreviewW, screenPos.X - companionPreviewX));
+                int ly = Math.Max(0, Math.Min(companionPreviewH, screenPos.Y - companionPreviewY));
+                cursor.pos = new Point(lx, ly);
+            }
             var input = Sample(cursor);
-            var mon = MonitorFromPoint(input.pointer, 2);
+            if (companionPreview && !previewInside) { input.press = 0; input.scroll = 0; input.grab = false; input.volume = 0; }
+            var mon = MonitorFromPoint(screenPos, 2);
             input.reset |= !ready || mon != monitor;
             if (input.reset || count % 100 == 0)
             {
                 monitor = mon;
-                area = SystemInformation.VirtualScreen;
+                area = companionPreview ? new Rectangle(0, 0, companionPreviewW, companionPreviewH) : SystemInformation.VirtualScreen;
                 uint dx, dy;
                 dpi = !test && GetDpiForMonitor(mon, 0, out dx, out dy) == 0 ? dx / 96f : 1;
                 CreateSurface();
@@ -784,15 +877,36 @@ partial class DesktopCat : Form
             if (!test && input.time > raise && !studio.Visible && pose.state != "roll")
             {
                 SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
+                if (companion) hintOverlay.RaiseTop();
                 raise = input.time + 3.0;
             }
             var size = new Size(side, side);
             var src = Point.Empty;
             var blend = new Blend { opacity = (byte)(test ? 0 : 255), alpha = 1 };
-            if (!UpdateLayeredWindow(Handle, IntPtr.Zero, ref pose.origin, ref size, dc, ref src, 0, ref blend, 2))
+            Point origin = pose.origin;
+            if (!test && companionPreview)
+            {
+                origin = new Point(pose.origin.X + companionPreviewX, pose.origin.Y + companionPreviewY);
+                var winRect = new Rectangle(origin, size);
+                var stage = new Rectangle(companionPreviewX, companionPreviewY, companionPreviewW, companionPreviewH);
+                var inter = Rectangle.Intersect(winRect, stage);
+                if (inter.Width <= 0 || inter.Height <= 0) { if (Visible) Hide(); return; }
+                Region = new Region(new Rectangle(inter.X - origin.X, inter.Y - origin.Y, inter.Width, inter.Height));
+            }
+            if (!UpdateLayeredWindow(Handle, IntPtr.Zero, ref origin, ref size, dc, ref src, 0, ref blend, 2))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             if (!Visible)
                 Show();
+            if (!test && companion)
+            {
+                bool wantHint = companionPreview || companionHint != "off";
+                if (wantHint && !hintHeld) { int hn = PawCursors.HideAll(); hintHeld = true; CompanionLog("cursor hidden (hint " + hn + "/17)"); }
+                else if (!wantHint && hintHeld) { PawCursors.RestoreAll(); hintHeld = false; CompanionLog("cursor restored (hint off)"); }
+                if (wantHint)
+                    hintOverlay.Step(screenPos, input.time, dpi, companionHintColor, companionHintOutline, companionHintFill, companionHintShape, companionHintStyle, hideFromCapture);
+                else
+                    hintOverlay.HideOverlay();
+            }
             if (test)
                 VerifyFrame(pose);
             if (++count == TestFrames && test)
@@ -882,6 +996,15 @@ partial class DesktopCat : Form
             else if (a == "--log" && i + 1 < args.Length) companionLog = args[++i];
             else if (a == "--owner-pid" && i + 1 < args.Length) int.TryParse(args[++i], out companionOwnerPid);
             else if (a == "--reg-id" && i + 1 < args.Length) companionRegId = args[++i];
+            else if (a == "--preview" && i + 4 < args.Length)
+            {
+                int.TryParse(args[i + 1], out companionPreviewX); int.TryParse(args[i + 2], out companionPreviewY);
+                int.TryParse(args[i + 3], out companionPreviewW); int.TryParse(args[i + 4], out companionPreviewH);
+                if (companionPreviewW < 64) companionPreviewW = 640;
+                if (companionPreviewH < 64) companionPreviewH = 350;
+                companionPreview = true; i += 4;
+            }
+            else if (a == "--preview-hwnd" && i + 1 < args.Length) long.TryParse(args[++i], out companionPreviewHwnd);
         }
         if (companionScalePct < 50 || companionScalePct > 200) companionScalePct = 100;
         try
