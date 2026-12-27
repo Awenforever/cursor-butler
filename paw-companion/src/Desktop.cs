@@ -138,8 +138,20 @@ partial class DesktopCat : Form
     static int companionPreviewX, companionPreviewY, companionPreviewW = 640, companionPreviewH = 350;
     static long companionPreviewHwnd;
     bool hintHeld;
+    DateTime lastHideBoost = DateTime.MinValue;
     DateTime lastPreviewPoll = DateTime.MinValue;
     readonly PawHintOverlay hintOverlay = new PawHintOverlay();
+    readonly PawToyOverlay toyOverlay = new PawToyOverlay();
+    static string companionToy = "yarn";
+    static bool companionToyFromReg;
+    // persistent toy physics + idle play session (all toy coordinates are area-local pixels)
+    bool toyPlaced, toyGrabbed;
+    double toyX, toyY, toyVX, toyVY;
+    double lastInputSec = -1, playUntil = -1, playNextSwat = 0, playCooldownUntil = -1;
+    bool playActive;
+    int playSide;
+    Point lastRealPos;
+    int lastRealButtons;
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -306,7 +318,7 @@ partial class DesktopCat : Form
     }
     static bool IsHintShape(string s)
     {
-        return s == "default" || s == "ring" || s == "wand" || s == "wand-a" || s == "wand-b" || s == "wand-c" || s == "wand-d" || s == "star-a" || s == "star-b" || s == "star-c" || s == "star-d";
+        return s == "default" || s == "ring" || s == "star";
     }
     static void CompanionReadHint()
     {
@@ -329,6 +341,12 @@ partial class DesktopCat : Form
                     if (v != null) { string hs = v.ToString().Trim().ToLowerInvariant(); if (IsHintShape(hs)) companionHintShape = hs; }
                     v = k.GetValue("HintStyle");
                     if (v != null && v.ToString().Trim().Length > 0) companionHintStyle = v.ToString().Trim().ToLowerInvariant();
+                    v = k.GetValue("Prop_toy");
+                    if (v != null)
+                    {
+                        string t = v.ToString().Trim().ToLowerInvariant();
+                        if (t == "yarn" || t == "mouse" || t == "paper" || t == "none") { companionToy = t; companionToyFromReg = true; }
+                    }
                 }
             }
         }
@@ -367,6 +385,13 @@ partial class DesktopCat : Form
             }
         }
         catch { }
+    }
+    void EndToyPlay(double nowSec)
+    {
+        playActive = false; playUntil = -1;
+        playCooldownUntil = nowSec + 45.0;
+        if (lastInputSec >= 0) lastInputSec = nowSec; // let the cat settle from a clean idle
+        if (!companionPreview) CompanionLog("toy play end");
     }
     void CompanionWriteStatus(Pose pose)
     {
@@ -603,7 +628,7 @@ partial class DesktopCat : Form
             Close();
         };
         LoadOptions();
-        if (companion) CompanionReadHint();
+        if (companion) { CompanionReadHint(); if (companionToyFromReg) yarn = companionToy == "yarn"; }
         tray.Visible = !test && !companion;
         timer.Interval = 10;
         timer.Tick += Tick;
@@ -612,6 +637,7 @@ partial class DesktopCat : Form
         {
             if (hintHeld) { PawCursors.RestoreAll(); hintHeld = false; }
             hintOverlay.HideOverlay();
+            toyOverlay.HideOverlay();
             CursorToys.Restore();
             laserOverlay.HideOverlay();
             EndRenderer();
@@ -692,6 +718,7 @@ partial class DesktopCat : Form
             studio.Dispose();
             laserOverlay.Dispose();
             hintOverlay.Dispose();
+            toyOverlay.Dispose();
             icon.Dispose();
             Release();
         }
@@ -837,6 +864,7 @@ partial class DesktopCat : Form
                     Hide();
                 laserOverlay.HideOverlay();
                 hintOverlay.HideOverlay();
+                toyOverlay.HideOverlay();
                 ready = false;
                 effects.Stop();
                 timer.Interval = 80;
@@ -853,6 +881,86 @@ partial class DesktopCat : Form
             }
             var input = Sample(cursor);
             if (companionPreview && !previewInside) { input.press = 0; input.scroll = 0; input.grab = false; input.volume = 0; }
+            // ---- companion persistent toy + idle play session ----
+            bool toyOn = !test && companion && companionToy != "none";
+            double toyR = 26.0 * dpi;
+            if (toyOn)
+            {
+                Rectangle vs = SystemInformation.VirtualScreen;
+                double aw = companionPreview ? companionPreviewW : Math.Max(1, vs.Width);
+                double ah = companionPreview ? companionPreviewH : Math.Max(1, vs.Height);
+                double nowSec = input.time;
+                if (!toyPlaced)
+                {
+                    toyPlaced = true;
+                    if (companionPreview) { toyX = aw * 0.66; toyY = ah * 0.64; }
+                    else { toyX = screenPos.X - vs.Left + 120 * dpi; toyY = screenPos.Y - vs.Top + 36 * dpi; }
+                    toyX = Math.Max(toyR + 4, Math.Min(aw - toyR - 4, toyX));
+                    toyY = Math.Max(toyR + 4, Math.Min(ah - toyR - 4, toyY));
+                }
+                // real user input idle tracking (before virtual play override)
+                int rb = (Down(1) ? 1 : 0) | (Down(2) ? 2 : 0) | (Down(4) ? 4 : 0);
+                if (screenPos != lastRealPos || rb != lastRealButtons || lastInputSec < 0)
+                {
+                    lastRealPos = screenPos; lastRealButtons = rb; lastInputSec = nowSec;
+                    if (playActive) EndToyPlay(nowSec);
+                }
+                double idle = nowSec - lastInputSec;
+                // user can grab and drag the toy with the left button when the pointer is on it
+                double pdx = input.pointer.X - toyX, pdy = input.pointer.Y - toyY;
+                double pdist = Math.Sqrt(pdx * pdx + pdy * pdy);
+                if (Down(1) && pdist < toyR + 16 * dpi && !playActive)
+                {
+                    if (!toyGrabbed) { toyGrabbed = true; toyVX = 0; toyVY = 0; }
+                    toyVX = (input.pointer.X - toyX) / Math.Max(0.008, input.dt);
+                    toyVY = (input.pointer.Y - toyY) / Math.Max(0.008, input.dt);
+                    toyX = input.pointer.X; toyY = input.pointer.Y;
+                }
+                else if (toyGrabbed)
+                {
+                    toyGrabbed = false;
+                    toyVX = Math.Max(-1600, Math.Min(1600, toyVX * 0.6));
+                    toyVY = Math.Max(-1600, Math.Min(1600, toyVY * 0.6));
+                }
+                if (!toyGrabbed)
+                {
+                    toyX += toyVX * input.dt; toyY += toyVY * input.dt;
+                    double fr = Math.Exp(-input.dt * 2.4);
+                    toyVX *= fr; toyVY *= fr;
+                    if (Math.Abs(toyVX) < 6) toyVX = 0;
+                    if (Math.Abs(toyVY) < 6) toyVY = 0;
+                    if (toyX < toyR) { toyX = toyR; toyVX = Math.Abs(toyVX) * 0.55; }
+                    if (toyX > aw - toyR) { toyX = aw - toyR; toyVX = -Math.Abs(toyVX) * 0.55; }
+                    if (toyY < toyR) { toyY = toyR; toyVY = Math.Abs(toyVY) * 0.55; }
+                    if (toyY > ah - toyR) { toyY = ah - toyR; toyVY = -Math.Abs(toyVY) * 0.55; }
+                }
+                // idle -> cat goes to play with the toy for a while -> then settles down to sleep
+                if (!playActive && !toyGrabbed && idle >= 4.2 && nowSec >= playCooldownUntil
+                    && kitten.state != "sleep" && kitten.state != "lieDown" && kitten.state != "roll")
+                {
+                    playActive = true; playUntil = nowSec + 8.5; playNextSwat = nowSec + 0.35; playSide = 0;
+                    if (!companionPreview) CompanionLog("toy play start state=" + kitten.state);
+                }
+                if (playActive)
+                {
+                    if (nowSec >= playUntil) EndToyPlay(nowSec);
+                    else
+                    {
+                        double jx = Math.Cos(nowSec * 3.7) * 10 * dpi + Math.Cos(nowSec * 1.9) * 16 * dpi;
+                        double jy = Math.Sin(nowSec * 4.3) * 8 * dpi;
+                        input.pointer = new Point((int)Math.Round(toyX + jx), (int)Math.Round(toyY + jy));
+                        input.scroll = 0; input.grab = false; input.volume = 0;
+                        double cdx = kitten.x - toyX, cdy = kitten.y - toyY;
+                        double cdist = Math.Sqrt(cdx * cdx + cdy * cdy);
+                        if (nowSec >= playNextSwat && cdist < 150 * dpi)
+                        {
+                            input.press = (playSide % 3 == 2) ? 3 : ((playSide % 2 == 0) ? 1 : 2);
+                            playSide++;
+                            playNextSwat = nowSec + 0.52 + 0.22 * Math.Abs(Math.Sin(nowSec * 1.7));
+                        }
+                    }
+                }
+            }
             var mon = MonitorFromPoint(screenPos, 2);
             input.reset |= !ready || mon != monitor;
             if (input.reset || count % 100 == 0)
@@ -869,6 +977,17 @@ partial class DesktopCat : Form
                 return;
             if (companion) CompanionWriteStatus(pose);
             effects.Step(pose.state, input.time, coat == 1, pose.hit, pose.voice);
+            if (toyOn && pose.hit != 0)
+            {
+                double kdx = toyX - kitten.x, kdy = toyY - kitten.y;
+                double kd = Math.Sqrt(kdx * kdx + kdy * kdy);
+                if (kd < 175 * dpi)
+                {
+                    double nx = kd > 1 ? kdx / kd : 1, ny = kd > 1 ? kdy / kd : 0;
+                    double sp = 560 + 170 * Math.Abs(Math.Sin(input.time * 3.1));
+                    toyVX = nx * sp + toyVX * 0.25; toyVY = ny * sp + toyVY * 0.25;
+                }
+            }
             bool laserActive = !test && !paused && cursorToy == CursorToys.Laser && laserTrail;
             if (!test)
                 laserOverlay.Step(input.pointer, input.time, dpi, laserActive, hideFromCapture);
@@ -877,7 +996,7 @@ partial class DesktopCat : Form
             if (!test && input.time > raise && !studio.Visible && pose.state != "roll")
             {
                 SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
-                if (companion) hintOverlay.RaiseTop();
+                if (companion) { hintOverlay.RaiseTop(); if (companionToy != "none") toyOverlay.RaiseTop(); }
                 raise = input.time + 3.0;
             }
             var size = new Size(side, side);
@@ -900,12 +1019,28 @@ partial class DesktopCat : Form
             if (!test && companion)
             {
                 bool wantHint = companionPreview || companionHint != "off";
-                if (wantHint && !hintHeld) { int hn = PawCursors.HideAll(); hintHeld = true; CompanionLog("cursor hidden (hint " + hn + "/17)"); }
-                else if (!wantHint && hintHeld) { PawCursors.RestoreAll(); hintHeld = false; CompanionLog("cursor restored (hint off)"); }
                 if (wantHint)
+                {
+                    if (!hintHeld) { int hn = PawCursors.HideAll(); hintHeld = true; lastHideBoost = DateTime.UtcNow; CompanionLog("cursor hidden (hint " + hn + "/17)"); }
+                    else if ((DateTime.UtcNow - lastHideBoost).TotalMilliseconds >= 450)
+                    {
+                        // keep re-asserting: Windows / external SPI_SETCURSORS callers can silently restore the theme cursor
+                        lastHideBoost = DateTime.UtcNow; PawCursors.HideAll();
+                    }
                     hintOverlay.Step(screenPos, input.time, dpi, companionHintColor, companionHintOutline, companionHintFill, companionHintShape, companionHintStyle, hideFromCapture);
+                }
                 else
+                {
+                    if (hintHeld) { PawCursors.RestoreAll(); hintHeld = false; CompanionLog("cursor restored (hint off)"); }
                     hintOverlay.HideOverlay();
+                }
+                if (toyOn)
+                {
+                    Point ts = new Point((int)Math.Round(area.X + toyX), (int)Math.Round(area.Y + toyY));
+                    Rectangle? clip = companionPreview ? new Rectangle(companionPreviewX, companionPreviewY, companionPreviewW, companionPreviewH) : (Rectangle?)null;
+                    toyOverlay.Step(ts, dpi, companionToy, clip);
+                }
+                else toyOverlay.HideOverlay();
             }
             if (test)
                 VerifyFrame(pose);
@@ -950,7 +1085,7 @@ partial class DesktopCat : Form
                 Close();
             }
         }
-        catch (Exception ex) { Fail(ex); }
+        catch (Exception ex) { if (companion) CompanionLog("TICK EX " + ex.GetType().Name + ": " + ex.Message); Fail(ex); }
         finally { drawing = false; }
     }
     void VerifyFrame(Pose pose)
@@ -992,6 +1127,11 @@ partial class DesktopCat : Form
             else if (a == "--scale" && i + 1 < args.Length) int.TryParse(args[++i], out companionScalePct);
             else if (a == "--sound" && i + 1 < args.Length) companionSound = args[++i] != "0";
             else if (a == "--yarn" && i + 1 < args.Length) companionYarn = args[++i] != "0";
+            else if (a == "--toy" && i + 1 < args.Length)
+            {
+                string tv = args[++i].ToLowerInvariant();
+                if (tv == "yarn" || tv == "mouse" || tv == "paper" || tv == "none") { companionToy = tv; companionToyFromReg = true; }
+            }
             else if (a == "--status" && i + 1 < args.Length) companionStatus = args[++i];
             else if (a == "--log" && i + 1 < args.Length) companionLog = args[++i];
             else if (a == "--owner-pid" && i + 1 < args.Length) int.TryParse(args[++i], out companionOwnerPid);
@@ -1005,6 +1145,7 @@ partial class DesktopCat : Form
                 companionPreview = true; i += 4;
             }
             else if (a == "--preview-hwnd" && i + 1 < args.Length) long.TryParse(args[++i], out companionPreviewHwnd);
+            else if (a == "--hint-demo") PawHintOverlay.DemoMode = true;
         }
         if (companionScalePct < 50 || companionScalePct > 200) companionScalePct = 100;
         try

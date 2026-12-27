@@ -10,6 +10,16 @@
   var frameScale = 0, frameYaw = 0, frameX = 0, frameY = 0, frameState = 'idle';
   var ballWin = 200;
   var previewMode = false;
+  // idle-play session: when the real pointer stays still for a while, the cat goes to play with its toy for a bit,
+  // then settles down and falls asleep.
+  var realX = null, realY = null, idleT = 0, simT = 0, tBase = null;
+  var playT = -1, playDur = 8.5, playNext = 0, playSide = 0, playCooldownUntil = -1;
+  function synT(){ return tBase == null ? simT * 1000 : tBase + simT * 1000; }
+  function endPlay(){
+    if (playT < 0) return;
+    playT = -1; playCooldownUntil = simT + 45; idleT = 0;
+    if (realX != null) { try { ctrl.pointerMove(realX, realY, synT()); } catch (e) {} }
+  }
   function clampv(v, a, b) { return v < a ? a : v > b ? b : v; }
   function hasToy(){ return toy !== 'none'; }
 
@@ -434,6 +444,7 @@
   function setToy(id){
     if (id !== 'yarn' && id !== 'mouse' && id !== 'paper') id = 'none';
     if (id === toy) return toy;
+    endPlay(); idleT = 0;
     if (YA && YA.on) { try { ctrl.drop(); } catch (e) {} }
     var wasNone = (toy === 'none');
     YA = null; prevCat = null;
@@ -445,6 +456,27 @@
     return toy;
   }
   function next(dt, draw){
+    simT += dt;
+    if (hasToy()) {
+      if (playT >= 0) {
+        var cen = oA.center();
+        var tx = cen.x + Math.cos(simT * 3.6) * 14 + (oA.b.vx || 0) * 0.03;
+        var ty = cen.y + Math.sin(simT * 4.1) * 8;
+        ctrl.pointerMove(clampv(tx, 8, WW - 8), clampv(ty, 8, WH - 8), synT());
+        if (simT >= playNext && Math.hypot(frameX - cen.x, frameY - cen.y) < 180) {
+          ctrl.press(playSide % 3 === 2 ? 'both' : (playSide % 2 === 0 ? 'left' : 'right'), cen.x, cen.y, synT());
+          playSide++;
+          playNext = simT + 0.5;
+        }
+        if (simT >= playT + playDur) endPlay();
+      } else {
+        idleT += dt;
+        if (idleT >= 2.0 && simT >= playCooldownUntil && frameState !== 'sleep' && frameState !== 'lieDown' && !(YA && YA.on)) {
+          playT = simT; playDur = 8.5; playNext = simT + 0.3; playSide = 0;
+          events.push('play:start'); if (events.length > 80) events.shift();
+        }
+      }
+    }
     var fr = ctrl.update(dt);
     frameScale = fr.scale; frameYaw = fr.pose.root.yaw; frameX = fr.x; frameY = fr.y; frameState = fr.state;
     if (draw === false) {
@@ -597,12 +629,14 @@
     init: init, resize: resize, next: next, setToy: setToy,
     setSetting: function(k, v){},
     move: function(x, y, t){
+      if (tBase == null && t) tBase = t;
+      realX = x; realY = y; idleT = 0; if (playT >= 0) endPlay();
       ctrl.pointerMove(x, y, t);
       if (YA && !YA.on && Math.hypot(x - YA.x, y - YA.y) > 4) tryGrabYarn();
     },
-    press: function(side, x, y, t){ return ctrl.press(side, x, y, t); },
-    scroll: function(dx, dy, t){ return ctrl.scroll(dx, dy, t); },
-    grabH: function(h, dy){ return ctrl.grab({ height: h, dy: dy }); },
+    press: function(side, x, y, t){ idleT = 0; if (playT >= 0) endPlay(); return ctrl.press(side, x, y, t); },
+    scroll: function(dx, dy, t){ idleT = 0; if (playT >= 0) endPlay(); return ctrl.scroll(dx, dy, t); },
+    grabH: function(h, dy){ idleT = 0; if (playT >= 0) endPlay(); return ctrl.grab({ height: h, dy: dy }); },
     drop: function(){ return ctrl.drop(); },
     pointerDown: pointerDown,
     pointerUp: pointerUp,

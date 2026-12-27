@@ -172,7 +172,7 @@ namespace JadeCursor
         }
         public static bool IsHintShape(string s)
         {
-            return s == "default" || s == "ring" || s == "wand" || s == "wand-a" || s == "wand-b" || s == "wand-c" || s == "wand-d" || s == "star-a" || s == "star-b" || s == "star-c" || s == "star-d";
+            return s == "default" || s == "ring" || s == "star";
         }
         public static bool IsHexColor(string s)
         {
@@ -392,7 +392,7 @@ namespace JadeCursor
                 {
                     var ps0 = ReadSettings(id);
                     exe = PawExe;
-                    args = "--companion --coat " + PawIndex(id) + " --scale " + ps0.Scale + " --sound " + (ps0.PawSound ? "1" : "0") + " --yarn " + (ps0.PawYarn ? "1" : "0") + " --reg-id " + id + " --owner-pid " + Process.GetCurrentProcess().Id + " --status \"" + StatusFile + "\" --log \"" + PawLogFile + "\"";
+                    args = "--companion --coat " + PawIndex(id) + " --scale " + ps0.Scale + " --sound " + (ps0.PawSound ? "1" : "0") + " --toy " + (string.IsNullOrEmpty(ps0.Toy) ? "yarn" : ps0.Toy) + " --yarn " + (ps0.PawYarn ? "1" : "0") + " --reg-id " + id + " --owner-pid " + Process.GetCurrentProcess().Id + " --status \"" + StatusFile + "\" --log \"" + PawLogFile + "\"";
                 }
                 else
                 {

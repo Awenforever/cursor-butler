@@ -76,6 +76,7 @@ extern "system" {
     fn UnhookWindowsHookEx(hhk: HHOOK) -> BOOL;
     fn CallNextHookEx(hhk: HHOOK, nCode: i32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    fn GetAsyncKeyState(vKey: i32) -> i16;
     fn SetProcessDPIAware() -> BOOL;
     fn GetDC(hwnd: HWND) -> HDC;
     fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
@@ -219,7 +220,7 @@ fn dpi_bucket() -> f64 {
     if dpi >= 384 { 4.0 } else if dpi >= 288 { 3.0 } else if dpi >= 192 { 2.0 } else if dpi >= 144 { 1.5 } else { 1.0 }
 }
 
-fn hide_all(log: &Logger) -> i32 {
+fn hide_all_quiet() -> i32 {
     unsafe {
         let andp = [0xFFu8; 128];
         let xorp = [0u8; 128];
@@ -229,9 +230,14 @@ fn hide_all(log: &Logger) -> i32 {
             if h.is_null() { continue; }
             if SetSystemCursor(h, OCR[i]) != 0 { ok += 1; } else { DestroyCursor(h); }
         }
-        log.log(&format!("cursor hidden ({}/{} blank)", ok, OCR.len()));
         ok
     }
+}
+
+fn hide_all(log: &Logger) -> i32 {
+    let ok = hide_all_quiet();
+    log.log(&format!("cursor hidden ({}/{} blank)", ok, OCR.len()));
+    ok
 }
 
 fn restore_all(log: &Logger) -> i32 {
@@ -656,20 +662,6 @@ fn draw_limb_pm(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, idx: i32, 
             dst_data[di + 3] = ((src_data[i00 + 3] as f32 * w00 + src_data[i10 + 3] as f32 * w10 + src_data[i01 + 3] as f32 * w01 + src_data[i11 + 3] as f32 * w11) * a_mul + da * (1.0 - sa)).min(255.0) as u8;
         }
     }
-}
-
-fn hint_sprite(idx: usize) -> Option<&'static tiny_skia::Pixmap> {
-    static CELLS: std::sync::OnceLock<Vec<Option<tiny_skia::Pixmap>>> = std::sync::OnceLock::new();
-    let cells = CELLS.get_or_init(|| {
-        let raw: [&[u8]; 8] = [
-            include_bytes!("../assets/hint_wand_0.png"), include_bytes!("../assets/hint_wand_1.png"),
-            include_bytes!("../assets/hint_wand_2.png"), include_bytes!("../assets/hint_wand_3.png"),
-            include_bytes!("../assets/hint_star_0.png"), include_bytes!("../assets/hint_star_1.png"),
-            include_bytes!("../assets/hint_star_2.png"), include_bytes!("../assets/hint_star_3.png"),
-        ];
-        raw.iter().map(|b| tiny_skia::Pixmap::decode_png(b).ok()).collect()
-    });
-    cells.get(idx).and_then(|o| o.as_ref())
 }
 
 struct Raster {
@@ -1265,79 +1257,59 @@ fn draw_hint_ring_sk(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, outline: [u8;
     }
 }
 
-// Magic-wand hotspot for the fairy companion: the sparkle tip sits exactly on the cursor hotspot.
-fn draw_hint_wand_sk(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, outline: [u8; 3], fill: [u8; 3]) {
+// Clean four-point star hotspot; charge (long press) brightens/enlarges it, release emits a restrained ring pulse.
+fn draw_hint_star_sk(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, outline: [u8; 3], fill: [u8; 3], charge: f32, pulse: f32, dpi: f32) {
     let w = pm.width() as f32; let h = pm.height() as f32;
-    if cx < -56.0 || cy < -56.0 || cx > w + 56.0 || cy > h + 56.0 { return; }
+    if cx < -44.0 || cy < -44.0 || cx > w + 44.0 || cy > h + 44.0 { return; }
     let tr = tiny_skia::Transform::identity();
-    for (rad, col, a) in [(14.0f32, outline, 0.14f32), (8.0f32, fill, 0.30f32)] {
+    let ch = charge.clamp(0.0, 1.0);
+    let k = 1.0 + 0.38 * ch;
+    let ro = 10.5 * dpi * k;
+    let ri = 2.7 * dpi * (1.0 + 0.28 * ch);
+    // soft halo behind the star: stacked translucent circles fake a smooth radial falloff
+    let glow_r = ro * (1.5 + 0.55 * ch);
+    let steps = 9;
+    for i in 0..steps {
+        let t = i as f32 / (steps - 1) as f32; // 0 outer -> 1 inner
+        let rad = glow_r * (1.85 - 1.15 * t);
+        let a = (0.018 + 0.055 * t) * (1.0 + 1.1 * ch);
         if let Some(g) = tiny_skia::PathBuilder::from_circle(cx, cy, rad) {
-            let p = paint_rgba(col[0], col[1], col[2], a);
+            let p = paint_rgba(fill[0], fill[1], fill[2], a);
             pm.fill_path(&g, &p, tiny_skia::FillRule::Winding, tr, None);
         }
     }
-    // rod (tip-adjacent to lower-right)
-    let x0 = cx + 6.5; let y0 = cy + 7.5; let x1 = cx + 28.0; let y1 = cy + 35.0;
+    // four-point star path
     let mut pb = tiny_skia::PathBuilder::new();
-    pb.move_to(x0, y0); pb.line_to(x1, y1);
-    if let Some(rod) = pb.finish() {
-        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
-        let os = tiny_skia::Stroke { width: 4.4, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
-        pm.stroke_path(&rod, &op, &os, tr, None);
-        let ip = paint_rgba(fill[0], fill[1], fill[2], 0.97);
-        let is = tiny_skia::Stroke { width: 1.9, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
-        pm.stroke_path(&rod, &ip, &is, tr, None);
-    }
-    if let Some(cap) = tiny_skia::PathBuilder::from_circle(x1, y1, 2.7) {
-        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.98);
-        pm.fill_path(&cap, &fp, tiny_skia::FillRule::Winding, tr, None);
-        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
-        let os = tiny_skia::Stroke { width: 1.5, ..Default::default() };
-        pm.stroke_path(&cap, &op, &os, tr, None);
-    }
-    // tiny bow loops near 1/3 along the rod
-    let bx = x0 + (x1 - x0) * 0.34; let by = y0 + (y1 - y0) * 0.34;
-    let dx = (x1 - x0); let dy = (y1 - y0); let dl = (dx * dx + dy * dy).sqrt().max(1.0);
-    let nx = -dy / dl; let ny = dx / dl;
-    for sgn in [-1.0f32, 1.0f32] {
-        if let Some(loopp) = tiny_skia::PathBuilder::from_circle(bx + nx * 5.2 * sgn, by + ny * 5.2 * sgn, 3.4) {
-            let fp = paint_rgba(outline[0], outline[1], outline[2], 0.95);
-            pm.fill_path(&loopp, &fp, tiny_skia::FillRule::Winding, tr, None);
-        }
-    }
-    if let Some(knot) = tiny_skia::PathBuilder::from_circle(bx, by, 2.2) {
-        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.98);
-        pm.fill_path(&knot, &fp, tiny_skia::FillRule::Winding, tr, None);
-    }
-    // 4-point sparkle at the hotspot tip
-    let mut sp = tiny_skia::PathBuilder::new();
     for i in 0..8 {
-        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 4.0;
-        let rad = if i % 2 == 0 { 9.8 } else { 2.9 };
-        let px = cx + a.cos() * rad; let py = cy + a.sin() * rad;
-        if i == 0 { sp.move_to(px, py); } else { sp.line_to(px, py); }
+        let ang = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 4.0;
+        let rad = if i % 2 == 0 { ro } else { ri };
+        let px = cx + ang.cos() * rad; let py = cy + ang.sin() * rad;
+        if i == 0 { pb.move_to(px, py); } else { pb.line_to(px, py); }
     }
-    sp.close();
-    if let Some(star) = sp.finish() {
-        let fp = paint_rgba(fill[0], fill[1], fill[2], 0.98);
+    pb.close();
+    if let Some(star) = pb.finish() {
+        // charge lifts fill toward pure white for a "charging" brightness
+        let mix = |c: u8| -> u8 { (c as f32 + (255.0 - c as f32) * 0.55 * ch) as u8 };
+        let fp = paint_rgba(mix(fill[0]), mix(fill[1]), mix(fill[2]), 0.95 + 0.05 * ch);
         pm.fill_path(&star, &fp, tiny_skia::FillRule::Winding, tr, None);
-        let op = paint_rgba(outline[0], outline[1], outline[2], 0.98);
-        let os = tiny_skia::Stroke { width: 1.6, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+        let op = paint_rgba(outline[0], outline[1], outline[2], 0.96);
+        let os = tiny_skia::Stroke { width: (1.7 + 0.5 * ch) * dpi, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
         pm.stroke_path(&star, &op, &os, tr, None);
     }
-    // small companion sparkle
-    let mut sp2 = tiny_skia::PathBuilder::new();
-    let (sx, sy) = (cx - 11.0, cy - 9.0);
-    for i in 0..8 {
-        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 4.0;
-        let rad = if i % 2 == 0 { 4.2 } else { 1.3 };
-        let px = sx + a.cos() * rad; let py = sy + a.sin() * rad;
-        if i == 0 { sp2.move_to(px, py); } else { sp2.line_to(px, py); }
+    // tiny bright core dot for readability
+    if let Some(core) = tiny_skia::PathBuilder::from_circle(cx, cy, (1.25 + 0.5 * ch) * dpi) {
+        let cp = paint_rgba(255, 255, 255, 0.92);
+        pm.fill_path(&core, &cp, tiny_skia::FillRule::Winding, tr, None);
     }
-    sp2.close();
-    if let Some(star) = sp2.finish() {
-        let fp = paint_rgba(outline[0], outline[1], outline[2], 0.85);
-        pm.fill_path(&star, &fp, tiny_skia::FillRule::Winding, tr, None);
+    // release pulse: one clean expanding thin ring
+    if pulse >= 0.0 && pulse < 1.0 {
+        let pr = ro * (1.15 + 1.55 * pulse);
+        let pa = (1.0 - pulse) * 0.55;
+        if let Some(ring) = tiny_skia::PathBuilder::from_circle(cx, cy, pr) {
+            let p = paint_rgba(outline[0], outline[1], outline[2], pa);
+            let st = tiny_skia::Stroke { width: 1.5 * dpi * (1.0 - 0.4 * pulse), ..Default::default() };
+            pm.stroke_path(&ring, &p, &st, tr, None);
+        }
     }
 }
 
@@ -1417,7 +1389,7 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     }
     if let Some(hs) = reg_str(&sub, "HintShape") {
         let hs = hs.trim().to_lowercase();
-        if hs == "default" || hs == "ring" || hs == "wand" || hs == "wand-a" || hs == "wand-b" || hs == "wand-c" || hs == "wand-d" || hs == "star-a" || hs == "star-b" || hs == "star-c" || hs == "star-d" { s.hint_shape = hs; any = true; }
+        if hs == "default" || hs == "ring" || hs == "star" { s.hint_shape = hs; any = true; }
     }
     if any { Some(s) } else { None }
 }
@@ -1455,6 +1427,7 @@ fn main() {
     let mut autocast_ms: u64 = 0;
     let mut preview_rect: Option<(i32, i32, i32, i32)> = None;
     let mut preview_hwnd: isize = 0;
+    let mut hint_demo = false;
     let args: Vec<String> = env::args().collect();
     let mut i = 1;
     while i < args.len() {
@@ -1492,6 +1465,7 @@ fn main() {
                 preview_rect = Some((x, y, w, h)); i += 4;
             }
             "--preview-hwnd" if i + 1 < args.len() => { preview_hwnd = args[i + 1].parse::<isize>().unwrap_or(0); i += 1; }
+            "--hint-demo" => { hint_demo = true; }
             _ => {}
         }
         i += 1;
@@ -1520,7 +1494,7 @@ fn main() {
     if let Some(ref ho) = cli_outline { if parse_hex(ho).is_some() { settings.hint_outline = ho.trim().to_string(); } }
     if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
     if let Some(ref tr) = cli_trail { if tr == "short" || tr == "normal" || tr == "long" { settings.trail = tr.clone(); } }
-    if let Some(ref hs) = cli_hintshape { if hs == "default" || hs == "ring" || hs == "wand" || hs == "wand-a" || hs == "wand-b" || hs == "wand-c" || hs == "wand-d" || hs == "star-a" || hs == "star-b" || hs == "star-c" || hs == "star-d" { settings.hint_shape = hs.clone(); } }
+    if let Some(ref hs) = cli_hintshape { if hs == "default" || hs == "ring" || hs == "star" { settings.hint_shape = hs.clone(); } }
     let sim_mode = sim_name.is_some();
     if sim_mode && preview_rect.is_none() { preview_rect = Some((0, 0, 480, 480)); }
     let preview_mode = preview_rect.is_some();
@@ -1719,6 +1693,7 @@ fn main() {
     let mut hint_pm: Option<tiny_skia::Pixmap> = None;
     let mut hint_bgra: Vec<u8> = Vec::new();
     let mut hint_shown = false;
+    let mut star_down = false; let mut star_charge: f32 = 0.0; let mut star_pulse: f32 = 1.0; let mut star_last = Instant::now();
 
     let hook = unsafe { SetWindowsHookExW(14, Some(mouse_hook), GetModuleHandleW(ptr::null()), 0) };
     log.log(&format!("hook={}", if hook.is_null() { 0 } else { 1 }));
@@ -1743,6 +1718,7 @@ fn main() {
 
     // ---- loop state ----
     let mut held = false;
+    let mut last_hold_boost = Instant::now();
     let mut suspended = false;
     let mut was_suspended_for_status = false;
     let mut cur_x = 0i32; let mut cur_y = 0i32; let mut has_cursor = false;
@@ -1890,11 +1866,18 @@ fn main() {
             log.log("resumed");
         }
         // cursor hide policy
-        if want_replace && !held {
-            let ok = hide_all(&log);
-            held = ok > 0;
-            if (held) { log.log("cursor hidden (hint/replace/preview) -> holdsCursor=1"); }
-        } else if !want_replace && held {
+        if want_replace {
+            if !held {
+                let ok = hide_all(&log);
+                held = ok > 0;
+                last_hold_boost = Instant::now();
+                if held { log.log("cursor hidden (hint/replace/preview) -> holdsCursor=1"); }
+            } else if last_hold_boost.elapsed() >= Duration::from_millis(450) {
+                // keep re-asserting the blank cursors: external SPI_SETCURSORS callers / Windows refreshes can bring the theme cursor back
+                last_hold_boost = Instant::now();
+                let _ = hide_all_quiet();
+            }
+        } else if held {
             restore_all(&log);
             held = false;
             log.log("cursor visible -> holdsCursor=0");
@@ -2084,30 +2067,35 @@ fn main() {
                     }
                     _ => ([255, 59, 48], [255, 255, 255]),
                 };
-                let eff_shape = if settings.hint_shape.is_empty() || settings.hint_shape == "default" {
-                    if hint_style == "wand" { "wand-d" } else { "ring" }
-                } else { settings.hint_shape.as_str() };
-                let sprite_idx: Option<usize> = match eff_shape {
-                    "wand-a" => Some(0), "wand-b" => Some(1), "wand-c" => Some(2), "wand-d" => Some(3),
-                    "star-a" => Some(4), "star-b" => Some(5), "star-c" => Some(6), "star-d" => Some(7),
-                    _ => None,
-                };
+                let eff_shape = if settings.hint_shape == "star" { "star" } else { "ring" };
                 let hs = hint_side;
                 if hint_pm.is_none() { hint_pm = Some(tiny_skia::Pixmap::new(hs as u32, hs as u32).unwrap()); }
                 let pm = hint_pm.as_mut().unwrap();
                 pm.fill(tiny_skia::Color::TRANSPARENT);
                 let c = hs as f32 * 0.5;
-                let mut drawn = false;
-                if let Some(si) = sprite_idx {
-                    if let Some(sp) = hint_sprite(si) {
-                        let sz = 58.0f32 * if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
-                        blit_atlas(pm, sp, 0.0, 0.0, sp.width() as f32, sp.height() as f32, c + 0.2 * sz, c + 0.2 * sz, sz, sz, 0.95, 0.0);
-                        drawn = true;
+                if eff_shape == "star" {
+                    let now = Instant::now();
+                    let sdt = now.duration_since(star_last).as_secs_f32().clamp(0.0, 0.05);
+                    star_last = now;
+                    let ldown = if hint_demo {
+                        let e = (t_start.elapsed().as_millis() as u64) % 8000;
+                        e >= 1000 && e < 4000
+                    } else {
+                        let v = unsafe { GetAsyncKeyState(0x01) };
+                        v < 0
+                    };
+                    if ldown {
+                        if !star_down { star_down = true; star_charge = 0.0; star_pulse = 1.0; }
+                        star_charge = (star_charge + sdt / 0.75).min(1.0);
+                    } else {
+                        if star_down { star_down = false; star_pulse = 0.0; }
+                        if star_charge > 0.0 { star_charge = (star_charge - sdt / 0.18).max(0.0); }
+                        if star_pulse < 1.0 { star_pulse = (star_pulse + sdt / 0.34).min(1.0); }
                     }
-                }
-                if !drawn {
-                    if eff_shape == "wand" { draw_hint_wand_sk(pm, c, c, h_out, h_fill); }
-                    else { draw_hint_ring_sk(pm, c, c, h_out, h_fill); }
+                    let dpi_f = if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
+                    draw_hint_star_sk(pm, c, c, h_out, h_fill, star_charge, star_pulse, dpi_f);
+                } else {
+                    draw_hint_ring_sk(pm, c, c, h_out, h_fill);
                 }
                 let data = pm.data();
                 hint_bgra.clear();

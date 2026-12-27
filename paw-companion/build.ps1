@@ -12,8 +12,6 @@ try {
     $resources = Get-ChildItem -Path .\sounds\*.wav -File | Sort-Object Name | ForEach-Object {
         "/resource:$($_.FullName),$($_.Name)"
     }
-    $hintAssets = Join-Path (Split-Path -Parent $PSScriptRoot) 'companion\assets'
-    foreach ($n in @('hint_star_0.png','hint_star_1.png','hint_star_2.png','hint_star_3.png','hint_wand_0.png','hint_wand_1.png','hint_wand_2.png','hint_wand_3.png')) { $resources += "/resource:$hintAssets\$n,$n" }
     & $compiler /nologo /unsafe /codepage:65001 /optimize+ /platform:x64 /target:winexe /win32icon:src\cat.ico "/out:$out\JadeCursorPaw.exe" @resources @sources
     if ($LASTEXITCODE) { throw 'Build failed. Close any running copy in bin before rebuilding.' }
     if ($Test) {
