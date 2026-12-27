@@ -1426,6 +1426,7 @@ fn main() {
     let mut dump_interval_ms: u64 = 80;
     let mut autocast_ms: u64 = 0;
     let mut preview_rect: Option<(i32, i32, i32, i32)> = None;
+    let mut cli_life_fast: i64 = 0;
     let mut preview_hwnd: isize = 0;
     let mut hint_demo = false;
     let args: Vec<String> = env::args().collect();
@@ -1466,6 +1467,7 @@ fn main() {
             }
             "--preview-hwnd" if i + 1 < args.len() => { preview_hwnd = args[i + 1].parse::<isize>().unwrap_or(0); i += 1; }
             "--hint-demo" => { hint_demo = true; }
+            "--life-fast" if i + 1 < args.len() => { cli_life_fast = args[i + 1].parse().unwrap_or(0); i += 1; }
             _ => {}
         }
         i += 1;
@@ -1627,6 +1629,11 @@ fn main() {
         let k_v: v8::Local<v8::Value> = v8::String::new(scope, "trail").unwrap().into();
         let v_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.trail).unwrap().into();
         let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
+        if cli_life_fast > 1 {
+            let lk: v8::Local<v8::Value> = v8::String::new(scope, "lifeFast").unwrap().into();
+            let lv: v8::Local<v8::Value> = v8::String::new(scope, &cli_life_fast.to_string()).unwrap().into();
+            let _ = call_fn!(scope, fn_setopt, recv_val, lk, lv);
+        }
     }
     log.log(&format!("v8 ready initMs={} kind={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={} toy={} hintStyle={} trail={}", t_v8.elapsed().as_millis(), src_kind, src.len(), win_w, win_h, cur_scale, f_cap, settings.toy, hint_style, settings.trail));
 
@@ -1724,6 +1731,7 @@ fn main() {
     let mut cur_x = 0i32; let mut cur_y = 0i32; let mut has_cursor = false;
     let mut left_down = false; let mut dragging = false; let mut down_x = 0i32; let mut down_y = 0i32;
     let mut state = String::from("idle");
+    let mut hint_hidden_js = false;
     let mut ox = 0i32; let mut oy = 0i32;
     let mut frames: u64 = 0;
     let mut fps: f64 = 0.0; let mut fps_win_start = Instant::now(); let mut fps_win_frames: u64 = 0;
@@ -2038,6 +2046,11 @@ fn main() {
                 let rw: i32 = parts[8].parse().unwrap_or(win_w);
                 let rh: i32 = parts[9].parse().unwrap_or(win_h);
                 n_ops = parts[10].parse().unwrap_or(0);
+                let nh = parts.len() >= 13 && parts[12] == "nh";
+                if nh != hint_hidden_js {
+                    hint_hidden_js = nh;
+                    log.log(if nh { "hint overlay hidden by companion (life away)" } else { "hint overlay shown again" });
+                }
                 if rw != tick_w || rh != tick_h {
                     tick_w = rw; tick_h = rh;
                     raster.resize(rw as u32, rh as u32);
@@ -2050,7 +2063,8 @@ fn main() {
             raster.rasterize(ops);
             // hotspot hint overlay (own layered window so it stays visible even when the companion chases far away)
             let hint_on = settings.hint != "off" || settings.mode == "replace" || preview_mode;
-            if hint_on && ptr_seen && !sim_mode && !hint_hwnd.is_null() {
+            let eff_shape = if settings.hint_shape == "star" { "star" } else { "ring" };
+            if hint_on && ptr_seen && !sim_mode && !hint_hwnd.is_null() && !hint_hidden_js {
                 let (h_out, h_fill) = match settings.hint_color.as_str() {
                     "custom" => (
                         parse_hex(&settings.hint_outline).unwrap_or([255, 59, 48]),
@@ -2065,9 +2079,8 @@ fn main() {
                         }
                         hint_out_cache
                     }
-                    _ => ([255, 59, 48], [255, 255, 255]),
+                    _ => if eff_shape == "star" { ([205, 228, 255], [255, 255, 255]) } else { ([255, 59, 48], [255, 255, 255]) },
                 };
-                let eff_shape = if settings.hint_shape == "star" { "star" } else { "ring" };
                 let hs = hint_side;
                 if hint_pm.is_none() { hint_pm = Some(tiny_skia::Pixmap::new(hs as u32, hs as u32).unwrap()); }
                 let pm = hint_pm.as_mut().unwrap();

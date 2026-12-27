@@ -22,6 +22,8 @@ internal sealed partial class Kitten
     public int hit;
     public bool voice,ball;
     public double x,y;
+    // rest timeline tunables (companion toy life holds the cat awake in "sit & watch" longer)
+    public double restSitAt=1.55, restLieAt=9.0, restSleepAt=12.5;
 
     Posture body,previous;
     V restAnchor,centerOfPlay,jumpFrom,jumpTo,jumpSlideVel;
@@ -750,9 +752,9 @@ internal sealed partial class Kitten
         if(playing||pouncing||petting||startling||rising||action=="roll"||manual!=""&&manual!="stretch")return;
         if(action=="wake"&&age<(fastWake?.29:2.8)&&manual==""&&!eventNow)return;
         quickRest=f.fastRest;
-        double sitAt=quickRest?1.0:1.55;
-        double lieAt=quickRest?2.2:9.0;
-        double sleepAt=quickRest?3.71:12.5;
+        double sitAt=quickRest?1.0:restSitAt;
+        double lieAt=quickRest?2.2:restLieAt;
+        double sleepAt=quickRest?3.71:restSleepAt;
         // Spontaneous pre-sleep feline quirks (wash, knead, gentle curiosity tap, or rare easter eggs)
         // Only occasionally (global 20-30s cooldown, at most once per rest), keeping desktop life fresh!
         if(!quickRest&&action=="sit"&&!idleQuirkTried&&!path.pivoting&&idleQuirkCooldown<=0&&
@@ -842,7 +844,7 @@ internal sealed partial class Kitten
                 }
                 if(manual!="lieDown")
                 {
-                    double sleepAt=quickRest?3.71:12.5;
+                    double sleepAt=quickRest?3.71:restSleepAt;
                     p.snooze=quickRest?Ease.Ramp(u,.91,.99):Ease.Ramp(rest,sleepAt-1.0,sleepAt-.1);
                 }
                 return p;

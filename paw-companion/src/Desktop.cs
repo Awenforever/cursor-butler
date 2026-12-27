@@ -144,14 +144,19 @@ partial class DesktopCat : Form
     readonly PawToyOverlay toyOverlay = new PawToyOverlay();
     static string companionToy = "yarn";
     static bool companionToyFromReg;
-    // persistent toy physics + idle play session (all toy coordinates are area-local pixels)
+    // persistent toy physics + autonomous life session (all toy / virtual-pointer coordinates are area-local pixels)
     bool toyPlaced, toyGrabbed;
     double toyX, toyY, toyVX, toyVY;
-    double lastInputSec = -1, playUntil = -1, playNextSwat = 0, playCooldownUntil = -1;
-    bool playActive;
-    int playSide;
+    double lastInputSec = -1;
     Point lastRealPos;
     int lastRealButtons;
+    string lifeMode = "off";
+    bool lifeHideHint, lifeFastInit, lifeTuneArmed;
+    double lifeScale = 1, observeDur = 55, lifeT = 0, findDur = 1.2, windT = 0.5, watchT = 0.7, stalkDur = 2.5, pauseT = 1.5, wakeAt = 0;
+    double lifePlayLeft = 0, lifeAutoSwatAt = -9;
+    double vpX = 0, vpY = 0, fixX = 0, fixY = 0, pawDestX = 0, pawDestY = 0;
+    int swatSide, wanderLegs;
+    Random lifeRng = new Random();
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -386,12 +391,229 @@ partial class DesktopCat : Form
         }
         catch { }
     }
-    void EndToyPlay(double nowSec)
+    // ---- autonomous life (companion toy mode): observe -> find/approach -> swat/chase/stalk/wander -> tired -> sleep ... ----
+    double LifeRnd(double a, double b) { return a + (b - a) * lifeRng.NextDouble(); }
+    double LifeRest() { return 41.8 * scale * dpi; }
+    double LifeRestDir(double ux, double uy) { const double dv = .374606593415912; return LifeRest() / Math.Sqrt(ux * ux + (uy / dv) * (uy / dv)); }
+    double LifeArrive() { return LifeRest() * .75 + 26 * dpi; }
+    double LifeReach() { return 26 * dpi + 96 * dpi; }
+    void LifeLog(string s) { if (!companionPreview) CompanionLog("life " + s); }
+    void SetPawPointer(Input input, double x, double y, double ax, double ay, double aw, double ah)
     {
-        playActive = false; playUntil = -1;
-        playCooldownUntil = nowSec + 45.0;
-        if (lastInputSec >= 0) lastInputSec = nowSec; // let the cat settle from a clean idle
-        if (!companionPreview) CompanionLog("toy play end");
+        double m = 70 * dpi;
+        vpX = Math.Max(m, Math.Min(aw - m, x)); vpY = Math.Max(m, Math.Min(ah - m, y));
+        input.pointer = new Point((int)Math.Round(ax + vpX), (int)Math.Round(ay + vpY));
+        input.press = 0; input.scroll = 0; input.grab = false; input.volume = 0;
+    }
+    void HoldPawPoint(double cx, double cy)
+    {
+        double yaw = kitten.path.yaw, ux = Math.Sin(yaw), uy = Math.Cos(yaw);
+        double rest = LifeRestDir(ux, uy);
+        fixX = cx + ux * rest; fixY = cy + uy * rest;
+    }
+    void EnterPawWindup(double cx, double cy, double ux, double uy)
+    {
+        lifeMode = "windup"; lifeT = 0; windT = LifeRnd(0.35, 0.75);
+        fixX = cx + ux * LifeRestDir(ux, uy); fixY = cy + uy * LifeRestDir(ux, uy);
+        LifeLog("windup");
+    }
+    void DoPawSwat(Input input, double nowSec, double cx, double cy, double ux, double uy, double bd, double ax, double ay)
+    {
+        double rest = LifeRestDir(ux, uy);
+        double rp = Math.Min(bd, Math.Max(rest, bd - 70 * dpi));
+        fixX = cx + ux * rp; fixY = cy + uy * rp;
+        vpX = fixX; vpY = fixY;
+        input.pointer = new Point((int)Math.Round(ax + vpX), (int)Math.Round(ay + vpY));
+        input.press = (swatSide++ % 2 == 0) ? 1 : 2;
+        lifeAutoSwatAt = nowSec; lifeMode = "watch"; lifeT = 0; watchT = LifeRnd(0.55, 1.15);
+        LifeLog("swat press=" + input.press);
+    }
+    void StartPawStalk(double cx, double cy) { lifeMode = "stalk"; lifeT = 0; stalkDur = LifeRnd(2.2, 4.6); HoldPawPoint(cx, cy); LifeLog("stalk"); }
+    void StartPawPause(double cx, double cy) { lifeMode = "pause"; lifeT = 0; pauseT = LifeRnd(0.7, 2.4); HoldPawPoint(cx, cy); LifeLog("pause"); }
+    void StartPawWander(double aw, double ah)
+    {
+        lifeMode = "wander"; lifeT = 0;
+        double m = 110 * dpi;
+        for (int k = 0; k < 12; k++)
+        {
+            double tx = LifeRnd(m, Math.Max(m + 1, aw - m)), ty = LifeRnd(m, Math.Max(m + 1, ah - m));
+            if (Math.Sqrt((tx - kitten.x) * (tx - kitten.x) + (ty - kitten.y) * (ty - kitten.y)) > 150 * dpi || k == 11) { pawDestX = tx; pawDestY = ty; break; }
+        }
+        LifeLog("wander");
+    }
+    void GoTired(double aw, double ah)
+    {
+        lifeMode = "tired"; lifeT = 0;
+        double m = 130 * dpi;
+        for (int k = 0; k < 14; k++)
+        {
+            double tx = LifeRnd(m, Math.Max(m + 1, aw - m)), ty = LifeRnd(m, Math.Max(m + 1, ah - m));
+            if (Math.Sqrt((tx - kitten.x) * (tx - kitten.x) + (ty - kitten.y) * (ty - kitten.y)) > 190 * dpi || k == 13) { pawDestX = tx; pawDestY = ty; break; }
+        }
+        LifeLog("tired");
+    }
+    void PawLifeTick(Input input, double nowSec, double dt, double ax, double ay, double aw, double ah)
+    {
+        if (!lifeFastInit)
+        {
+            lifeFastInit = true;
+            int lf = 0;
+            if (int.TryParse(Environment.GetEnvironmentVariable("PAWCURSOR_LIFE_FAST"), out lf) && lf > 1) { lifeScale = lf; lifeRng = new Random(424242); }
+        }
+        if (!lifeTuneArmed) { lifeTuneArmed = true; kitten.restLieAt = 1e9; kitten.restSleepAt = 1e9; observeDur = LifeRnd(48, 78); }
+        lifeT += dt;
+        double cx = kitten.x, cy = kitten.y;
+        double bx = toyX - cx, by = toyY - cy, bd = Math.Sqrt(bx * bx + by * by) + 1e-6;
+        if (lifeMode == "return")
+        {
+            double rdx = input.pointer.X - ax - cx, rdy = input.pointer.Y - ay - cy;
+            double rd = Math.Sqrt(rdx * rdx + rdy * rdy);
+            if (rd <= LifeArrive() + 18 * dpi)
+            {
+                lifeMode = "off"; lifeHideHint = false; lifeT = 0; observeDur = LifeRnd(48, 78);
+                LifeLog("arrived");
+            }
+            return; // Kitten follows the real pointer natively (visible run/walk over)
+        }
+        if (lifeMode == "off")
+        {
+            double idle = lastInputSec < 0 ? 0 : nowSec - lastInputSec;
+            if (idle >= observeDur / lifeScale && !toyGrabbed && !Down(1))
+            {
+                lifeMode = "find"; lifeHideHint = true; lifeT = 0; findDur = LifeRnd(1.0, 1.8);
+                lifePlayLeft = LifeRnd(240, 360) / lifeScale; swatSide = lifeRng.Next(2);
+                LifeLog("start");
+            }
+            return;
+        }
+        bool inPlay = lifeMode == "find" || lifeMode == "approach" || lifeMode == "windup" || lifeMode == "watch" || lifeMode == "chase" || lifeMode == "stalk" || lifeMode == "wander" || lifeMode == "pause";
+        if (inPlay)
+        {
+            lifePlayLeft -= dt;
+            if (lifePlayLeft <= 0 && lifeMode != "windup") { GoTired(aw, ah); return; }
+        }
+        double ux = bx / bd, uy = by / bd;
+        double reach = LifeReach();
+        if (lifeMode == "find")
+        {
+            if (lifeT >= findDur) { lifeMode = "approach"; lifeT = 0; }
+            return;
+        }
+        if (lifeMode == "approach")
+        {
+            if (bd <= reach) { EnterPawWindup(cx, cy, ux, uy); return; }
+            SetPawPointer(input, toyX, toyY, ax, ay, aw, ah);
+            return;
+        }
+        if (lifeMode == "windup")
+        {
+            if (bd > reach + 90 * dpi) { lifeMode = "approach"; lifeT = 0; return; }
+            SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+            if (lifeT >= windT)
+            {
+                double tv = Math.Sqrt(toyVX * toyVX + toyVY * toyVY);
+                if (bd <= reach + 20 * dpi && tv < 260 * dpi) DoPawSwat(input, nowSec, cx, cy, ux, uy, bd, ax, ay);
+                else if (bd > reach + 20 * dpi && tv < 120 * dpi) { lifeMode = "approach"; lifeT = 0; }
+            }
+            return;
+        }
+        if (lifeMode == "watch")
+        {
+            SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+            if (lifeT >= watchT)
+            {
+                lifeAutoSwatAt = -9;
+                double w = lifeRng.NextDouble();
+                if (w < 0.50) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); }
+                else if (w < 0.70) StartPawStalk(cx, cy);
+                else if (w < 0.90) StartPawWander(aw, ah);
+                else StartPawPause(cx, cy);
+            }
+            return;
+        }
+        if (lifeMode == "chase")
+        {
+            if (bd <= reach) { EnterPawWindup(cx, cy, ux, uy); return; }
+            SetPawPointer(input, toyX, toyY, ax, ay, aw, ah);
+            if (bd > 640 * dpi && lifeT > 10) StartPawStalk(cx, cy);
+            return;
+        }
+        if (lifeMode == "stalk" || lifeMode == "pause")
+        {
+            SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+            if (lifeT >= (lifeMode == "stalk" ? stalkDur : pauseT))
+            {
+                double w = lifeRng.NextDouble();
+                if (w < 0.56) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); }
+                else if (w < 0.74) StartPawStalk(cx, cy);
+                else if (w < 0.90) StartPawWander(aw, ah);
+                else StartPawPause(cx, cy);
+            }
+            return;
+        }
+        if (lifeMode == "wander")
+        {
+            double wdx = pawDestX - cx, wdy = pawDestY - cy, wd = Math.Sqrt(wdx * wdx + wdy * wdy);
+            if (wd <= LifeArrive()) { StartPawPause(cx, cy); return; }
+            SetPawPointer(input, pawDestX, pawDestY, ax, ay, aw, ah);
+            if (lifeT > 22) StartPawPause(cx, cy);
+            return;
+        }
+        if (lifeMode == "tired")
+        {
+            double tdx = pawDestX - cx, tdy = pawDestY - cy, td = Math.Sqrt(tdx * tdx + tdy * tdy);
+            if (td <= LifeArrive())
+            {
+                lifeMode = "tosleep"; lifeT = 0; lifeAutoSwatAt = -9;
+                HoldPawPoint(cx, cy);
+                SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+                kitten.restLieAt = 4.5; kitten.restSleepAt = 7.5;
+                LifeLog("tosleep");
+                return;
+            }
+            SetPawPointer(input, pawDestX, pawDestY, ax, ay, aw, ah);
+            return;
+        }
+        if (lifeMode == "tosleep")
+        {
+            SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+            if (kitten.state == "sleep")
+            {
+                lifeMode = "sleep"; lifeT = 0; kitten.restLieAt = 9.0; kitten.restSleepAt = 12.5;
+                wakeAt = nowSec + LifeRnd(35, 105) / lifeScale;
+                LifeLog("sleep");
+            }
+            else if (lifeT > 14) { lifeMode = "sleep"; lifeT = 0; wakeAt = nowSec + LifeRnd(35, 105) / lifeScale; LifeLog("sleep-fb"); }
+            return;
+        }
+        if (lifeMode == "sleep")
+        {
+            SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+            if (nowSec >= wakeAt)
+            {
+                if (lifeRng.NextDouble() < 0.65)
+                {
+                    double a = LifeRnd(0, Math.PI * 2), ux2 = Math.Cos(a), uy2 = Math.Sin(a);
+                    double gap = LifeRestDir(ux2, uy2) + 46 * dpi;
+                    fixX = cx + ux2 * gap; fixY = cy + uy2 * gap;
+                    SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
+                    kitten.restLieAt = 1e9; kitten.restSleepAt = 1e9;
+                    lifeMode = "waking"; lifeT = 0; LifeLog("wake");
+                }
+                else wakeAt = nowSec + LifeRnd(35, 105) / lifeScale;
+            }
+            return;
+        }
+        if (lifeMode == "waking")
+        {
+            if (kitten.state == "idle" || kitten.state == "walk" || kitten.state == "sit" || lifeT > 10)
+            {
+                lifeMode = "find"; lifeT = 0; findDur = LifeRnd(0.8, 1.5);
+                lifePlayLeft = LifeRnd(14, 30) / lifeScale;
+                LifeLog("wakeplay");
+            }
+            return;
+        }
     }
     void CompanionWriteStatus(Pose pose)
     {
@@ -881,40 +1103,46 @@ partial class DesktopCat : Form
             }
             var input = Sample(cursor);
             if (companionPreview && !previewInside) { input.press = 0; input.scroll = 0; input.grab = false; input.volume = 0; }
-            // ---- companion persistent toy + idle play session ----
+            // ---- companion persistent toy + autonomous life (cat-cursor parity) ----
             bool toyOn = !test && companion && companionToy != "none";
             double toyR = 26.0 * dpi;
+            Rectangle vs = SystemInformation.VirtualScreen;
+            int arX = companionPreview ? 0 : vs.Left, arY = companionPreview ? 0 : vs.Top;
+            double aw0 = companionPreview ? companionPreviewW : Math.Max(1, vs.Width);
+            double ah0 = companionPreview ? companionPreviewH : Math.Max(1, vs.Height);
             if (toyOn)
             {
-                Rectangle vs = SystemInformation.VirtualScreen;
-                double aw = companionPreview ? companionPreviewW : Math.Max(1, vs.Width);
-                double ah = companionPreview ? companionPreviewH : Math.Max(1, vs.Height);
                 double nowSec = input.time;
                 if (!toyPlaced)
                 {
                     toyPlaced = true;
-                    if (companionPreview) { toyX = aw * 0.66; toyY = ah * 0.64; }
-                    else { toyX = screenPos.X - vs.Left + 120 * dpi; toyY = screenPos.Y - vs.Top + 36 * dpi; }
-                    toyX = Math.Max(toyR + 4, Math.Min(aw - toyR - 4, toyX));
-                    toyY = Math.Max(toyR + 4, Math.Min(ah - toyR - 4, toyY));
+                    if (companionPreview) { toyX = aw0 * 0.66; toyY = ah0 * 0.64; }
+                    else { toyX = screenPos.X - arX + 120 * dpi; toyY = screenPos.Y - arY + 36 * dpi; }
+                    toyX = Math.Max(toyR + 4, Math.Min(aw0 - toyR - 4, toyX));
+                    toyY = Math.Max(toyR + 4, Math.Min(ah0 - toyR - 4, toyY));
                 }
-                // real user input idle tracking (before virtual play override)
                 int rb = (Down(1) ? 1 : 0) | (Down(2) ? 2 : 0) | (Down(4) ? 4 : 0);
                 if (screenPos != lastRealPos || rb != lastRealButtons || lastInputSec < 0)
                 {
+                    bool hadInput = lastInputSec >= 0;
                     lastRealPos = screenPos; lastRealButtons = rb; lastInputSec = nowSec;
-                    if (playActive) EndToyPlay(nowSec);
+                    if (hadInput && lifeMode != "off" && lifeMode != "return")
+                    {
+                        lifeMode = "return"; lifeHideHint = false; lifeT = 0; lifeAutoSwatAt = -9;
+                        if (lifeTuneArmed) { kitten.restLieAt = 1e9; kitten.restSleepAt = 1e9; }
+                        LifeLog("return");
+                    }
                 }
-                double idle = nowSec - lastInputSec;
-                // user can grab and drag the toy with the left button when the pointer is on it
-                double pdx = input.pointer.X - toyX, pdy = input.pointer.Y - toyY;
+                // user can grab and drag the toy with the left button while the cat is idle at the cursor
+                double ptrLX = input.pointer.X - arX, ptrLY = input.pointer.Y - arY;
+                double pdx = ptrLX - toyX, pdy = ptrLY - toyY;
                 double pdist = Math.Sqrt(pdx * pdx + pdy * pdy);
-                if (Down(1) && pdist < toyR + 16 * dpi && !playActive)
+                if (Down(1) && pdist < toyR + 16 * dpi && lifeMode == "off")
                 {
                     if (!toyGrabbed) { toyGrabbed = true; toyVX = 0; toyVY = 0; }
-                    toyVX = (input.pointer.X - toyX) / Math.Max(0.008, input.dt);
-                    toyVY = (input.pointer.Y - toyY) / Math.Max(0.008, input.dt);
-                    toyX = input.pointer.X; toyY = input.pointer.Y;
+                    toyVX = (ptrLX - toyX) / Math.Max(0.008, input.dt);
+                    toyVY = (ptrLY - toyY) / Math.Max(0.008, input.dt);
+                    toyX = ptrLX; toyY = ptrLY;
                 }
                 else if (toyGrabbed)
                 {
@@ -930,36 +1158,11 @@ partial class DesktopCat : Form
                     if (Math.Abs(toyVX) < 6) toyVX = 0;
                     if (Math.Abs(toyVY) < 6) toyVY = 0;
                     if (toyX < toyR) { toyX = toyR; toyVX = Math.Abs(toyVX) * 0.55; }
-                    if (toyX > aw - toyR) { toyX = aw - toyR; toyVX = -Math.Abs(toyVX) * 0.55; }
+                    if (toyX > aw0 - toyR) { toyX = aw0 - toyR; toyVX = -Math.Abs(toyVX) * 0.55; }
                     if (toyY < toyR) { toyY = toyR; toyVY = Math.Abs(toyVY) * 0.55; }
-                    if (toyY > ah - toyR) { toyY = ah - toyR; toyVY = -Math.Abs(toyVY) * 0.55; }
+                    if (toyY > ah0 - toyR) { toyY = ah0 - toyR; toyVY = -Math.Abs(toyVY) * 0.55; }
                 }
-                // idle -> cat goes to play with the toy for a while -> then settles down to sleep
-                if (!playActive && !toyGrabbed && idle >= 4.2 && nowSec >= playCooldownUntil
-                    && kitten.state != "sleep" && kitten.state != "lieDown" && kitten.state != "roll")
-                {
-                    playActive = true; playUntil = nowSec + 8.5; playNextSwat = nowSec + 0.35; playSide = 0;
-                    if (!companionPreview) CompanionLog("toy play start state=" + kitten.state);
-                }
-                if (playActive)
-                {
-                    if (nowSec >= playUntil) EndToyPlay(nowSec);
-                    else
-                    {
-                        double jx = Math.Cos(nowSec * 3.7) * 10 * dpi + Math.Cos(nowSec * 1.9) * 16 * dpi;
-                        double jy = Math.Sin(nowSec * 4.3) * 8 * dpi;
-                        input.pointer = new Point((int)Math.Round(toyX + jx), (int)Math.Round(toyY + jy));
-                        input.scroll = 0; input.grab = false; input.volume = 0;
-                        double cdx = kitten.x - toyX, cdy = kitten.y - toyY;
-                        double cdist = Math.Sqrt(cdx * cdx + cdy * cdy);
-                        if (nowSec >= playNextSwat && cdist < 150 * dpi)
-                        {
-                            input.press = (playSide % 3 == 2) ? 3 : ((playSide % 2 == 0) ? 1 : 2);
-                            playSide++;
-                            playNextSwat = nowSec + 0.52 + 0.22 * Math.Abs(Math.Sin(nowSec * 1.7));
-                        }
-                    }
-                }
+                PawLifeTick(input, nowSec, input.dt, arX, arY, aw0, ah0);
             }
             var mon = MonitorFromPoint(screenPos, 2);
             input.reset |= !ready || mon != monitor;
@@ -981,7 +1184,15 @@ partial class DesktopCat : Form
             {
                 double kdx = toyX - kitten.x, kdy = toyY - kitten.y;
                 double kd = Math.Sqrt(kdx * kdx + kdy * kdy);
-                if (kd < 175 * dpi)
+                if (lifeAutoSwatAt >= 0 && input.time - lifeAutoSwatAt < 1.4 && lifeMode != "off" && lifeMode != "return")
+                {
+                    lifeAutoSwatAt = -1;
+                    double ang = Math.Atan2(kdy, kdx) + LifeRnd(-0.9, 0.9);
+                    double sp = LifeRnd(520, 1750) * dpi;
+                    toyVX = Math.Cos(ang) * sp; toyVY = Math.Sin(ang) * sp;
+                    LifeLog("push sp=" + (int)(sp / dpi) + " ang=" + (int)(ang * 57.3));
+                }
+                else if (kd < 175 * dpi)
                 {
                     double nx = kd > 1 ? kdx / kd : 1, ny = kd > 1 ? kdy / kd : 0;
                     double sp = 560 + 170 * Math.Abs(Math.Sin(input.time * 3.1));
@@ -1018,8 +1229,9 @@ partial class DesktopCat : Form
                 Show();
             if (!test && companion)
             {
-                bool wantHint = companionPreview || companionHint != "off";
-                if (wantHint)
+                bool hintEnabled = companionPreview || companionHint != "off";
+                bool showHint = hintEnabled && !(toyOn && !companionPreview && lifeHideHint);
+                if (hintEnabled)
                 {
                     if (!hintHeld) { int hn = PawCursors.HideAll(); hintHeld = true; lastHideBoost = DateTime.UtcNow; CompanionLog("cursor hidden (hint " + hn + "/17)"); }
                     else if ((DateTime.UtcNow - lastHideBoost).TotalMilliseconds >= 450)
@@ -1027,7 +1239,10 @@ partial class DesktopCat : Form
                         // keep re-asserting: Windows / external SPI_SETCURSORS callers can silently restore the theme cursor
                         lastHideBoost = DateTime.UtcNow; PawCursors.HideAll();
                     }
-                    hintOverlay.Step(screenPos, input.time, dpi, companionHintColor, companionHintOutline, companionHintFill, companionHintShape, companionHintStyle, hideFromCapture);
+                    if (showHint)
+                        hintOverlay.Step(screenPos, input.time, dpi, companionHintColor, companionHintOutline, companionHintFill, companionHintShape, companionHintStyle, hideFromCapture);
+                    else
+                        hintOverlay.HideOverlay();
                 }
                 else
                 {

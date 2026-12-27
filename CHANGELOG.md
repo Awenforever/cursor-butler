@@ -16,6 +16,19 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加（2026-12-27 · 四芒星白配色 + 猫的“自主生活”重写 + 路径 B v6）
+- **热点四芒星改白**：默认配色不再红色——四芒星为「白色星体 + 淡青蓝(#CDE4FF)描边/光晕」（helper `draw_hint_star_sk` 默认分支、Paw `PawHintOverlay.DrawStar`、样式对话框预览三处同步；圆环默认仍红白、自定义/反差色不变）；valentines 真机截图确认白星。
+- **内置猫自主生活系统重写（companion/js/runtime.js）**：替换旧「绕球乱挥」的 8.5s 玩耍——
+  - 观察：指针静止后控制器自然坐下（`TUNE.sleepAfter=1e9`，toy 开启时不再 2.2s 就趴睡），观察 48–78s 随机，随后热点自动隐藏（header 第 13 段 `nh` 标志；helper 解析后隐藏 hint 浮层、仍持续抑制系统光标，日志 `hint overlay hidden by companion (life away)` / `shown again`）。
+  - 找球→接近→拨球：`find` 先坐着张望 0.9–1.8s，`approach` 以 ≈122px/s 步行接近（`moveToward` 胡萝卜模型：目标放在 `41.8*scale/f + v*dt/0.474` 前，按地面投影 `f=sqrt(ux²+(uy/0.3746)²)` 修正斜向速度，walk 122 / slow 88 / run 430 px/s，限速 40px/帧，不瞬移不闪现）；停距 `r+92px` 防身体碰球“运球”，`windup` 固定在身前静止点（不再绕着猫打转），仅当球速<170px/s 且 ≤112px 才挥爪；命中后**随机方向(基础朝向 ±0.9rad + 左右爪偏置)与随机力度(330–1040 + 垂直弹跳 70–240)** 拨飞毛线球。
+  - 玩的变化：每次拨球后停下看球滚（0.45–1.05s）→ 加权随机：追球 50% / 原地伏低观察(stalk：sit 蹲守 1.9–4.4s) 20% / 闲逛(1–2 段随机目标) 20% / 停顿 10%；追到再挥爪，丢了(>620px 持续)转蹲守；整个玩耍期总时长 240–360s 随机（间歇），累计结束→累。
+  - 累→睡：慢走(88px/s)到屏幕随机点（距当前位置 >190px）→ 坐 1.5s → 自动 lieDown→sleep；睡眠 35–105s 随机，65% 概率醒来伸个懒腰→再玩 14–30s→再换/原地睡；全部时长随机不固定。
+  - 打断/返回：任意真实指针移动/点击/滚轮 → `life:return`，热点立刻恢复，猫以 ≈430px/s 匀速跑回（戴胡萝卜、临近时切回真实指针目标，无 lunge/闪现），到达后重新观察。
+  - 防误触发：脚本化目标每次 `ctrl.pointerLeave()` 重置摇动检测（不再误触 purr360/spinFall）；新增测试用 `--life-fast N`（helper CLI 透传 `setSetting('lifeFast', N)`，仅缩放观察/玩耍/睡眠长时长并固定随机种子，短动画节奏与移动速度保持真实）。
+  - 验证：Node 仿真（12×/24× 与 4× 全周期）无异常状态、生活期间最大步进 ≤14.6px/帧、返回 1400px 用时 3.4s（430px/s 跑动）；valentines 真机 `--life-fast 16` 日志：`hint overlay hidden@5.35s → life:start@6.09 → windup/swat/push@16.17(sp342,ang3)/@19.20(sp628,ang24) → wander@20.2 → tired@26.28 → tosleep → (36.08 指针移动) hint 恢复 → return → arrived@39.38 → sit`，截图 c01–c30/r1–r5（白星、猫追球/闲逛/坐、跑回）逐帧目检。
+- **PawCursor 3D 猫（12 只）同步升级**：`Kitten.cs` 新增 `restSitAt/restLieAt/restSleepAt` 可调；`Desktop.cs` 实现同构自主生活（观察坐姿保持 → find/approach → windup 固定点 → 随机推球 520–1750×dpi、±0.9rad → watch→chase/stalk(sit 蹲守)/wander/pause → tired 慢走随机点 → sit→lieDown→sleep → 35–105s 后 65% 醒来玩 14–30s)；提示隐藏与系统光标抑制解耦（`showHint = hintEnabled && !lifeHideHint`）；真实输入即 `return` 由 Kitten 原生跑回（不瞬移）；测试环境变量 `PAWCURSOR_LIFE_FAST`。valentines（life-fast 16）日志：pushes 565/1547/1021/1253/818/892（随机角度 14–119°）、wander/chase/pause/stalk、tired→tosleep→sleep、指针移动→return→arrived(1.4s) → start；截图 p01–p30/pr1–pr5 目检（白星、3D 猫跑向球/观望/坐/跑回）。
+- **路径 B v6（最终参考）**：用户裁决 v3 上围过大→以 v3 为基准只把胸部改小到 v2 与 v3 之间：`gemini/n2_tpose_turnaround_v6_final.jpg`（其余保持 v3：成熟媚眼红唇、银蓝长发、星夜深 V 露肩高开叉露背长裙、细带高跟、蝶翼、9 头身 S 曲线 A-pose、2×2 布局白底）；抠图 `input/n2_front_v6_rgba.png` 612×951 → Hunyuan3D-2mini turbo（8 steps/oct 320，62.8s）→ `mesh/n2_shape_v6.glb` 332,066 顶点 / 664,540 面 / 11.96 MB；对比图 `mesh/n2_v1_v2_v3_v6_preview.png`、`gemini/n2_v2_v3_v6_front.png`。
+
 ## 替身库新增（第二批）：Cat Cursor 贴纸风 10 只 + 达芙妮毛绒兔 v1.0.0（2026-12-27 · cursor-themes 独立发布）
 - **取用口径调整（用户指示）**：高星但无许可证的项目照收（版权联系用户自行处理）、角色 IP 受限的照收。第二批取用 [brocketdesign/cat-cursor](https://github.com/brocketdesign/cat-cursor)（989★、无 LICENSE、宣传「猫/狐/兔」指针替身，支持 Windows）的全部 11 个内置角色中的 10 个（除圣诞变体/Emoji 青蛙），以及 [pepperannie/dalveny-pet](https://github.com/pepperannie/dalveny-pet) 的粉白毛绒兔玩偶图集（无 LICENSE）。
 - **兔子形象**：`sticker-bunny` 兔兔（brocket 白兔）+ `sticker-fox`/`sticker-bear`/`sticker-puppy` 等；`dalveny` 达芙妮毛绒兔（192×208 帧 8 列 × 9 行姿态）。另检索到但暂未打包：CC BY-NC-SA 4.0 的 MiMo 兔娘 17 状态指针主题（.cur 成品，非替身）、Canvas 2D 程序化的一二布布（YIERBUBU）、仅 GLB 的初音 desktop-migu。

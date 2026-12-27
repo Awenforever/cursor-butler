@@ -135,11 +135,12 @@ namespace JadeCursor
             PaintGlass(e.Graphics);
             var g = e.Graphics;
             Ui.Text(g, "热点提示样式", Ui.F(14.5f, true), Color.White, Ui.R(24, 12, 260, 32), StringAlignment.Near, StringAlignment.Center, false);
-            Color col = segColor.SelectedIndex == 1 ? swOutline.Value : Color.FromArgb(255, 59, 48);
-            Color fil = segColor.SelectedIndex == 1 ? swFill.Value : Color.White;
+            bool customCol = segColor.SelectedIndex == 1;
+            Color fil = customCol ? swFill.Value : Color.White;
             for (int i = 0; i < Styles.Length; i++)
             {
                 var st = Styles[i];
+                Color col = customCol ? swOutline.Value : (st.Star ? Color.FromArgb(205, 228, 255) : Color.FromArgb(255, 59, 48));
                 var r = TileRect(i);
                 bool sel = st.Id == styleId;
                 Ui.Glass(g, r, Ui.P(14), 16, sel || hoverTile == i, false);

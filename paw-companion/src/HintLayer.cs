@@ -318,6 +318,7 @@ internal sealed class PawHintOverlay : PawLayerForm
     {
         if (!IsHandleCreated) CreateHandle();
         if (!affinityApplied || currentHide != hideFromCapture) SetCaptureHide(hideFromCapture);
+        bool isStar = string.Equals(shape, "star", StringComparison.OrdinalIgnoreCase);
         if (colorMode == "custom")
         {
             outline = ParseHex(outlineHex, Color.FromArgb(255, 59, 48));
@@ -332,9 +333,8 @@ internal sealed class PawHintOverlay : PawLayerForm
                 ResolveContrast(SampleBg(cursor.X, cursor.Y));
             }
         }
+        else if (isStar) { outline = Color.FromArgb(205, 228, 255); fill = Color.White; }
         else { outline = Color.FromArgb(255, 59, 48); fill = Color.White; }
-
-        bool isStar = string.Equals(shape, "star", StringComparison.OrdinalIgnoreCase);
         float d = Math.Max(1f, dpi);
         int box = (int)Math.Round(112 * d);
         int ox = cursor.X - box / 2, oy = cursor.Y - box / 2;
