@@ -551,6 +551,11 @@
     if (lifeToy === 'paper') return ballPaper;
     return ballYarn;
   }
+  function toyVisualPoint(){
+    if (lifeToy === 'bird' && bird) return birdScreen();
+    if (lifeToy === 'butterfly' && flit) return flitScreen();
+    return toyPoint();
+  }
   function toyPoint(){
     if (lifeToy === 'bird' && bird) return { x: bird.x, y: bird.y };
     if (lifeToy === 'butterfly' && flit) return { x: flit.x, y: flit.y };
@@ -629,13 +634,13 @@
     if (!attnBase) attnInit(true);
     attnJitT -= dt;
     if (attnJitT <= 0) {
-      attnJitT = lrand(1.8, 3.6);
-      for (var i = 0; i < l.length; i++) { var k = l[i]; attnBase[k] = clampv(attnBase[k] + lrand(-0.16, 0.16), 0.3, 1.2); }
+      attnJitT = lrand(3.4, 6.2);
+      for (var i = 0; i < l.length; i++) { var k = l[i]; attnBase[k] = clampv(attnBase[k] + lrand(-0.08, 0.08), 0.3, 1.2); }
     }
     for (var j = 0; j < l.length; j++) {
       var k2 = l[j];
-      if (k2 === attnFocus) attnDecay[k2] = Math.max(0.28, attnDecay[k2] - dt * 0.055);
-      else attnDecay[k2] = Math.min(1, attnDecay[k2] + dt * 0.035);
+      if (k2 === attnFocus) attnDecay[k2] = Math.max(0.32, attnDecay[k2] - dt * 0.022);
+      else attnDecay[k2] = Math.min(1, attnDecay[k2] + dt * 0.018);
     }
     attnRecalc();
   }
@@ -707,7 +712,7 @@
   }
   function doSwat(){
     swatToy = lifeToy;
-    var tp = toyPoint(), p = catPos();
+    var tp = toyVisualPoint(), p = catPos();
     var side = (swatSide++ % 2 === 0) ? 'left' : 'right';
     var dx = tp.x - p.x, dy = tp.y - p.y, d = Math.hypot(dx, dy) || 1;
     var px = clampv(tp.x, 6, WW - 6), py = clampv(tp.y, 6, WH - 6);
@@ -883,7 +888,7 @@
           var preyMoving = lifeToy === 'bird' ? (bird && bird.state !== 'perch' && bird.state !== 'caught') : lifeToy === 'butterfly' ? (flit && flit.state !== 'bask' && flit.state !== 'caught') : ballSpeed() > 80;
           if (!lastSwatContact && preyMoving && rnd() < 0.86) { startChase(); break; }
           if (preyMoving && rnd() < 0.62) { startChase(); break; }
-          if (maybeSwitchToy(0.34)) { startChase(); break; }
+          if (maybeSwitchToy(0.06)) { startChase(); break; }
           var w = chooseAfter([['chase', 0.55], ['stalk', 0.14], ['probe', 0.08], ['wander', 0.13], ['pause', 0.10]]);
           if (w === 'chase') startChase(); else if (w === 'stalk') startStalk(); else if (w === 'probe') startProbe(); else if (w === 'wander') startWander(); else startPause();
         }
@@ -898,7 +903,7 @@
         break;
       case 'chase': {
         if (bd <= rest + 12) { enterWindup(); break; }
-        var chaseSpd = LIFE.runV * 1.12;
+        var chaseSpd = LIFE.runV * 0.82;
         var fastPrey = lifeToy === 'bird' ? (bird && bird.state === 'fly') : lifeToy === 'butterfly' ? (flit && flit.state === 'flee') : ballSpeed() > 260;
         if (chaseOver > 0) {
           chaseOver -= dt;
@@ -916,9 +921,9 @@
           if (dd0 <= hstep) holdPoint(tp.x, tp.y);
           else rawMove(vpX + ddx / dd0 * hstep, vpY + ddy / dd0 * hstep);
         }
-        if (bd > 380 * catScale() && lifeT > 2.2 && enabledToys().length > 1) {
+        if (bd > 520 * catScale() && lifeT > 4.0 && enabledToys().length > 1) {
           attnSwitchT -= dt;
-          if (attnSwitchT <= 0) { attnSwitchT = 1.1; if (maybeSwitchToy(0.4)) { startChase(); break; } }
+          if (attnSwitchT <= 0) { attnSwitchT = 2.2; if (maybeSwitchToy(0.10)) { startChase(); break; } }
         }
         if (bd > 620 * catScale() && lifeT > 7) startStalk();
         break;
@@ -927,7 +932,7 @@
         if (bd > rest + 55) glideTo(tp.x, tp.y, LIFE.slowV, dt); else holdTowardToy();
         if (lifeT >= stalkDur) {
           if (nearSwats >= 2) { nearSwats = 0; var cs = toyPoint(); swatAnchorX = cs.x; swatAnchorY = cs.y; startWanderFar(); break; }
-          if (maybeSwitchToy(0.26)) { startChase(); break; }
+          if (maybeSwitchToy(0.05)) { startChase(); break; }
           var w2 = chooseAfter([['chase', 0.62], ['probe', 0.08], ['wander', 0.18], ['pause', 0.12]]);
           if (w2 === 'chase') startChase(); else if (w2 === 'probe') startProbe(); else if (w2 === 'wander') startWander(); else startPause();
         }
@@ -947,7 +952,7 @@
       case 'pause':
         if (lifeT >= pauseT) {
           if (nearSwats >= 2) { nearSwats = 0; var cp = toyPoint(); swatAnchorX = cp.x; swatAnchorY = cp.y; startWanderFar(); break; }
-          if (maybeSwitchToy(0.28)) { startChase(); break; }
+          if (maybeSwitchToy(0.07)) { startChase(); break; }
           var w3 = chooseAfter([['chase', 0.56], ['stalk', 0.16], ['probe', 0.06], ['wander', 0.12], ['pause', 0.10]]);
           if (w3 === 'chase') startChase(); else if (w3 === 'stalk') startStalk(); else if (w3 === 'wander') startWander(); else startPause();
         }
@@ -1307,30 +1312,30 @@
       bird.peckT -= dt; bird.hopWait -= dt; bird.lookT -= dt; bird.stepT -= dt;
       if (bird.hopT > 0) {
         bird.hopT -= dt;
-        var hp = 1 - Math.max(0, bird.hopT) / bird.hopDur;
-        bird.h = Math.sin(Math.min(1, hp) * Math.PI) * 7 * K;
-      }
-      if (bird.peck > 0) bird.peck = Math.max(0, bird.peck - dt * 3.2);
-      if (bird.peckT <= 0 && bird.hopT <= 0) { bird.peckT = lrand(1.6, 4.6); bird.peck = 1; }
-      if (bird.hopWait <= 0 && bird.hopT <= 0) { bird.hopWait = lrand(2.2, 6.0); bird.hopT = bird.hopDur; }
+        var hp = 1 - Math.max(0, bird.hopT) / Math.max(0.05, bird.hopDur);
+        bird.h = Math.sin(Math.min(1, hp) * Math.PI) * 4.5 * K;
+      } else bird.h = 0;
+      if (bird.peck > 0) bird.peck = Math.max(0, bird.peck - dt * 3.0);
+      if (bird.peckT <= 0 && bird.hopT <= 0) { bird.peckT = lrand(2.6, 6.5); bird.peck = 1; }
       if (bird.lookT <= 0) {
-        bird.lookT = lrand(1.8, 4.6); bird.lookTarget = (rnd() - 0.5) * 2;
-        if (rnd() < 0.55) {
+        bird.lookT = lrand(2.2, 5.4); bird.lookTarget = (rnd() - 0.5) * 2;
+        if (rnd() < 0.5) {
           if (rnd() < 0.8) {
-            if (rnd() < .5) bird.yawT = lrand(-0.2, 0.8);
-            else bird.yawT = Math.PI + lrand(-0.8, 0.2);
+            if (rnd() < .5) bird.yawT = lrand(-0.15, 0.75);
+            else bird.yawT = Math.PI + lrand(-0.75, 0.15);
           } else bird.yawT = rnd() * TAU - Math.PI;
           bird.dir = Math.cos(bird.yawT) >= 0 ? 1 : -1;
         }
       }
-      bird.look += (bird.lookTarget - bird.look) * Math.min(1, dt * 4.5);
-      bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * 3.2);
+      bird.look += (bird.lookTarget - bird.look) * Math.min(1, dt * 3.8);
+      bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * 2.8);
       if (bird.stepT <= 0 && bird.hopT <= 0) {
-        bird.stepT = lrand(2.4, 5.4);
-        bird.hopWait = Math.min(bird.hopWait, 0.25);
-        var sl = lrand(12, 34) * K;
-        bird.x = clampv(bird.x + Math.cos(bird.yaw) * sl, 54, Math.max(55, WW - 54));
-        bird.y = clampv(bird.y + Math.sin(bird.yaw) * sl * VA, 110, Math.max(111, WH - 56));
+        bird.stepT = lrand(3.2, 7.0);
+        var sl = lrand(8, 22) * K;
+        var nx = bird.x + Math.cos(bird.yaw) * sl, ny = bird.y + Math.sin(bird.yaw) * sl * VA;
+        if (nx > 54 && nx < WW - 54 && ny > 110 && ny < WH - 56) {
+          bird.x = nx; bird.y = ny; bird.hopT = bird.hopDur = lrand(0.26, 0.36); bird.hopWait = 0;
+        } else { bird.yawT = normAngle(bird.yaw + Math.PI + lrand(-0.6, 0.6)); }
       }
       bird.stepAmt += ((bird.hopT > 0 ? 1 : 0) - bird.stepAmt) * Math.min(1, dt * 9);
       bird.stepPh += dt * 12 * bird.stepAmt;
@@ -1764,9 +1769,9 @@
   }
   // =================== alive 3D butterfly (never caught: it flutters, basks and flees on approach) ===================
   var FLIT_PALS = [
-    { top: '#5B8DF6', topD: '#3E6BD8', mid: '#9FBFFF', base: '#2B4BB4', edge: '#1D2F6E', spot: '#DFF2FF', acc: '#FFD98A', body: '#2F2B55', bodyD: '#1F1C3D' },
-    { top: '#F7A85C', topD: '#E2853A', mid: '#FFD08A', base: '#C9662A', edge: '#6E3414', spot: '#FFF6DA', acc: '#FFF0A8', body: '#3B2B24', bodyD: '#2A1D18' },
-    { top: '#C58CF0', topD: '#A56ADB', mid: '#E4C4FF', base: '#7D4CB8', edge: '#472766', spot: '#FBF1FF', acc: '#FFE0EE', body: '#33284A', bodyD: '#221A33' }
+    { top: '#86C0FF', topD: '#67A2F0', mid: '#C4E2FF', base: '#568FDE', edge: '#3E6FB2', spot: '#FFFFFF', acc: '#FFE9A8', body: '#3B466B', bodyD: '#27304F' },
+    { top: '#FFB8D3', topD: '#F595BC', mid: '#FFDCEB', base: '#EC7FA9', edge: '#B55882', spot: '#FFF8FC', acc: '#FFE2A0', body: '#5A3C4B', bodyD: '#3B2733' },
+    { top: '#FFE27A', topD: '#F6C95C', mid: '#FFF2B8', base: '#E8B442', edge: '#B4872E', spot: '#FFFDF2', acc: '#FFBC70', body: '#4D3D2D', bodyD: '#31271D' }
   ];
   function resetFlit(place){
     var x = place ? place.x : clampv(WW * lrand(0.25, 0.75), 90, Math.max(91, WW - 90));
@@ -1777,7 +1782,7 @@
       vx: 0, vy: 0, vh: 0,
       state: 'flutter', t: 0, dur: 1, ph: rnd() * TAU, dir: rnd() < .5 ? -1 : 1,
       flapPhase: rnd() * TAU, flapAmp: 1, flapRate: 15, glide: 1,
-      tilt: 0, roll: 0, speed: lrand(62, 108), flee: 0, size: lrand(0.86, 1.14), pal: Math.floor(rnd() * 3),
+      tilt: 0, roll: 0, speed: lrand(62, 108), flee: 0, size: lrand(1.18, 1.42), pal: Math.floor(rnd() * 3),
       baskT: lrand(4, 9), landing: 0, dust: [], alert: 0, alertLim: lrand(0.18, 0.5),
       yaw: 0, yawT: 0, prevYawT: 0, pitchF: -0.5, rollB: 0,
       caughtT: 0, caughtDur: 1.1, caughtFromX: 0, caughtFromY: 0, caughtFromH: 0, caughtNextDust: 0
@@ -1889,7 +1894,7 @@
       flit.flapAmp += (0.45 - flit.flapAmp) * Math.min(1, dt * 5);
       flit.tilt = Math.sin(flit.t * 1.2) * 0.08;
       flit.yaw += normAngle(flit.yawT - flit.yaw) * Math.min(1, dt * 6);
-      flit.pitchF += (0 - flit.pitchF) * Math.min(1, dt * 4);
+      flit.pitchF += (-0.2 - flit.pitchF) * Math.min(1, dt * 4);
       flit.rollB += (0 - flit.rollB) * Math.min(1, dt * 5);
       flit.baskT -= dt;
       if (flit.baskT <= 0) { flit.state = 'flutter'; flit.flapAmp = 1; flit.t = 0; flitPickTarget(); ev('butterfly:takeoff'); }
@@ -1934,7 +1939,7 @@
     if (flit.state === 'flutter') {
       if (dist < 34 || flit.t > flit.dur) {
         if (rnd() < 0.28 && Math.hypot(frameX - flit.x, frameY - flit.y) > 210 * sc * K) {
-          flit.state = 'bask'; flit.ty = clampv(flit.y + lrand(-30, 30), 140, Math.max(141, WH - 90)); flit.tx = flit.x; flit.th = 3 * K; flit.t = 0; flit.baskT = lrand(3.5, 8.5); flit.flee = 0; flit.landing = 0;
+          flit.state = 'bask'; flit.ty = clampv(flit.y + lrand(-30, 30), 140, Math.max(141, WH - 90)); flit.tx = flit.x; flit.th = 3 * K; flit.t = 0; flit.baskT = lrand(3.5, 8.5); flit.flee = 0; flit.landing = 0; flit.yawT = Math.PI * 0.5 + lrand(-0.45, 0.45);
           ev('butterfly:bask');
         } else flitPickTarget();
       }
@@ -2235,8 +2240,8 @@
     if (b === 'tail') return rotAxisPt(x, y, z, [-11.0, 0.8, 0], 2, -(0.10 + (bird.tail || 0) * 0.75));
     if (b === 'wingL' || b === 'wingR') {
       var s = b === 'wingL' ? -1 : 1, piv = [-1.2, 3.0, s * 3.2];
-      var q2 = rotAxisPt(x, y, z, piv, 1, s * (fold > 0.05 ? fold * 1.18 : 0));
-      q2 = rotAxisPt(q2[0], q2[1], q2[2], piv, 0, -s * (fold > 0.5 ? 0.22 : A));
+      var q2 = rotAxisPt(x, y, z, piv, 1, -s * (fold > 0.05 ? fold * 1.22 : 0));
+      q2 = rotAxisPt(q2[0], q2[1], q2[2], piv, 0, -s * (fold > 0.5 ? 0.16 : A));
       return q2;
     }
     if (b === 'legL' || b === 'legR') {
@@ -2346,7 +2351,10 @@
     flitMeshCache[palIdx] = m; return m;
   }
   function flitBoneFn(b, x, y, z){
-    var A = 0.12 + (0.5 + 0.5 * Math.sin(flit.flapPhase)) * 1.05 * (0.5 + 0.5 * flit.flapAmp);
+    var A;
+    if (flit.state === 'bask') A = 1.02 + 0.22 * Math.sin(flit.flapPhase * 0.9);
+    else if (flit.state === 'caught') A = 0.25 + (0.5 + 0.5 * Math.sin(flit.flapPhase)) * 1.0;
+    else A = 0.12 + (0.5 + 0.5 * Math.sin(flit.flapPhase)) * 1.05 * (0.5 + 0.5 * flit.flapAmp);
     if (b === 'root') return [x, y, z];
     if (b === 'wingL' || b === 'wingR') {
       var s = b === 'wingL' ? -1 : 1;

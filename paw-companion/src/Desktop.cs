@@ -673,7 +673,7 @@ partial class DesktopCat : Form
             if (lifeT >= watchT)
             {
                 lifeAutoSwatAt = -9;
-                if (MaybeSwitchToy(0.26)) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
+                if (MaybeSwitchToy(0.06)) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
                 double w = lifeRng.NextDouble();
                 if (w < 0.50) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); }
                 else if (w < 0.70) StartPawStalk(cx, cy);
@@ -694,7 +694,7 @@ partial class DesktopCat : Form
             SetPawPointer(input, fixX, fixY, ax, ay, aw, ah);
             if (lifeT >= (lifeMode == "stalk" ? stalkDur : pauseT))
             {
-                if (MaybeSwitchToy(0.24)) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
+                if (MaybeSwitchToy(0.06)) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); return; }
                 double w = lifeRng.NextDouble();
                 if (w < 0.56) { lifeMode = "chase"; lifeT = 0; LifeLog("chase"); }
                 else if (w < 0.74) StartPawStalk(cx, cy);
@@ -1015,7 +1015,7 @@ partial class DesktopCat : Form
         flitVX = 0; flitVY = 0; flitVH = 0;
         flitState = 0; flitT = 0; flitDur = 1; flitPh = LifeRnd(0, Math.PI * 2); flitDir = LifeRng01() < .5 ? -1 : 1;
         flitFlapPh = LifeRnd(0, Math.PI * 2); flitFlapAmp = 1; flitGlide = 1; flitTilt = 0; flitRoll = 0;
-        flitSpeed = LifeRnd(62, 108); flitFlee = 0; flitSize = LifeRnd(0.86, 1.14); flitPal = lifeRng.Next(3);
+        flitSpeed = LifeRnd(62, 108); flitFlee = 0; flitSize = LifeRnd(1.18, 1.42); flitPal = lifeRng.Next(3);
         flitBaskT = LifeRnd(4, 9); flitAlert = 0; flitAlertLim = LifeRnd(0.18, 0.5);
         flitYaw = LifeRnd(-Math.PI, Math.PI); flitYawT = flitYaw; flitPrevYawT = flitYaw; flitPitchF = -0.5; flitRoll = 0;
         toyFlitOv.Dusts.Clear();
@@ -1150,7 +1150,7 @@ partial class DesktopCat : Form
             flitFlapAmp += (0.45 - flitFlapAmp) * Math.Min(1, dt * 5);
             flitTilt = Math.Sin(flitT * 1.2) * 0.08;
             flitYaw += NormAngle(flitYawT - flitYaw) * Math.Min(1, dt * 6);
-            flitPitchF += (0 - flitPitchF) * Math.Min(1, dt * 4);
+            flitPitchF += (-0.2 - flitPitchF) * Math.Min(1, dt * 4);
             flitRoll += (0 - flitRoll) * Math.Min(1, dt * 5);
             flitBaskT -= dt;
             if (flitBaskT <= 0) { flitState = 0; flitFlapAmp = 1; flitT = 0; FlitPickTarget(); LifeLog("butterfly takeoff"); }
@@ -1196,7 +1196,7 @@ partial class DesktopCat : Form
             {
                 if (LifeRng01() < 0.28 && Math.Sqrt((kitten.x - flitX) * (kitten.x - flitX) + (kitten.y - flitY) * (kitten.y - flitY)) > 210 * K)
                 {
-                    flitState = 2; flitTY = ClampD(flitY + LifeRnd(-30, 30) * K, 110 * K, Math.Max(111 * K, ah - 70 * K)); flitTX = flitX; flitTH = 3 * K; flitT = 0; flitBaskT = LifeRnd(3.5, 8.5); flitFlee = 0;
+                    flitState = 2; flitTY = ClampD(flitY + LifeRnd(-30, 30) * K, 110 * K, Math.Max(111 * K, ah - 70 * K)); flitTX = flitX; flitTH = 3 * K; flitT = 0; flitBaskT = LifeRnd(3.5, 8.5); flitFlee = 0; flitYawT = Math.PI * 0.5 + LifeRnd(-0.45, 0.45);
                     LifeLog("butterfly bask");
                 }
                 else FlitPickTarget();

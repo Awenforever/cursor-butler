@@ -987,9 +987,9 @@ internal sealed class PawToyOverlay : PawLayerForm
     }
     static readonly FlitPalDef[] FlitPals = new FlitPalDef[]
     {
-        new FlitPalDef(0x5B8DF6, 0x3E6BD8, 0x9FBFFF, 0x1D2F6E, 0xDFF2FF, 0xFFD98A, 0x2F2B55, 0x1F1C3D),
-        new FlitPalDef(0xF7A85C, 0xE2853A, 0xFFD08A, 0x6E3414, 0xFFF6DA, 0xFFF0A8, 0x3B2B24, 0x2A1D18),
-        new FlitPalDef(0xC58CF0, 0xA56ADB, 0xE4C4FF, 0x472766, 0xFBF1FF, 0xFFE0EE, 0x33284A, 0x221A33)
+        new FlitPalDef(0x86C0FF, 0x67A2F0, 0xC4E2FF, 0x3E6FB2, 0xFFFFFF, 0xFFE9A8, 0x3B466B, 0x27304F),
+        new FlitPalDef(0xFFB8D3, 0xF595BC, 0xFFDCEB, 0xB55882, 0xFFF8FC, 0xFFE2A0, 0x5A3C4B, 0x3B2733),
+        new FlitPalDef(0xFFE27A, 0xF6C95C, 0xFFF2B8, 0xB4872E, 0xFFFDF2, 0xFFBC70, 0x4D3D2D, 0x31271D)
     };
     GraphicsPath FlitCurve(PointF[] pts)
     {
@@ -1142,7 +1142,7 @@ internal sealed class PawToyOverlay : PawLayerForm
         float Kf = d * 0.95f * FlitSize;
         double yaw = FlitYaw, pitch = FlitPitch, roll = FlitRollB;
         ProjFn P = delegate(double x, double y, double z) { return Proj3(x, y, z, cx, cy, Kf, yaw, pitch, roll, 130); };
-        double A = 0.12 + (0.5 + 0.5 * Math.Sin(FlitFlapPh)) * 1.05 * (0.5 + 0.5 * FlitFlapAmp);
+        double A = FlitState == 2 ? (1.02 + 0.22 * Math.Sin(FlitFlapPh * 0.9)) : (FlitState == 3 ? (0.25 + (0.5 + 0.5 * Math.Sin(FlitFlapPh)) * 1.0) : (0.12 + (0.5 + 0.5 * Math.Sin(FlitFlapPh)) * 1.05 * (0.5 + 0.5 * FlitFlapAmp)));
         Func<int, double, double, Pj> WP = delegate(int s, double u, double v) { return P(v, 1.2 + u * Math.Sin(A), s * u * Math.Cos(A)); };
         float bz = P(0, 1.2, 0).z;
         int[] sides = new int[] { -1, 1 };
