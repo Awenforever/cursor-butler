@@ -17,6 +17,9 @@
   var attnFocus = '', attnJitT = 0, disturbCD = 0, disturbToy = null, attnSwitchT = 0;
   var lastSwatContact = false, probeT = 0, gazeT = 0, chaseOver = 0, chaseOverSign = 1;
   var windX = 0, windY = 0, windDrift = 0, lastLifeFX = null, lastLifeFY = null, lifeFrameSpd = 0, returnNudged = false;
+  var swatPlan = null; // { toy, catchIt, dodged, miss, dodgeAt } resolved before the paw lands
+  var swatResolve = null, chaseOverCD = 0;
+  var swatDodgeStreak = { bird: 0, butterfly: 0 }; // pity counter so the struggle animation is actually seen
   var steerPivot = false, steerRingAng = null;
   var frameScale = 0, frameYaw = 0, frameX = 0, frameY = 0, frameState = 'idle';
   var ballWin = 200;
@@ -414,6 +417,15 @@
     if (auto) autoSwatAt = -1;
     var target = auto ? lifeToy : nearestToyTo(e.x, e.y);
     if (!target) target = swatToy;
+    if (auto && swatResolve && swatResolve.toy === target) {
+      var sp = swatResolve; swatResolve = null; swatPlan = null;
+      if (sp.miss) { lastSwatContact = false; autoSwatAt = -1; if (lifeMode !== 'off' && lifeMode !== 'return') ev('life:miss-dodge:' + target); return; }
+      if (sp.catchIt) {
+        lastSwatContact = true; autoSwatAt = -1;
+        if (target === 'bird') { birdCatch(); return; }
+        if (target === 'butterfly') { flitCatch(); return; }
+      }
+    }
     if (target === 'bird') { birdSwipeHit(e); return; }
     if (target === 'butterfly') { flitSwipeHit(e); return; }
     var ball = target === 'paper' ? ballPaper : ballYarn;
@@ -730,12 +742,12 @@
   }
   function exitLife(){
     if (lifeMode === 'off' || lifeMode === 'return') return;
-    lifeMode = 'return'; hideHint = false; autoSwatAt = -9; returnNudged = false;
+    lifeMode = 'return'; hideHint = false; autoSwatAt = -9; returnNudged = false; swatPlan = null; swatResolve = null;
     if (TUNE && hasToy()) TUNE.sleepAfter = 1e9;
     ev('life:return');
   }
   function finishReturn(){
-    lifeMode = 'off'; hideHint = false; lifeT = 0; autoSwatAt = -9; returnNudged = false; steerPivot = false; steerRingAng = null;
+    lifeMode = 'off'; hideHint = false; lifeT = 0; autoSwatAt = -9; returnNudged = false; steerPivot = false; steerRingAng = null; swatPlan = null; swatResolve = null;
     vpInit = true; vpX = realX == null ? vpX : realX; vpY = realY == null ? vpY : realY;
     if (realX != null) rawMove(vpX, vpY);
     observeDur = lrand(LIFE.observeMin, LIFE.observeMax);
@@ -744,6 +756,7 @@
   function enterLife(forceToy){
     if (!hasToy() || (YA && YA.on)) return;
     if (realX != null) { vpX = realX; vpY = realY; vpInit = true; }
+    swatPlan = null; swatResolve = null;
     var p0 = catPos();
     lifeHomeX = p0.x; lifeHomeY = p0.y; lifeStuckT = 0; nearSwats = 0;
     if (forceToy && enabledToys().indexOf(forceToy) >= 0) { lifeToy = forceToy; swatToy = forceToy; attnFocus = forceToy; attnDecay[forceToy] = Math.min(attnDecay[forceToy], 0.75); }
@@ -756,6 +769,25 @@
     swatSide = rnd() < 0.5 ? 0 : 1;
     ev('life:start');
   }
+  function birdPreDodge(){
+    if (!bird || bird.state !== 'perch') return false;
+    birdStartFly(true);         // instant flush: white wings snap open and it is well clear before the paw lands
+    bird.tuck = 0;
+    spawnFeather(1 + (rnd() < 0.5 ? 1 : 0), true);
+    ev('bird:dodge');
+    return true;
+  }
+  function flitPreDodge(){
+    if (!flit || flit.state === 'caught') return false;
+    flitStartFlee();
+    // burst away immediately (the normal flee steer ramps up smoothly and would still be under the paw at hit time)
+    var K = flitScale(), sp = flit.speed * (0.95 + 0.25 * K) * 1.35;
+    var dx = flit.tx - flit.x, dy = flit.ty - flit.y, dl = Math.hypot(dx, dy) || 1;
+    flit.vx = dx / dl * sp; flit.vy = dy / dl * sp * 0.85; flit.vh = 150 * K;
+    flit.h = Math.max(flit.h, 6 * K);
+    ev('butterfly:dodge');
+    return true;
+  }
   function enterWindup(){
     // Freeze the aim point once and hold the hotspot still: chasing a still-moving toy during windup
     // previously dragged the cat sideways while its body was still turning (drift/sideways walk).
@@ -763,12 +795,27 @@
     windX = clampv(tp.x, 6, WW - 6); windY = clampv(tp.y, 6, WH - 6);
     windDrift = 0; swatToy = lifeToy; lifeSit(1.0);
     lifeMode = 'windup'; lifeT = 0; windT = lrand(0.22, 0.36);
+    if (lifeToy === 'bird' || lifeToy === 'butterfly') {
+      // Base catch chance + pity: after consecutive dodges the next pounce is increasingly likely to connect, so
+      // the player reliably sees the struggle animation without every swat succeeding.
+      var baseCp = lifeToy === 'bird' ? 0.42 : 0.30;
+      var cp = Math.min(0.96, baseCp + swatDodgeStreak[lifeToy] * 0.22);
+      var willCatch = swatDodgeStreak[lifeToy] >= 2 || rnd() < cp;   // after 2 dodges the 3rd pounce always connects
+      if (willCatch) swatDodgeStreak[lifeToy] = 0;
+      else swatDodgeStreak[lifeToy] = Math.min(2, swatDodgeStreak[lifeToy] + 1);
+      swatPlan = { toy: lifeToy, catchIt: willCatch, dodged: false, miss: false, dodgeAt: willCatch ? 1e9 : Math.max(0.06, windT - lrand(0.07, 0.12)) };
+    } else swatPlan = null;
     vpInit = true; vpX = windX; vpY = windY;
     rawMove(windX, windY);
     ev('life:windup');
   }
   function doSwat(){
     swatToy = lifeToy;
+    if (swatPlan && swatPlan.toy === lifeToy) {
+      if (!swatPlan.catchIt) { swatPlan.miss = true; swatPlan.dodged = true; ev('life:swat-miss:' + lifeToy); }
+      swatResolve = { toy: lifeToy, catchIt: swatPlan.catchIt, miss: swatPlan.miss, expireAt: simT + 0.6 };
+    } else swatResolve = null;
+    playLeft = Math.max(playLeft, 0.9);   // finish the 0.17s paw swing even if play time just expired
     var px = windX, py = windY, p = catPos();
     var side = (swatSide++ % 2 === 0) ? 'left' : 'right';
     var d = Math.hypot(px - p.x, py - p.y) || 1;
@@ -783,33 +830,33 @@
     for (var i = 0; i < list.length; i++) { if (r < list[i][1]) return list[i][0]; r -= list[i][1]; }
     return list[list.length - 1][0];
   }
-  function startChase(){ lifeSit(1.0); chaseOver = 0; lifeMode = 'chase'; lifeT = 0; ev('life:chase'); }
-  function startProbe(){ lifeSit(0.36); lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); holdTowardToy(lastDt); ev('life:probe'); }
-  function startGaze(){ lifeSit(0.36); lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(2.2, 4.6); holdTowardToy(lastDt); ev('life:gaze'); }
+  function startChase(){ lifeSit(1.0); chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; ev('life:chase'); }
+  function startProbe(){ lifeSit(0.36); swatPlan = null; lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); holdTowardToy(lastDt); ev('life:probe'); }
+  function startGaze(){ lifeSit(0.36); swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(2.2, 4.6); holdTowardToy(lastDt); ev('life:gaze'); }
   function holdTowardToy(dt){
     dt = dt || lastDt || 0.016;
     var tp = toyPoint();
     ringPointer(tp.x, tp.y, dt, 5.2, false);
   }
   function startStalk(){
-    lifeSit(0.6);
+    lifeSit(0.6); swatPlan = null;
     lifeMode = 'stalk'; lifeT = 0; stalkDur = lrand(1.1, 2.9);
     holdTowardToy(lastDt);
     ev('life:stalk');
   }
   function startPause(){
-    lifeSit(0.36);
+    lifeSit(0.36); swatPlan = null;
     lifeMode = 'pause'; lifeT = 0; pauseT = lrand(0.7, 2.4);
     // keep the hotspot where it is: the cat settles in place and idles/sits
     ev('life:pause');
   }
   function startWander(){
-    lifeSit(1.0);
+    lifeSit(1.0); swatPlan = null;
     lifeMode = 'wander'; lifeT = 0; wanderLegs = 1 + (rnd() < 0.4 ? 1 : 0);
     pickWanderPoint(); ev('life:wander');
   }
   function startWanderFar(){
-    lifeSit(1.0);
+    lifeSit(1.0); swatPlan = null;
     lifeMode = 'wander'; lifeT = 0; wanderLegs = 2;
     var p = catPos(), m = 110;
     for (var k = 0; k < 16; k++) {
@@ -894,6 +941,7 @@
       // look-around (which otherwise turns the seated cat's body away and makes it shuffle sideways).
       TUNE.faceAfter = (lifeMode === 'off' || lifeMode === 'return' || lifeMode === 'find') ? TUNE0.faceAfter : 1e9;
     }
+    if (swatResolve && simT > swatResolve.expireAt + 0.6) { swatResolve = null; }
     if (lifeMode === 'off') {
       idleT += dt;
       if (!(YA && YA.on)) {
@@ -917,7 +965,7 @@
         lifeStuckT += dt;
         if (lifeStuckT > LS(30)) { ev('life:leave'); goTired(); return; }
       } else lifeStuckT = 0;
-      if (playLeft <= 0 && lifeMode !== 'windup' && lifeMode !== 'gaze' && lifeMode !== 'probe') {
+      if (playLeft <= 0 && !(autoSwatAt >= 0 && simT - autoSwatAt < 0.9) && lifeMode !== 'windup' && lifeMode !== 'gaze' && lifeMode !== 'probe') {
         if ((lifeToy === 'bird' || lifeToy === 'butterfly') && bdToToy() < 760 * catScale()) { startGaze(); return; }
         if (rnd() < 0.25) { startWander(); playLeft = LS(16 + rnd() * 12); return; }
         goTired(); return;
@@ -946,23 +994,26 @@
         var wrest = nativeRest(wux, wuy);
         var nowTp = toyPoint(), drift = Math.hypot(nowTp.x - windX, nowTp.y - windY);
         var bv = ballSpeed(), swR = wrest + (lifeToy === 'butterfly' ? 44 : 28);
-        // Abort if the toy rolls/flies away from the frozen aim point (or a ball is still rolling fast).
-        var ballFast = (lifeToy !== 'bird' && lifeToy !== 'butterfly') && (bv > 65 || (ballPaper && false));
-        if (drift > 22 || ballFast || wbd > wrest + 96) {
-          lifeMode = 'chase'; lifeT = 0; chaseOver = 0; break;
+        var plan = swatPlan && swatPlan.toy === lifeToy ? swatPlan : null;
+        // Non-catch outcome: the prey notices the crouch/swing a moment BEFORE the paw lands and really dodges;
+        // the committed paw then swats the frozen empty spot and toyHit ignores it.
+        if (plan && !plan.catchIt && !plan.dodged && lifeT >= plan.dodgeAt) {
+          plan.dodged = true;
+          var dodged = lifeToy === 'bird' ? birdPreDodge() : flitPreDodge();
+          ev('life:pre-dodge:' + lifeToy + (dodged ? '' : ':none'));
         }
-        // keep the frozen hotspot still AND feed pointerMove every frame (zero velocity sample), otherwise
-        // the controller keeps stale cursor velocity and slides the cat past the pointer.
+        var ballFast = (lifeToy !== 'bird' && lifeToy !== 'butterfly') && (bv > 65);
+        var abort = plan && !plan.catchIt && plan.dodged ? (wbd > wrest + 96) : (drift > 22 || ballFast || wbd > wrest + 96);
+        if (abort) { swatPlan = null; lifeMode = 'chase'; lifeT = 0; chaseOver = 0; break; }
+        // keep the frozen hotspot still AND feed pointerMove every frame (zero velocity sample)
         windX = clampv(windX, 6, WW - 6); windY = clampv(windY, 6, WH - 6);
         rawMove(windX, windY);
         var calm = lifeFrameSpd < 42 && facingDot(windX, windY) > 0.78 && frameState !== 'run';
         if (wbd <= swR) {
           if (lifeT >= windT && calm && bv < 55) { doSwat(); break; }
-          // The controller starts an idle look-around 0.5s after the last pointer activity; if the cat has not
-          // settled/faced the target by then, re-approach/chase instead of waiting while it turns away.
-          if (lifeT > Math.max(windT + 0.15, 0.44)) { lifeMode = 'chase'; lifeT = 0; chaseOver = 0; break; }
+          if (lifeT > Math.max(windT + 0.15, 0.44)) { swatPlan = null; lifeMode = 'chase'; lifeT = 0; chaseOver = 0; break; }
         } else if (lifeT > Math.max(windT + 0.15, 0.44)) {
-          lifeMode = 'chase'; lifeT = 0; chaseOver = 0;
+          swatPlan = null; lifeMode = 'chase'; lifeT = 0; chaseOver = 0;
         }
         break;
       }
@@ -990,24 +1041,19 @@
         if (lifeT >= gazeT) goTired();
         break;
       case 'chase': {
-        if (bd <= rest + 12) {
-          if (preyStill() && closeCalm(tp.x, tp.y)) { enterWindup(); break; }
-          // hold the hotspot on the target and let the cat settle/finish its turn; if the target leaves, resume
+        var chaseSpd = LIFE.runV * 0.60;
+        var stillPrey = preyStill();
+        if (stillPrey && bd <= rest + 12) {
+          if (closeCalm(tp.x, tp.y)) { enterWindup(); break; }
+          // stationary target: hold the hotspot still; the cat has already been eased down to a slow creep
           rawMove(clampv(tp.x, 6, WW - 6), clampv(tp.y, 6, WH - 6));
           break;
         }
-        var chaseSpd = LIFE.runV * 0.60;
-        var fastPrey = lifeToy === 'bird' ? (bird && bird.state === 'fly') : lifeToy === 'butterfly' ? (flit && flit.state === 'flee') : ballSpeed() > 260;
-        if (chaseOver > 0) {
-          chaseOver -= dt;
-          var lead = 78 * catScale();
-          var ox2 = tp.x + bux * lead + (-buy) * chaseOverSign * lead * 0.7;
-          var oy2 = tp.y + buy * lead + bux * chaseOverSign * lead * 0.7;
-          steerTo(ox2, oy2, chaseSpd * 1.2, dt);
-          break;
-        }
-        if (fastPrey && bd < 190 * catScale() && rnd() < dt * 0.85) { chaseOver = lrand(0.20, 0.34); chaseOverSign = rnd() < .5 ? -1 : 1; ev('life:overshoot'); break; }
-        steerTo(tp.x, tp.y, chaseSpd, dt);
+        // Smooth distance-based throttle: full run far away, easing continuously down to a stalking pace near a
+        // moving target (or a slow creep into swat range for a stationary one). No pounce-stop-pounce or abrupt
+        // heel-braking, so the chase reads as one continuous run -> stalk -> pounce.
+        var ease = stillPrey ? clampv((bd - rest) / (170 * catScale()), 0.14, 1) : clampv((bd - rest) / (190 * catScale()), 0.16, 1);
+        steerTo(tp.x, tp.y, chaseSpd * ease, dt);
         if (bd > 520 * catScale() && lifeT > 4.0 && enabledToys().length > 1) {
           attnSwitchT -= dt;
           if (attnSwitchT <= 0) { attnSwitchT = 2.2; if (maybeSwitchToy(0.10)) { startChase(); break; } }
@@ -1383,7 +1429,7 @@
     var catchR = 106 * K;
     if (bird.state === 'caught') return;
     if (bird.state === 'perch') {
-      if (dd < catchR && rnd() < 0.15) { birdCatch(); lastSwatContact = true; return; }
+      if (dd < catchR && rnd() < 0.28) { birdCatch(); lastSwatContact = true; return; }
       if (dd < catchR + 46 * K) { spawnFeather(1 + Math.floor(rnd() * 2), true); lastSwatContact = true; ev('bird:dodge'); birdScare(false); }
       return;
     }
@@ -1418,6 +1464,8 @@
     if (bird.blink > 0) bird.blink = Math.max(0, bird.blink - dt * 6.5);
     bird.prevX = bird.x;
     if (bird.state === 'perch') {
+      var keepForSwat = !!(swatPlan && swatPlan.toy === 'bird' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
+      if (keepForSwat) { bird.hopT = 0; bird.h = 0; bird.stepAmt = 0; bird.nextFlyT = Math.max(bird.nextFlyT, 0.9); }
       bird.peckT -= dt; bird.lookT -= dt; bird.stepT -= dt; bird.nextFlyT -= dt;
       bird.ruffleT -= dt; bird.neckT -= dt; bird.tiltT -= dt; bird.jawT -= dt;
       var hopP = 0;
@@ -1461,7 +1509,7 @@
       bird.neck += (bird.neckTarget - bird.neck) * Math.min(1, dt * 3.2);
       bird.tilt += (bird.tiltTarget - bird.tilt) * Math.min(1, dt * 5);
       bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * 2.8);
-      if (bird.stepT <= 0 && bird.hopT <= 0) {
+      if (!keepForSwat && bird.stepT <= 0 && bird.hopT <= 0) {
         bird.stepT = lrand(3.2, 7.0);
         var sl = lrand(8, 22) * K;
         var nx = bird.x + Math.cos(bird.yaw) * sl, ny = bird.y + Math.sin(bird.yaw) * sl * VA;
@@ -1487,7 +1535,7 @@
       bird.y = clampv(bird.y, 110, Math.max(111, WH - 56));
       var scareR = 34 * sc * K; // keep below cat stand-off so a stalking cat can actually reach windup before the bird flushes
       if (Math.hypot(frameX - bird.x, frameY - bird.y) < scareR) { birdScare(false); return; }
-      if (bird.nextFlyT <= 0 && bird.hopT <= 0) {
+      if (!keepForSwat && bird.nextFlyT <= 0 && bird.hopT <= 0) {
         if (bird.chainLeft <= 0 && rnd() < 0.36) bird.chainLeft = 1;
         birdScare(true);
       }
@@ -2015,7 +2063,7 @@
     var dg = Math.hypot(fg.x - e.x, fg.y - e.y);
     if (dvis < 92 * K || dg < 98 * K) {
       lastSwatContact = true;
-      if (rnd() < 0.05) { flitCatch(); return; }
+      if (rnd() < 0.12) { flitCatch(); return; }
       flitStartFlee(); ev('butterfly:dodge');
     }
   }
@@ -2033,7 +2081,7 @@
     flit.gy = flit.y;
     var cd = Math.hypot(frameX - flit.x, frameY - flit.gy);
     var scareR = (flit.state === 'bask' ? 34 : 42) * sc * K;
-    if (flit.state !== 'flee') {
+    if (flit.state !== 'flee' && flit.state !== 'caught') {
       if (cd < scareR) flit.alert += dt * (flit.state === 'bask' ? 2.4 : 1.5);
       else flit.alert = Math.max(0, flit.alert - dt * 1.8);
       if (flit.alert > flit.alertLim) { flit.alert = 0; flitStartFlee(); }
@@ -2068,7 +2116,9 @@
       flit.yaw += normAngle(flit.yawT - flit.yaw) * Math.min(1, dt * 6);
       flit.pitchF += (-0.2 - flit.pitchF) * Math.min(1, dt * 4);
       flit.rollB += (0 - flit.rollB) * Math.min(1, dt * 5);
-      flit.baskT -= dt;
+      var keepForSwatF = !!(swatPlan && swatPlan.toy === 'butterfly' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
+      if (!keepForSwatF) flit.baskT -= dt;
+      else flit.baskT = Math.max(flit.baskT, 0.8);
       if (flit.baskT <= 0) { flit.state = 'flutter'; flit.flapAmp = 1; flit.t = 0; flitPickTarget(); ev('butterfly:takeoff'); }
       return;
     }
