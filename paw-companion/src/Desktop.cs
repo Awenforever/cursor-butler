@@ -175,6 +175,7 @@ partial class DesktopCat : Form
     double birdFlyT, birdFlyDur = 1, birdFlyMax = 60, birdCurve = 1, birdWob = 20, birdWobPh, birdSX, birdSY, birdSH, birdTX, birdTY;
     double birdFlap, birdFlapPh;
     int birdDir = 1;
+    double birdYaw, birdYawT, birdPrevYawT, birdFlapA = 0.1;
     double birdStruggleT, birdStruggleDur = 1.4, birdNextFeather;
     bool birdEscape;
     // alive 3D butterfly toy (never caught: flutter / bask / flee)
@@ -182,6 +183,7 @@ partial class DesktopCat : Form
     int flitState; // 0 flutter, 1 flee, 2 bask
     double flitX, flitY, flitH, flitTX, flitTY, flitTH, flitVX, flitVY, flitVH, flitT, flitDur = 1, flitPh;
     double flitFlapPh, flitFlapAmp = 1, flitGlide = 1, flitTilt, flitRoll, flitAlert, flitAlertLim = .3, flitBaskT = 6, flitSpeed = 85, flitFlee = 0, flitSize = 1;
+    double flitYaw, flitYawT, flitPrevYawT, flitPitchF = -0.5;
     int flitDir = 1, flitPal;
     Random lifeRng = new Random();
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -767,6 +769,7 @@ partial class DesktopCat : Form
     }
     double LifeRng01() { return lifeRng.NextDouble(); }
     static double ClampD(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
+    static double NormAngle(double a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
     void BirdReset()
     {
         double aw = toyAreaW, ah = toyAreaH;
@@ -779,6 +782,8 @@ partial class DesktopCat : Form
         birdLookT = LifeRnd(1.0, 2.8); birdLook = 0; birdLookTarget = 0; birdStepT = LifeRnd(1.6, 3.6); birdStepPh = 0; birdStepAmt = 0;
         birdBlinkT = LifeRnd(1.5, 4.5); birdBlink = 0; birdTail = 0; birdCrest = 0; birdTailFan = 0.3;
         birdPitch = 0; birdRoll = 0; birdEscape = false;
+        double baseYaw = lifeRng.Next(2) == 0 ? 0 : Math.PI;
+        birdYaw = baseYaw + LifeRnd(-0.75, 0.75); birdYawT = birdYaw; birdPrevYawT = birdYaw; birdFlapA = 0.1;
         birdStruggleT = 0; birdNextFeather = 0; birdStruggleDur = 1.4;
         toyBirdOv.Feathers.Clear();
     }
@@ -801,7 +806,7 @@ partial class DesktopCat : Form
     {
         if (birdState != 0) return;
         birdState = 1; birdT = 0; birdReact = LifeRnd(0.10, 0.26);
-        birdHopT = 0; birdPeck = 0; birdGlide = 1; birdFold = 1; birdFlap = 0.3; birdFlapPh = 0;
+        birdHopT = 0; birdPeck = 0; birdGlide = 1; birdFold = 1; birdFlap = 0.3; birdFlapPh = 0; birdFlapA = 0.35; birdPitch = 0; birdRoll = 0;
         LifeLog("bird flush");
     }
     void BirdStartFly(bool escape)
@@ -829,15 +834,16 @@ partial class DesktopCat : Form
         birdFlyMax = (escape ? LifeRnd(100, 150) : LifeRnd(56, 100)) * K;
         birdCurve = (LifeRng01() < .5 ? -1 : 1) * LifeRnd(0.5, 1.4);
         birdWob = LifeRnd(16, 46) * K; birdWobPh = LifeRnd(0, Math.PI * 2); birdEscape = escape;
-        birdGlide = 1; birdFold = 1; birdFlapPh = 0; birdPitch = 0; birdRoll = 0; birdTailFan = 0.95; birdCrest = -0.2;
-        if (bxT < sx - 4) birdDir = -1; else if (bxT > sx + 4) birdDir = 1;
+        birdGlide = 1; birdFold = 1; birdFlapPh = 0; birdPitch = 0; birdRoll = 0; birdTailFan = 0.95; birdCrest = -0.2; birdFlapA = 0.12;
+        birdDir = bxT < sx ? -1 : 1;
+        birdYawT = Math.Atan2((byT - sy) / 0.3746, bxT - sx); birdPrevYawT = birdYawT;
         LifeLog(escape ? "bird escape" : "bird fly");
     }
     void BirdCatch()
     {
         if (birdState == 3) return;
         birdState = 3; birdT = 0; birdStruggleT = 0; birdStruggleDur = LifeRnd(1.15, 1.8); birdNextFeather = 0;
-        toyBirdOv.Feathers.Clear(); birdH = 20 * dpi; birdPitch = 0; birdFold = 0; birdTailFan = 1;
+        toyBirdOv.Feathers.Clear(); birdH = 20 * dpi; birdPitch = 0; birdFold = 0; birdTailFan = 1; birdFlapA = 0.2;
         SpawnFeathers(12 + lifeRng.Next(7), true);
         LifeLog("bird caught");
     }
@@ -898,16 +904,31 @@ partial class DesktopCat : Form
             if (birdPeck > 0) birdPeck = Math.Max(0, birdPeck - dt * 3.2);
             if (birdPeckT <= 0 && birdHopT <= 0) { birdPeckT = LifeRnd(1.6, 4.6); birdPeck = 1; }
             if (birdHopWait <= 0 && birdHopT <= 0) { birdHopWait = LifeRnd(2.2, 6.0); birdHopT = 0.34; }
-            if (birdLookT <= 0) { birdLookT = LifeRnd(1.8, 4.6); birdLookTarget = (LifeRng01() - 0.5) * 2; if (LifeRng01() < 0.45) birdDir = LifeRng01() < .5 ? -1 : 1; }
+            if (birdLookT <= 0) {
+                birdLookT = LifeRnd(1.8, 4.6); birdLookTarget = (LifeRng01() - 0.5) * 2;
+                if (LifeRng01() < 0.55) {
+                    if (LifeRng01() < 0.8) {
+                        if (LifeRng01() < .5) birdYawT = LifeRnd(-0.2, 0.8);
+                        else birdYawT = Math.PI + LifeRnd(-0.8, 0.2);
+                    } else birdYawT = LifeRnd(-Math.PI, Math.PI);
+                    birdDir = Math.Cos(birdYawT) >= 0 ? 1 : -1;
+                }
+            }
             birdLook += (birdLookTarget - birdLook) * Math.Min(1, dt * 4.5);
-            if (birdStepT <= 0 && birdHopT <= 0) { birdStepT = LifeRnd(2.4, 5.4); birdHopWait = Math.Min(birdHopWait, 0.25); birdX = ClampD(birdX + birdDir * LifeRnd(12, 36) * K, 50 * K, Math.Max(51 * K, aw - 50 * K)); }
+            birdYaw += NormAngle(birdYawT - birdYaw) * Math.Min(1, dt * 3.2);
+            if (birdStepT <= 0 && birdHopT <= 0) {
+                birdStepT = LifeRnd(2.4, 5.4); birdHopWait = Math.Min(birdHopWait, 0.25);
+                double sl = LifeRnd(12, 34) * K;
+                birdX = ClampD(birdX + Math.Cos(birdYaw) * sl, 50 * K, Math.Max(51 * K, aw - 50 * K));
+                birdY = ClampD(birdY + Math.Sin(birdYaw) * sl * 0.3746, 90 * K, Math.Max(91 * K, ah - 50 * K));
+            }
             birdStepAmt += ((birdHopT > 0 ? 1.0 : 0.0) - birdStepAmt) * Math.Min(1, dt * 9);
             birdStepPh += dt * 12 * birdStepAmt;
             birdFlap = 0.06 + Math.Sin(birdT * 1.7) * 0.015;
             birdFold = 1; birdGlide = 0;
             birdTailFan = 0.25 + Math.Sin(birdT * 1.3) * 0.05 + birdPeck * 0.15;
-            birdPitch = birdPeck > 0 ? Math.Sin(birdPeck * Math.PI) * 0.22 : 0;
-            birdRoll = 0; birdCrest = Math.Sin(birdT * 2.1) * 0.12;
+            birdPitch += (0 - birdPitch) * Math.Min(1, dt * 8);
+            birdRoll += (0 - birdRoll) * Math.Min(1, dt * 8); birdFlapA = 0.08 + Math.Sin(birdT * 1.7) * 0.03; birdCrest = Math.Sin(birdT * 2.1) * 0.12;
             birdY = ClampD(birdY, 90 * K, Math.Max(91 * K, ah - 50 * K));
             if (Math.Sqrt((cxp - birdX) * (cxp - birdX) + (cyp - birdY) * (cyp - birdY)) < 118 * K) BirdScare();
             return;
@@ -918,7 +939,7 @@ partial class DesktopCat : Form
             birdFlapPh += dt * 30;
             birdFlap = Math.Sin(birdFlapPh); birdFold = 1 - 0.78 * tp; birdGlide = 1;
             birdH = Math.Max(birdH, tp * 9 * K);
-            birdTailFan = 0.5 + tp * 0.5; birdPitch = -tp * 0.22; birdCrest = -tp * 0.25;
+            birdTailFan = 0.5 + tp * 0.5; birdPitch += (0.34 * tp - birdPitch) * Math.Min(1, dt * 10); birdRoll += (0 - birdRoll) * Math.Min(1, dt * 8); birdFlapA = 0.15 + Math.Sin(birdFlapPh) * 0.75; birdCrest = -tp * 0.25;
             if (birdT >= birdReact) BirdStartFly(false);
             return;
         }
@@ -926,7 +947,8 @@ partial class DesktopCat : Form
         {
             birdStruggleT += dt; birdFlapPh += dt * 44; birdFlap = Math.Sin(birdFlapPh);
             birdRoll = Math.Sin(birdStruggleT * 21) * 0.30; birdPitch = Math.Sin(birdStruggleT * 15) * 0.16;
-            birdFold = 0; birdTailFan = 1; birdEscape = false; birdLook = 0;
+            birdFold = 0; birdTailFan = 1; birdEscape = false; birdLook = 0; birdFlapA = 0.2 + Math.Sin(birdFlapPh) * 0.85;
+            birdYaw += NormAngle(Math.PI * 0.5 - birdYaw) * Math.Min(1, dt * 2.2);
             birdX = ClampD(cxp + Math.Sin(kitten.path.yaw) * 20 * K, 40 * K, Math.Max(41 * K, aw - 40 * K));
             birdY = ClampD(cyp + 10 * K, 80 * K, Math.Max(81 * K, ah - 40 * K));
             birdH = 24 * K + Math.Abs(Math.Sin(birdStruggleT * 17)) * 5 * K;
@@ -937,6 +959,7 @@ partial class DesktopCat : Form
         if (birdState == 2)
         {
             birdFlyT += dt;
+            double ox = birdX, oy = birdY, oh = birdH;
             double u = Math.Min(1, birdFlyT / birdFlyDur), su = u * u * (3 - 2 * u);
             double dx = birdTX - birdSX, dy = birdTY - birdSY;
             double dl = Math.Sqrt(dx * dx + dy * dy) + 1e-6, px = -dy / dl, py = dx / dl;
@@ -952,14 +975,24 @@ partial class DesktopCat : Form
             birdFold += (0 - birdFold) * Math.Min(1, dt * 12);
             birdFlapPh += dt * (birdEscape ? 35 : 28);
             birdFlap = Math.Sin(birdFlapPh) * birdGlide;
-            double pitchT = (u < 0.35 ? -0.12 : (u > 0.8 ? 0.12 : 0.0));
-            birdPitch += (pitchT - birdPitch) * Math.Min(1, dt * 8);
-            birdRoll = 0; birdTailFan = 0.85 + Math.Sin(birdFlyT * 6) * 0.12; birdCrest = -0.15;
-            birdDir = dx < -2 ? -1 : (dx > 2 ? 1 : birdDir);
+            double ivx = (birdX - ox) / Math.Max(dt, 0.004), ivy = (birdY - oy) / Math.Max(dt, 0.004), ivh = (birdH - oh) / Math.Max(dt, 0.004);
+            double iwz = ivy / 0.3746, gsp = Math.Sqrt(ivx * ivx + iwz * iwz);
+            if (gsp > 22 * K) birdYawT = Math.Atan2(iwz, ivx);
+            birdYaw += NormAngle(birdYawT - birdYaw) * Math.Min(1, dt * 6.5);
+            double turnRate = NormAngle(birdYawT - birdPrevYawT) / Math.Max(dt, 0.004);
+            birdPrevYawT = birdYawT;
+            double rollT = ClampD(-turnRate * 0.14, -0.42, 0.42);
+            birdRoll += (rollT - birdRoll) * Math.Min(1, dt * 5);
+            double pitchT = ClampD(Math.Atan2(ivh, Math.Max(50 * K, Math.Sqrt(ivx * ivx + ivy * ivy))), -0.48, 0.48);
+            if (u < 0.35) pitchT += 0.10;
+            birdPitch += (pitchT - birdPitch) * Math.Min(1, dt * 7);
+            birdFlapA = 0.12 + Math.Sin(birdFlapPh) * birdGlide * 1.05;
+            birdTailFan = 0.85 + Math.Sin(birdFlyT * 6) * 0.12; birdCrest = -0.15;
+            birdDir = Math.Cos(birdYaw) >= 0 ? 1 : -1;
             if (u > 0.86) { birdFold += (1 - birdFold) * Math.Min(1, dt * 10); birdFlap *= 0.55; birdFlapPh += dt * 6; }
             if (u >= 1)
             {
-                birdState = 0; birdH = 0; birdT = 0; birdPitch = 0; birdRoll = 0; birdFold = 1; birdGlide = 0;
+                birdState = 0; birdH = 0; birdT = 0; birdPitch = 0; birdRoll = 0; birdFold = 1; birdGlide = 0; birdFlapA = 0.1;
                 birdStepT = LifeRnd(1.2, 3.2); birdPeckT = LifeRnd(0.4, 1.6); birdLookT = LifeRnd(0.9, 2.4); birdHopWait = LifeRnd(0.5, 1.8); birdHopT = 0.26;
                 LifeLog("bird perch");
             }
@@ -980,6 +1013,7 @@ partial class DesktopCat : Form
         flitFlapPh = LifeRnd(0, Math.PI * 2); flitFlapAmp = 1; flitGlide = 1; flitTilt = 0; flitRoll = 0;
         flitSpeed = LifeRnd(62, 108); flitFlee = 0; flitSize = LifeRnd(0.86, 1.14); flitPal = lifeRng.Next(3);
         flitBaskT = LifeRnd(4, 9); flitAlert = 0; flitAlertLim = LifeRnd(0.18, 0.5);
+        flitYaw = LifeRnd(-Math.PI, Math.PI); flitYawT = flitYaw; flitPrevYawT = flitYaw; flitPitchF = -0.5; flitRoll = 0;
         toyFlitOv.Dusts.Clear();
     }
     void FlitPickTarget()
@@ -1015,6 +1049,7 @@ partial class DesktopCat : Form
         if (btx < 0) { int s = fromX > aw * 0.5 ? -1 : 1; btx = ClampD(fromX + s * 320 * K, 60 * K, Math.Max(61 * K, aw - 60 * K)); bty = ClampD(fromY - 100 * K, 110 * K, Math.Max(111 * K, ah - 70 * K)); }
         flitState = 1; flitAlert = 0; flitTX = btx; flitTY = bty; flitTH = LifeRnd(110, 175) * K;
         flitDur = LifeRnd(1.0, 1.9); flitT = 0; flitSpeed = LifeRnd(300, 420);
+        flitYawT = Math.Atan2((bty - fromY) / 0.3746, btx - fromX);
         if (btx < fromX - 4 * K) flitDir = -1; else if (btx > fromX + 4 * K) flitDir = 1;
         double fsy = flitY - flitH - 6 * K;
         for (int i = 0; i < 5; i++)
@@ -1062,6 +1097,9 @@ partial class DesktopCat : Form
             flitFlapPh += dt * 2.6;
             flitFlapAmp += (0.45 - flitFlapAmp) * Math.Min(1, dt * 5);
             flitTilt = Math.Sin(flitT * 1.2) * 0.08;
+            flitYaw += NormAngle(flitYawT - flitYaw) * Math.Min(1, dt * 6);
+            flitPitchF += (0 - flitPitchF) * Math.Min(1, dt * 4);
+            flitRoll += (0 - flitRoll) * Math.Min(1, dt * 5);
             flitBaskT -= dt;
             if (flitBaskT <= 0) { flitState = 0; flitFlapAmp = 1; flitT = 0; FlitPickTarget(); LifeLog("butterfly takeoff"); }
             return;
@@ -1086,6 +1124,15 @@ partial class DesktopCat : Form
         if (Math.Abs(flitVX) > 12 * K) flitDir = flitVX < 0 ? -1 : 1;
         flitRoll += (ClampD(flitVY * 0.004, -0.32, 0.32) - flitRoll) * Math.Min(1, dt * 5);
         flitTilt += (ClampD(-flitVY * 0.002, -0.2, 0.2) - flitTilt) * Math.Min(1, dt * 5);
+        double hwx = flitVX, hwz = flitVY / 0.3746, hsp = Math.Sqrt(hwx * hwx + hwz * hwz);
+        if (hsp > 14 * K) flitYawT = Math.Atan2(hwz, hwx);
+        flitYaw += NormAngle(flitYawT - flitYaw) * Math.Min(1, dt * 9);
+        double ftr = NormAngle(flitYawT - flitPrevYawT) / Math.Max(dt, 0.004);
+        flitPrevYawT = flitYawT;
+        double frollT = ClampD(-ftr * 0.16, -0.45, 0.45) + Math.Sin(flitT * 6.7 + flitPh) * 0.06;
+        flitRoll += (frollT - flitRoll) * Math.Min(1, dt * 6);
+        double fleanT = -(0.5 + 0.5 * Math.Min(1, hsp / (90 * K)));
+        flitPitchF += (fleanT - flitPitchF) * Math.Min(1, dt * 5);
         double rate = flitState == 1 ? 26 : (14 + Math.Sin(flitT * 0.9 + flitPh) * 2.5);
         double gl = (flitState != 1 && Math.Sin(flitT * 1.3 + flitPh * 2) > 0.72) ? 0.35 : 1.0;
         flitGlide += (gl - flitGlide) * Math.Min(1, dt * (gl < 1 ? 6 : 3));
@@ -1872,7 +1919,7 @@ partial class DesktopCat : Form
                     if (ToyOn("bird") && birdPlaced)
                     {
                         double bcx = area.X + birdX, bcy = area.Y + birdY - birdH - 8 * dpi;
-                        toyBirdOv.BirdDir = birdDir; toyBirdOv.BirdPitch = (float)birdPitch; toyBirdOv.BirdRoll = (float)birdRoll;
+                        toyBirdOv.BirdDir = birdDir; toyBirdOv.BirdPitch = (float)birdPitch; toyBirdOv.BirdRoll = (float)birdRoll; toyBirdOv.BirdYaw = (float)birdYaw; toyBirdOv.BirdFlapA = (float)birdFlapA;
                         toyBirdOv.BirdFlap = (float)birdFlap; toyBirdOv.BirdFold = (float)birdFold; toyBirdOv.BirdTail = (float)birdTail; toyBirdOv.BirdTailFan = (float)birdTailFan;
                         toyBirdOv.BirdPeck = (float)birdPeck; toyBirdOv.BirdLook = (float)birdLook; toyBirdOv.BirdBlink = (float)birdBlink; toyBirdOv.BirdCrest = (float)birdCrest;
                         toyBirdOv.BirdStepPh = (float)birdStepPh; toyBirdOv.BirdStepAmt = (float)birdStepAmt; toyBirdOv.BirdH = (float)birdH;
@@ -1886,6 +1933,7 @@ partial class DesktopCat : Form
                         toyFlitOv.FlitDir = flitDir; toyFlitOv.FlitPal = flitPal; toyFlitOv.FlitSize = (float)flitSize;
                         toyFlitOv.FlitH = (float)flitH; toyFlitOv.FlitT = (float)flitT; toyFlitOv.FlitFlapPh = (float)flitFlapPh; toyFlitOv.FlitFlapAmp = (float)flitFlapAmp;
                         toyFlitOv.FlitTilt = (float)flitTilt; toyFlitOv.FlitRoll = (float)flitRoll; toyFlitOv.FlitState = flitState;
+                        toyFlitOv.FlitYaw = (float)flitYaw; toyFlitOv.FlitPitch = (float)flitPitchF; toyFlitOv.FlitRollB = (float)flitRoll;
                         toyFlitOv.Step(new Point((int)Math.Round(fcx), (int)Math.Round(fcy)), (float)fcx, (float)fcy, (float)dpi, clip);
                     }
                     else toyFlitOv.HideOverlay();
