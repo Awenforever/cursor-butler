@@ -37,9 +37,9 @@
   var destX = 0, destY = 0, fixX = 0, fixY = 0;
   var lifeHomeX = 0, lifeHomeY = 0, lifeStuckT = 0, swatAnchorX = 0, swatAnchorY = 0, nearSwats = 0;
   var TUNE = (typeof CatController !== 'undefined' && CatController.TUNE) ? CatController.TUNE : null;
-  var TUNE0 = TUNE ? { sitAfter: TUNE.sitAfter, sleepAfter: TUNE.sleepAfter, faceAfter: TUNE.faceAfter } : null;
+  var TUNE0 = TUNE ? { sitAfter: TUNE.sitAfter, sleepAfter: TUNE.sleepAfter, faceAfter: TUNE.faceAfter, back: TUNE.back, lead: TUNE.lead ? TUNE.lead.slice() : null } : null;
   var LIFE = {
-    observeMin: 42, observeMax: 75,
+    observeMin: 6, observeMax: 12,
     playMin: 300, playMax: 480,
     wakePlayMin: 18, wakePlayMax: 42,
     sleepQuietMin: 45, sleepQuietMax: 140, wakeChance: 0.62,
@@ -66,7 +66,7 @@
   function applyTune(){
     if (!TUNE || !TUNE0) return;
     if (hasToy()) { TUNE.sitAfter = 1.0; TUNE.sleepAfter = 1e9; }
-    else { TUNE.sitAfter = TUNE0.sitAfter; TUNE.sleepAfter = TUNE0.sleepAfter; TUNE.faceAfter = TUNE0.faceAfter; }
+    else { TUNE.sitAfter = TUNE0.sitAfter; TUNE.sleepAfter = TUNE0.sleepAfter; TUNE.faceAfter = TUNE0.faceAfter; if (TUNE0.back != null) TUNE.back = TUNE0.back; if (TUNE0.lead) TUNE.lead = TUNE0.lead; }
   }
 
   // ---------------- Canvas2D shim factory (per-sink numeric command stream) ----------------
@@ -559,40 +559,55 @@
   // native hotspot stand-off (screen px) of the controller for a direction: the cat settles with the hotspot
   // exactly this far ahead of its root toward the toy.
   function nativeRest(bux, buy){ return bodyR() / dirF(bux, buy); }
-  // The CatController tows its root toward the cursor independently of body yaw (natural for a real mouse,
-  // ugly when a scripted hotspot flips behind the cat). steerTo() advances the hotspot only when the goal is
-  // in front; otherwise it walks the hotspot around a stand-off ring near the cat so the cat turns in place
-  // before running — body yaw then always matches actual travel direction.
+  // The CatController's pointer tow ignores body yaw: when the hotspot is off-axis it slides the root
+  // sideways/backwards around the stand-off ring. Scripted steering therefore sets the heading directly and
+  // keeps the (hidden) hotspot exactly on the facing ray; the controller still supplies native gait/footwork.
   function targetYawOf(tx, ty){
     var p = catPos();
     return Math.atan2(tx - p.x, (ty - p.y) / GROUND_DV);
   }
-  function vpRingAngle(){
-    var p = catPos(), dx = vpX - p.x, dy = vpY - p.y;
-    if (Math.hypot(dx, dy) < 6) return frameYaw;
-    return Math.atan2(dx, dy / GROUND_DV);
+  function setCtrlYaw(y){
+    y = normAngle(y);
+    if (ctrl && typeof ctrl.setYaw === 'function') {
+      ctrl.setYaw(y);
+      frameYaw = y;
+    }
+  }
+  function scriptedDrive(tx, ty, speed, dt, stopDist){
+    tx = clampv(tx, 6, WW - 6); ty = clampv(ty, 6, WH - 6);
+    dt = Math.max(dt || lastDt || 0.016, 0.001);
+    var p = catPos(), dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy) || 1;
+    var tYaw = Math.atan2(dx, dy / GROUND_DV);
+    var err = normAngle(tYaw - frameYaw), absErr = Math.abs(err);
+    var maxTurn = 6.5;
+    var ny = frameYaw + clampv(err, -maxTurn * dt, maxTurn * dt);
+    setCtrlYaw(ny);
+    var arrived = stopDist != null && d <= stopDist;
+    var spd = 0;
+    if (!arrived && speed > 0) {
+      // slow naturally in sharp turns so the body never skids sideways
+      var align = 0.25 + 0.75 * (0.5 + 0.5 * Math.cos(err));
+      spd = speed * clampv(align, 0.25, 1);
+    }
+    var sc = catScale(), ex = 0;
+    if (spd > 1) {
+      var k = sc * 0.81 * (1 - Math.exp(-dt / 0.026)) / dt;
+      ex = clampv(spd / Math.max(1, k), 0, 18);
+    }
+    var D = 41.8 + ex;
+    var px = frameX + Math.sin(ny) * D * sc;
+    var py = frameY + Math.cos(ny) * D * sc * GROUND_DV;
+    rawMove(px, py);
+    return arrived;
   }
   function ringPointer(tx, ty, dt, omega, jitter){
-    var p = catPos(), tYaw = targetYawOf(tx, ty);
-    var sx = Math.sin(tYaw), sy = Math.cos(tYaw) * GROUND_DV, sl = Math.hypot(sx, sy) || 1;
-    var ux = sx / sl, uy = sy / sl, rr = nativeRest(ux, uy);
-    rawMove(p.x + ux * rr, p.y + uy * rr);
+    scriptedDrive(tx, ty, 0, dt || lastDt, null);
     return true;
   }
   function steerTo(tx, ty, speed, dt){
-    tx = clampv(tx, 6, WW - 6); ty = clampv(ty, 6, WH - 6);
-    var p = catPos(), dx = tx - p.x, dy = ty - p.y;
-    var tYaw = Math.atan2(dx, dy / GROUND_DV), yawErr = normAngle(tYaw - frameYaw), absErr = Math.abs(yawErr);
-    if (steerPivot) {
-      if (absErr < 0.42) steerPivot = false;
-    } else if (absErr > 0.85) {
-      steerPivot = true;
-    }
-    if (steerPivot) {
-      ringPointer(tx, ty, dt, 0, false);
-      return false;
-    }
-    return glideTo(tx, ty, speed, dt);
+    var p = catPos(), dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy) || 1;
+    var stop = nativeRest(dx / d, dy / d) + 8;
+    return scriptedDrive(tx, ty, speed, dt, stop);
   }
   function lifeToyBall(){
     if (lifeToy === 'paper') return ballPaper;
@@ -890,6 +905,28 @@
     destX = bestX; destY = bestY;
     ev('life:tired');
   }
+  function pickStrollPoint(){
+    var p = catPos(), m = 110;
+    for (var k = 0; k < 12; k++) {
+      var a = rnd() * TAU, d = lrand(130, 320);
+      var tx = clampv(p.x + Math.cos(a) * d, m, Math.max(m + 1, WW - m));
+      var ty = clampv(p.y + Math.sin(a) * d, m, Math.max(m + 1, WH - m));
+      if (Math.hypot(tx - p.x, ty - p.y) > 100 || k === 11) { destX = tx; destY = ty; return; }
+    }
+  }
+  function beginStroll(){
+    hideHint = true; swatPlan = null;
+    if (frameState === 'sleep' || frameState === 'lieDown' || frameState === 'wake' || frameState === 'sit') {
+      var p = catPos(), dx = vpX - p.x, dy = vpY - p.y, dl = Math.hypot(dx, dy), ux, uy;
+      if (dl > 6) { ux = dx / dl; uy = dy / dl; }
+      else { ux = Math.sin(frameYaw); uy = Math.cos(frameYaw) * GROUND_DV; var ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul; }
+      rawMove(clampv(vpX + ux * 28, 8, WW - 8), clampv(vpY + uy * 28, 8, WH - 8));
+      lifeMode = 'strollwake'; lifeT = 0; ev('life:stroll-wake'); return;
+    }
+    lifeMode = 'stroll'; lifeT = 0; wanderLegs = 1 + (rnd() < 0.6 ? 1 : 0);
+    var p2 = catPos(); lifeHomeX = p2.x; lifeHomeY = p2.y;
+    pickStrollPoint(); ev('life:stroll');
+  }
   function startSleepRoutine(){
     lifeSit(0.32);
     lifeMode = 'tosleep'; lifeT = 0;
@@ -940,6 +977,13 @@
       // During autonomous play/gaze/windup keep the controller focused on the toy; disable its 0.5s idle
       // look-around (which otherwise turns the seated cat's body away and makes it shuffle sideways).
       TUNE.faceAfter = (lifeMode === 'off' || lifeMode === 'return' || lifeMode === 'find') ? TUNE0.faceAfter : 1e9;
+      // Scripted steering keeps the hotspot collinear with the heading itself; the controller's stand-off
+      // "back" correction and pointer-velocity lead would otherwise skid the root sideways when turning.
+      var scriptedLife = lifeMode !== 'off';
+      if (TUNE0.back != null) TUNE.back = scriptedLife ? 0 : TUNE0.back;
+      if (TUNE0.lead) TUNE.lead = scriptedLife ? [0, 0] : TUNE0.lead;
+      TUNE.sitAfter = scriptedLife ? 1e9 : (hasToy() ? 1.0 : TUNE0.sitAfter);
+      TUNE.sleepAfter = scriptedLife ? 1e9 : (hasToy() ? 1e9 : TUNE0.sleepAfter);
     }
     if (swatResolve && simT > swatResolve.expireAt + 0.6) { swatResolve = null; }
     if (lifeMode === 'off') {
@@ -949,7 +993,7 @@
           var nearT = nearFlyToy(150 * catScale());
           if (nearT && rnd() < dt * 0.22) { disturbToy = nearT; disturbCD = 14; idleT = 0; enterLife(nearT); ev('life:disturb=' + nearT); return; }
         }
-        if (idleT >= LS(observeDur)) enterLife();
+        if (idleT >= LS(observeDur)) { if (hasToy()) enterLife(); else beginStroll(); }
       }
       return;
     }
@@ -983,7 +1027,7 @@
         if (bd <= rest + 14) {
           if (!preyStill()) { startChase(); break; }
           if (closeCalm(tp.x, tp.y)) { enterWindup(); break; }
-          rawMove(clampv(tp.x, 6, WW - 6), clampv(tp.y, 6, WH - 6));
+          ringPointer(tp.x, tp.y, dt);
           break;
         }
         if ((lifeToy === 'bird' || lifeToy === 'butterfly') && bd > 250 * catScale()) { startChase(); break; }
@@ -1007,7 +1051,7 @@
         if (abort) { swatPlan = null; lifeMode = 'chase'; lifeT = 0; chaseOver = 0; break; }
         // keep the frozen hotspot still AND feed pointerMove every frame (zero velocity sample)
         windX = clampv(windX, 6, WW - 6); windY = clampv(windY, 6, WH - 6);
-        rawMove(windX, windY);
+        ringPointer(windX, windY, dt);
         var calm = lifeFrameSpd < 42 && facingDot(windX, windY) > 0.78 && frameState !== 'run';
         if (wbd <= swR) {
           if (lifeT >= windT && calm && bv < 55) { doSwat(); break; }
@@ -1045,8 +1089,8 @@
         var stillPrey = preyStill();
         if (stillPrey && bd <= rest + 12) {
           if (closeCalm(tp.x, tp.y)) { enterWindup(); break; }
-          // stationary target: hold the hotspot still; the cat has already been eased down to a slow creep
-          rawMove(clampv(tp.x, 6, WW - 6), clampv(tp.y, 6, WH - 6));
+          // stationary target: turn in place instead of dragging the root toward an off-axis hotspot
+          ringPointer(tp.x, tp.y, dt);
           break;
         }
         // Smooth distance-based throttle: full run far away, easing continuously down to a stalking pace near a
@@ -1068,6 +1112,29 @@
           if (maybeSwitchToy(0.05)) { startChase(); break; }
           var w2 = chooseAfter([['chase', 0.62], ['probe', 0.08], ['wander', 0.18], ['pause', 0.12]]);
           if (w2 === 'chase') startChase(); else if (w2 === 'probe') startProbe(); else if (w2 === 'wander') startWander(); else startPause();
+        }
+        break;
+      case 'strollwake':
+        if (frameState === 'idle' || frameState === 'walk' || frameState === 'sit') {
+          lifeMode = 'stroll'; lifeT = 0; wanderLegs = 1 + (rnd() < 0.6 ? 1 : 0);
+          var pw = catPos(); lifeHomeX = pw.x; lifeHomeY = pw.y;
+          pickStrollPoint(); ev('life:stroll');
+        } else if (lifeT > 5) {
+          lifeMode = 'stroll'; lifeT = 0; wanderLegs = 1; pickStrollPoint(); ev('life:stroll');
+        }
+        break;
+      case 'stroll':
+        {
+          var sArr = steerTo(destX, destY, LIFE.slowV, dt);
+          if (sArr) {
+            if (wanderLegs > 1) { wanderLegs--; pickStrollPoint(); lifeT = 0; break; }
+            lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(0.8, 2.2);
+          } else if (lifeT > 12) { lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(0.8, 2.2); }
+        }
+        break;
+      case 'strollpause':
+        if (lifeT >= pauseT) {
+          if (hasToy()) enterLife(); else beginStroll();
         }
         break;
       case 'wander':
@@ -1237,7 +1304,7 @@
   }
   function next(dt, draw){
     simT += dt;
-    if (hasToy()) lifeTick(dt);
+    lifeTick(dt);
     var fr = ctrl.update(dt);
     frameScale = fr.scale; frameYaw = fr.pose.root.yaw; frameX = fr.x; frameY = fr.y; frameState = fr.state;
     var catGroundZ = frameY / VA;
@@ -1339,10 +1406,11 @@
     bird = {
       x: bx, y: by, h: 0, state: 'perch', t: 0, flyT: 0, flyDur: 1,
       sx: bx, sy: by, sh: 0, tx: bx, ty: by, flyMaxH: 60, curve: 1, wob: 20, wobPh: 0,
-      react: lrand(0.12, 0.28), escape: false, autoTakeoff: false, chainLeft: 0, nextFlyT: lrand(1.6, 3.6),
+      react: lrand(0.12, 0.28), escape: false, autoTakeoff: false, chainLeft: 0, nextFlyT: lrand(10, 22),
       dir: rnd() < .5 ? -1 : 1, yaw: 0, yawT: 0, prevYawT: 0, pitch: 0, roll: 0, flapA: 0.1, turnV: 0,
       flap: 0.06, flapPhase: 0, fold: 1, glide: 1,
       peck: 0, peckT: lrand(0.5, 1.8), peckRepeat: 0, hopT: 0, hopDur: 0.30, hopSX: bx, hopSY: by, hopTX: bx, hopTY: by,
+      walkT: 0, walkDur: 0.9, walkSX: bx, walkSY: by, walkTX: bx, walkTY: by, walkPauseT: lrand(0.8, 1.9),
       lookT: lrand(1.0, 2.8), look: 0, lookTarget: 0, stepT: lrand(1.6, 3.6), stepPh: 0, stepAmt: 0,
       neck: 0.08, neckTarget: 0.08, neckT: lrand(1.2, 2.6),
       tilt: 0, tiltTarget: 0, tiltT: lrand(1.4, 3.2),
@@ -1373,9 +1441,9 @@
   function birdScare(fromAuto){
     if (!bird || bird.state !== 'perch') return;
     bird.state = 'takeoff'; bird.t = 0; bird.react = fromAuto ? lrand(0.16, 0.32) : lrand(0.10, 0.26);
-    bird.hopT = 0; bird.peck = 0; bird.glide = 1; bird.fold = 0.94; bird.flap = 0.3; bird.flapPhase = 0; bird.flapA = 0.32; bird.pitch = 0; bird.roll = 0;
+    bird.hopT = 0; bird.walkT = 0; bird.peck = 0; bird.glide = 1; bird.fold = 0.94; bird.flap = 0.3; bird.flapPhase = 0; bird.flapA = 0.32; bird.pitch = 0; bird.roll = 0;
     bird.autoTakeoff = !!fromAuto; bird.ruffleV = 0; bird.ruffle = 0; bird.chirp = 0;
-    if (fromAuto) bird.nextFlyT = 999; else { bird.chainLeft = 0; bird.nextFlyT = lrand(2.8, 6.4); }
+    if (fromAuto) bird.nextFlyT = 999; else { bird.chainLeft = 0; bird.nextFlyT = lrand(8, 18); }
     ev(fromAuto ? 'bird:takeoff' : 'bird:flush');
   }
   function birdStartFly(escape){
@@ -1465,30 +1533,38 @@
     bird.prevX = bird.x;
     if (bird.state === 'perch') {
       var keepForSwat = !!(swatPlan && swatPlan.toy === 'bird' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
-      if (keepForSwat) { bird.hopT = 0; bird.h = 0; bird.stepAmt = 0; bird.nextFlyT = Math.max(bird.nextFlyT, 0.9); }
-      bird.peckT -= dt; bird.lookT -= dt; bird.stepT -= dt; bird.nextFlyT -= dt;
+      if (keepForSwat) { bird.hopT = 0; bird.walkT = 0; bird.h = 0; bird.stepAmt = 0; bird.nextFlyT = Math.max(bird.nextFlyT, 0.9); }
+      bird.peckT -= dt; bird.lookT -= dt; bird.walkPauseT -= dt; bird.nextFlyT -= dt;
       bird.ruffleT -= dt; bird.neckT -= dt; bird.tiltT -= dt; bird.jawT -= dt;
-      var hopP = 0;
+      var hopP = 0, moving = false, walking = false;
       if (bird.hopT > 0) {
-        bird.hopT -= dt;
+        bird.hopT -= dt; moving = true;
         hopP = Math.min(1, 1 - Math.max(0, bird.hopT) / Math.max(0.05, bird.hopDur));
         var hs = hopP * hopP * (3 - 2 * hopP);
         // glide the body along the short hop instead of teleporting forward then bobbing in place
         bird.x = bird.hopSX + (bird.hopTX - bird.hopSX) * hs;
         bird.y = bird.hopSY + (bird.hopTY - bird.hopSY) * hs;
-        bird.h = Math.sin(hopP * Math.PI) * 2.3 * K;
-        if (bird.hopT <= 0) { bird.x = bird.hopTX; bird.y = bird.hopTY; bird.h = 0; hopP = 0; }
+        bird.h = Math.sin(hopP * Math.PI) * 2.6 * K;
+        if (bird.hopT <= 0) { bird.x = bird.hopTX; bird.y = bird.hopTY; bird.h = 0; hopP = 0; moving = false; }
+      } else if (bird.walkT > 0) {
+        bird.walkT -= dt; moving = true; walking = true;
+        var wp = Math.min(1, 1 - Math.max(0, bird.walkT) / Math.max(0.05, bird.walkDur));
+        var ws = wp * wp * (3 - 2 * wp);
+        bird.x = bird.walkSX + (bird.walkTX - bird.walkSX) * ws;
+        bird.y = bird.walkSY + (bird.walkTY - bird.walkSY) * ws;
+        bird.h = Math.abs(Math.sin(bird.stepPh)) * 0.45 * K;
+        if (bird.walkT <= 0) { bird.x = bird.walkTX; bird.y = bird.walkTY; bird.h = 0; moving = false; walking = false; }
       } else bird.h = 0;
       if (bird.peck > 0) {
         bird.peck = Math.max(0, bird.peck - dt * 3.3);
         if (bird.peck <= 0 && bird.peckRepeat > 0) { bird.peckRepeat--; bird.peck = 1; }
       }
-      if (bird.peckT <= 0 && bird.hopT <= 0 && bird.peck <= 0) {
+      if (bird.peckT <= 0 && !moving && bird.peck <= 0) {
         bird.peckT = lrand(2.6, 6.0); bird.peck = 1; bird.peckRepeat = rnd() < 0.4 ? 1 : 0;
       }
       if (bird.lookT <= 0) {
         bird.lookT = lrand(2.0, 5.2); bird.lookTarget = (rnd() - 0.5) * 2;
-        if (rnd() < 0.5) {
+        if (!moving && rnd() < 0.5) {
           if (rnd() < 0.8) {
             if (rnd() < .5) bird.yawT = lrand(-0.15, 0.75);
             else bird.yawT = Math.PI + lrand(-0.75, 0.15);
@@ -1508,35 +1584,61 @@
       bird.look += (bird.lookTarget - bird.look) * Math.min(1, dt * 3.8);
       bird.neck += (bird.neckTarget - bird.neck) * Math.min(1, dt * 3.2);
       bird.tilt += (bird.tiltTarget - bird.tilt) * Math.min(1, dt * 5);
-      bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * 2.8);
-      if (!keepForSwat && bird.stepT <= 0 && bird.hopT <= 0) {
-        bird.stepT = lrand(3.2, 7.0);
-        var sl = lrand(8, 22) * K;
-        var nx = bird.x + Math.cos(bird.yaw) * sl, ny = bird.y + Math.sin(bird.yaw) * sl * VA;
-        if (nx > 54 && nx < WW - 54 && ny > 110 && ny < WH - 56) {
-          bird.hopSX = bird.x; bird.hopSY = bird.y; bird.hopTX = nx; bird.hopTY = ny;
-          bird.hopT = bird.hopDur = lrand(0.22, 0.32);
-        } else { bird.yawT = normAngle(bird.yaw + Math.PI + lrand(-0.6, 0.6)); }
+      bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * (walking ? 6.0 : 2.8));
+      // Real songbirds spend most of their time walking and hopping on the ground; only occasionally take off.
+      if (!keepForSwat && !moving && bird.walkPauseT <= 0) {
+        var mrand = rnd();
+        if (mrand < 0.70) {
+          var mAng = bird.yaw + lrand(-0.9, 0.9);
+          var mDist = lrand(34, 92) * K;
+          var mx = bird.x + Math.cos(mAng) * mDist, my = bird.y + Math.sin(mAng) * mDist * VA;
+          if (mx < 54 || mx > WW - 54 || my < 110 || my > WH - 56) {
+            mAng = rnd() * TAU - Math.PI;
+            mx = bird.x + Math.cos(mAng) * mDist; my = bird.y + Math.sin(mAng) * mDist * VA;
+          }
+          if (mx > 54 && mx < WW - 54 && my > 110 && my < WH - 56) {
+            bird.walkSX = bird.x; bird.walkSY = bird.y; bird.walkTX = mx; bird.walkTY = my;
+            bird.walkT = bird.walkDur = lrand(0.75, 1.5);
+            bird.yawT = Math.atan2((my - bird.y) / VA, mx - bird.x);
+            bird.dir = Math.cos(bird.yawT) >= 0 ? 1 : -1;
+            bird.walkPauseT = lrand(0.7, 2.0);
+          } else bird.walkPauseT = lrand(0.4, 0.9);
+        } else if (mrand < 0.90) {
+          var hAng = bird.yaw + lrand(-0.9, 0.9);
+          var hLen = lrand(16, 34) * K;
+          var hx = bird.x + Math.cos(hAng) * hLen, hy = bird.y + Math.sin(hAng) * hLen * VA;
+          if (hx > 54 && hx < WW - 54 && hy > 110 && hy < WH - 56) {
+            bird.hopSX = bird.x; bird.hopSY = bird.y; bird.hopTX = hx; bird.hopTY = hy;
+            bird.hopT = bird.hopDur = lrand(0.24, 0.38);
+            bird.yawT = Math.atan2((hy - bird.y) / VA, hx - bird.x);
+            bird.dir = Math.cos(bird.yawT) >= 0 ? 1 : -1;
+            bird.walkPauseT = lrand(0.8, 2.0);
+          } else bird.walkPauseT = lrand(0.4, 0.9);
+        } else {
+          bird.walkPauseT = lrand(0.9, 2.2);
+          if (bird.peckT > 0.2) bird.peckT = lrand(0.15, 0.5);
+        }
       }
-      bird.stepAmt += ((bird.hopT > 0 ? 1 : 0) - bird.stepAmt) * Math.min(1, dt * 9);
-      bird.stepPh += dt * 12 * bird.stepAmt;
+      bird.stepAmt += (((bird.hopT > 0 || bird.walkT > 0) ? 1 : 0) - bird.stepAmt) * Math.min(1, dt * 10);
+      bird.stepPh += dt * (walking ? 13.5 : 12) * bird.stepAmt;
       bird.flap = 0.06 + Math.sin(bird.t * 1.7) * 0.015;
       bird.fold = 1 - 0.25 * rEnv; bird.glide = 0.25 + 0.2 * rEnv;
       var peckAmt = Math.sin(Math.max(0, Math.min(1, bird.peck || 0)) * Math.PI);
-      bird.tailFan = 0.26 + Math.sin(bird.t * 1.3) * 0.05 + peckAmt * 0.10 + rEnv * 0.30;
-      bird.tail += ((0.04 + Math.sin(bird.t * 1.1) * 0.05 + peckAmt * 0.16) - bird.tail) * Math.min(1, dt * 6);
-      bird.tailWag += ((Math.sin(bird.t * 1.9) * 0.20 + Math.sin(bird.t * 0.7) * 0.08) - bird.tailWag) * Math.min(1, dt * 6);
+      bird.tailFan = 0.26 + Math.sin(bird.t * 1.3) * 0.05 + peckAmt * 0.10 + rEnv * 0.30 + (walking ? 0.08 : 0);
+      bird.tail += ((0.04 + Math.sin(bird.t * 1.1) * 0.05 + peckAmt * 0.16 + (walking ? Math.sin(bird.stepPh) * 0.05 : 0)) - bird.tail) * Math.min(1, dt * 6);
+      bird.tailWag += ((Math.sin(bird.t * 1.9) * (walking ? 0.34 : 0.20) + Math.sin(bird.t * 0.7) * 0.08) - bird.tailWag) * Math.min(1, dt * 6);
       bird.sweep += (0 - bird.sweep) * Math.min(1, dt * 8);
       bird.tuck += (0 - bird.tuck) * Math.min(1, dt * 8);
-      bird.pitch += (Math.sin(hopP * Math.PI) * 0.12 - bird.pitch) * Math.min(1, dt * 10);
-      bird.roll += (0 - bird.roll) * Math.min(1, dt * 8);
+      var walkLean = walking ? Math.sin(bird.stepPh * 2) * 0.035 : 0;
+      bird.pitch += (Math.sin(hopP * Math.PI) * 0.12 + walkLean - bird.pitch) * Math.min(1, dt * 10);
+      bird.roll += ((walking ? Math.sin(bird.stepPh) * 0.04 : 0) - bird.roll) * Math.min(1, dt * 8);
       bird.flapA = 0.07 + Math.sin(bird.t * 1.7) * 0.025 + (rEnv > 0.01 ? Math.sin(bird.t * 42) * 0.16 * rEnv : 0);
       bird.crest = Math.sin(bird.t * 2.1) * 0.12 + (bird.chirp > 0 ? 0.22 : 0);
       bird.y = clampv(bird.y, 110, Math.max(111, WH - 56));
       var scareR = 34 * sc * K; // keep below cat stand-off so a stalking cat can actually reach windup before the bird flushes
       if (Math.hypot(frameX - bird.x, frameY - bird.y) < scareR) { birdScare(false); return; }
-      if (!keepForSwat && bird.nextFlyT <= 0 && bird.hopT <= 0) {
-        if (bird.chainLeft <= 0 && rnd() < 0.36) bird.chainLeft = 1;
+      if (!keepForSwat && bird.nextFlyT <= 0 && bird.hopT <= 0 && bird.walkT <= 0) {
+        if (bird.chainLeft <= 0 && rnd() < 0.16) bird.chainLeft = 1;
         birdScare(true);
       }
       return;
@@ -1632,13 +1734,13 @@
         bird.state = 'perch'; bird.h = 0; bird.t = 0; bird.pitch = 0; bird.roll = 0; bird.fold = 1; bird.glide = 0; bird.flapA = 0.1;
         bird.sweep = 0; bird.tailWag = 0; bird.tuck = 0; bird.ruffleV = 0; bird.chirp = 0; bird.jaw = 0.04;
         bird.neck = 0.08; bird.neckTarget = 0.08; bird.tilt = 0; bird.tiltTarget = 0; bird.look = 0; bird.peck = 0; bird.tail = 0.04;
-        bird.stepT = lrand(1.2, 3.2); bird.peckT = lrand(0.5, 1.8); bird.lookT = lrand(0.9, 2.4); bird.hopT = 0;
+        bird.stepT = lrand(1.2, 3.2); bird.peckT = lrand(0.5, 1.8); bird.lookT = lrand(0.9, 2.4); bird.hopT = 0; bird.walkT = 0; bird.walkPauseT = lrand(0.8, 1.9);
         bird.ruffleT = lrand(3.4, 6.8); bird.jawT = lrand(1.4, 3.6); bird.neckT = lrand(1.2, 2.6); bird.tiltT = lrand(1.4, 3.2);
         if (bird.autoTakeoff) {
           bird.autoTakeoff = false;
-          if (bird.chainLeft > 0) { bird.chainLeft--; bird.nextFlyT = lrand(0.22, 0.55); }
-          else bird.nextFlyT = lrand(2.6, 6.4);
-        } else bird.nextFlyT = lrand(2.8, 6.6);
+          if (bird.chainLeft > 0) { bird.chainLeft--; bird.nextFlyT = lrand(0.45, 0.9); }
+          else bird.nextFlyT = lrand(10, 24);
+        } else bird.nextFlyT = lrand(10, 24);
         ev('bird:perch');
       }
       return;
@@ -3008,7 +3110,7 @@
     o.attn = { yarn: Math.round((attn.yarn || 0) * 1000) / 1000, paper: Math.round((attn.paper || 0) * 1000) / 1000, bird: Math.round((attn.bird || 0) * 1000) / 1000, butterfly: Math.round((attn.butterfly || 0) * 1000) / 1000 };
     if (toyFlags.yarn && ballYarn) { var cy = ballYarn.center(); o.yarn = { x: Math.round(ballYarn.b.x), z: Math.round(ballYarn.b.z), y: Math.round(ballYarn.b.y), vx: Math.round(ballYarn.b.vx), vz: Math.round(ballYarn.b.vz), cx: Math.round(cy.x), cy: Math.round(cy.y) }; }
     if (toyFlags.paper && ballPaper) { var cp = ballPaper.center(); o.paper = { x: Math.round(ballPaper.b.x), z: Math.round(ballPaper.b.z), y: Math.round(ballPaper.b.y), vx: Math.round(ballPaper.b.vx), vz: Math.round(ballPaper.b.vz), cx: Math.round(cp.x), cy: Math.round(cp.y), roll: Math.round(paperSim.roll * 100) / 100, bob: Math.round(paperSim.bob * 10) / 10 }; }
-    if (toyFlags.bird && bird) { o.bird = bird.state; o.bx = Math.round(bird.x); o.by = Math.round(bird.y); o.bh = Math.round(bird.h); o.bdir = bird.dir; o.feathers = bird.feathers.length; }
+    if (toyFlags.bird && bird) { o.bird = bird.state; o.bx = Math.round(bird.x); o.by = Math.round(bird.y); o.bh = Math.round(bird.h); o.bdir = bird.dir; o.feathers = bird.feathers.length; o.bwalk = bird.walkT > 0 ? 1 : 0; o.bhop = bird.hopT > 0 ? 1 : 0; o.bstep = Math.round((bird.stepAmt || 0) * 100) / 100; }
     if (toyFlags.butterfly && flit) { o.butterfly = flit.state; o.fx = Math.round(flit.x); o.fy = Math.round(flit.y); o.fh = Math.round(flit.h); o.fdir = flit.dir; o.fpal = flit.pal; }
     var b0 = lifeToyBall();
     if (b0) { o.r = b0.b.r; o.x = b0.b.x; o.z = b0.b.z; o.y = b0.b.y; o.vx = b0.b.vx; o.vz = b0.b.vz; var c0 = b0.center(); o.cx = c0.x; o.cy = c0.y; }
