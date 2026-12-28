@@ -22,6 +22,18 @@
 - **猫玩球/蝶**：追逐热点速度从 1.12×runV 降至 0.82×runV（≈353px/s）；拍击瞄准改用鸟/蝶可视屏幕坐标（不再瞄地面影子）；注意力衰减与抖动减半、watch/chase/stalk/pause 切换概率降至 0.05–0.10、远距切换阈值提高并延长间隔，更专注。
 - **V8 动作表**：新增第三张六动作表 `gemini/n2_action_pose_sheet_v4.jpg`（双手交叠胸前/侧卧小憩/俯身拨水/振翅回旋/托腮好奇/静谧漂浮入睡），累计 18 个参考动作。
 - **2D→3D 方案调研**：汇总 Tripo/Meshy/Rodin/AssetFurnace(TRELLIS.2+Pixal3D+SkinTokens+UniRig)/Mixamo/Cascadeur/Motion2MixamoRig 等成熟路线与取舍，推荐「多图/T-pose 图生3D + 自动绑骨 + 动作重定向」两段式；云端工具因需账号/积分仅调研比较、未逐一执行。
+## v5.2.0 追加 8（2026-12-28 · 猫转向/追姿/唤醒原位修复 + 热点跟手确认 + 四玩具全开 60fps + 小鸟跳跃/啄地 + V8 本地2mv）
+- **猫“侧躺漂移/追逐姿态乱”根因与修复（runtime.js）**：
+  - 根因：CatController 的根位移会无视身体朝向直接被模拟指针“拖走”（真实鼠标下自然，但脚本虚拟热点会突变）；上一版 `windup` 每帧把指针贴到仍在滚动的球/飞行的鸟蝶上、`approach/chase` 在猫尚未停稳转向时就进入蓄力，停下 0.5s 后控制器还会自动 idle look-around 让身体转离目标并在热点周围绕动；`return` 时热点以 1.68×runV 滑走会把仍处于 wake/lieDown 姿态的猫直接拖过桌面（用户截图的黑猫侧躺漂移就是 sleep/tosleep→return 的 wake 阶段）。
+  - 修复：新增 `steerTo()`——目标在正前方 ±49° 内才推进热点，否则把热点放到猫的 stand-off 圆环上（`ringPointer`，按目标方位每帧 hold，零速度样本）让猫原地转向后再走；`holdTowardToy` 同用圆环保持；`TUNE.faceAfter=1e9` 仅在自主玩法/凝视/蓄力期间禁用 idle look-around（off/return/find 恢复 0.5s）；`approach/chase` 到达 stand-off 后须 `preyStill + closeCalm`（帧速度<48px/s、朝向点积>0.80、非 run/wake）才进入 `windup`，否则原地 hold 等待；`windup` 进入时冻结 `windX/windY` 并**每帧喂同坐标 pointerMove**（避免控制器沿用旧指针速度继续滑行），目标漂移>22px 或球速>65 立即中止回 chase；达标后按冻结坐标 `press`，指针全程 0 跳变；`rawMove/doSwat` 不再调用 `pointerLeave`；修正 `lifeStuckT` 仅在 approach/chase 真正静止卡住时才累计（不再在玩具靠近出生点时 30s 后莫名放弃）。
+  - **return 唤醒重写**：若 frameState 为 sleep/lieDown/wake，热点先不移动，沿猫→热点朝向向外轻推 28px 触发 fast-wake（对齐向前的小幅 lurch），等 wake 结束（回到 idle）后热点才以 1.0×runV 通过 steerTo 滑回真实光标；VM 验证 sleep→move：wake 阶段 `ang=0`、位移对齐，run 阶段 0–15° 收敛到 0°，不再侧躺横移。
+  - 验证：全玩具 VM 65s：windup 期间位移错向帧 0、每帧指针跳变 0（鸟 11 次/蝶 0–4 次拍击全在 `st=idle` 或停稳态，bd 23–61px）；`chase|run` 平均夹角 2.7–3.5°、`tired` 1.2°、`wander` 3–5°、`gaze/find` 位移错向 0；仅转向起步瞬间有 ~0.1s 的快速拧身。
+  - **真机整屏视觉验收（valentines，2048×1152，录 125 帧）**：抓取 helper 自己生命周期的整屏序列（out_liveverify/out_livesleep）确认：①星形热点隐藏/显示与真实光标一致，光标移到物理 (520,750) 后每一帧星心精确在 (520,750)；②sleep→移动鼠标后猫从右侧原地 wake 然后正常奔跑向左，无侧躺漂移；③life 中 chase/返程夹爪/走位姿势与朝向一致（不再只看 toy 小窗裁剪图）。
+- **热点“不跟鼠标”定位**：热点代码本身按 `GetCursorPos` 每帧绘制在真实光标处（实测星心 0px 误差）；用户感知延迟主要来自 helper 单线程在“4 玩具全开+life”时掉到 ~31fps，加上远程 GameViewer 画面延迟；另外自主生活期间热点会**按设计隐藏**，鼠标一移动立即重新显示。性能修复见下。
+- **四玩具全开回到 ~60fps**：纸团折痕/纤维/褶皱面改为按色阶+深度带批量 path（≈130→15 条绘制指令，单纸团 47.7→61.4fps）；玩具浮层默认 1× crisp-AA（保留 `JADE_TOY_SS=2` 可选 2× 超采样），valentines 预览：bird 60.6 / butterfly 60.4 / paper 61.3 / yarn 61.1 / **all4 267 帧/4.60s=58.0fps**；真机全开 status：61.9fps（早段）、53–58fps（运行中）；恢复 canonical（yarn）62.9fps。
+- **小鸟跳跃/点头修正（runtime + Paw 同步）**：跳跃改为 0.22–0.32s 内沿位移插值滑行 8–22px + 2.3px 小弧 + 前倾，不再“先瞬移位置再原地上下浮动”；啄食由 0.44rad 点头改为真正啄地（颈部前倾 ~58°、头部同步下移 3.9 单位，使喙尖到达脚底 y≈-13；啄食时取消 look/tilt 偏移），偶发连啄两下；空闲抬颈点头频率减半、幅度减小（2.6–5.4s 一次，0.18–0.40）；Paw 端同步 hop 插值与更深的啄地头部下移。
+- **V8 本地模型（进行中）**：调研结论 8GB 4060 Ti 首选 Pixal3D(ComfyUI int8+lowvram)/AssetFurnace，TRELLIS.2 需 A100 24G+；先行下载并在 4060 Ti 上实测 Hunyuan3D-2mv-Turbo（4 视图多视图形状，4.93GB）+ VAE-2.0-Turbo（0.41GB），配合 `enable_model_cpu_offload` 以适配 8GB 显存；结果见下方追加 9。
+
 ## v5.2.0 追加 7（2026-12-28 · 小鸟自主飞行+多关节蒙皮 + 鸟蝶/纸团清晰度重做 + 拍击全程可视瞄准 + 36 动作表 + 云端报价调研）
 - **小鸟会自己飞了**：栖停新增 `nextFlyT`（1.6–3.6s 首次，落地后 2.6–6.6s，36% 概率连飞两段），到点自动 takeoff→fly→perch（`bird:takeoff/bird:fly/bird:perch`），不再只等猫/鼠标惊飞；被猫靠近仍会惊飞；飞行中加入高度起伏、二次曲线、转向 roll、俯仰 pitch、尾扇/尾摆与滑翔段；VM 90s 仿真：takeoff 15 / fly 22 / perch 22 / flush 7 / dodge 7，约 29% 时间在飞。
 - **小鸟可动关节扩充**：蒙皮骨架由 7 骨升至 20+ 骨：颈部/头部（look/neck 抬低头/peck 啄食/tilt 歪头 + 飞行时头部反向稳定）、下颌 `jaw`（张嘴鸣叫）、`crest` 冠羽；每侧翅膀 3 段——肩 `wIn`、腕 `wMid`、指端 `wTip`（副羽/初级飞羽分别绑定，腕/指端有相位滞后的屈伸与后掠）；5 根尾羽各自 `tail0..tail4` 独立骨骼（随 tailFan 开合、转向摆尾、roll 扭转）；双腿 `legU/legD` 大腿+小腿+趾（飞行收腿、栖停屈膝迈步）；栖停新增蓬羽 ruffle、偶发抖翅/鸣叫/歪头；纯垂直浮动 hop 彻底移除（仅与短步/转身配对的小幅跳）。

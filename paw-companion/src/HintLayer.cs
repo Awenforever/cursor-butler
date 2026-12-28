@@ -813,8 +813,9 @@ internal sealed class PawToyOverlay : PawLayerForm
     }
     void DrawBirdHead3D(float K, ProjFn P)
     {
-        double Hx = 9.8 + BirdPeck * 2.4, Hy = 9.8 - Math.Sin(BirdPeck * Math.PI * 0.5) * 4.2;
-        double look = BirdLook * 0.28, cl = Math.Cos(look), sl = Math.Sin(look);
+        double pkS = Math.Max(0, Math.Min(1, BirdPeck)), pk = Math.Sin(pkS * Math.PI);
+        double Hx = 9.8 + pk * 1.5, Hy = 9.8 - pk * 9.2 - BirdPeck * 1.2;
+        double look = BirdLook * 0.28 * (1 - 0.8 * pk), cl = Math.Cos(look), sl = Math.Sin(look);
         Func<double, double, double, Pj> hw = delegate(double x, double y, double z) { return P(Hx + x * cl + z * sl, Hy + y, -x * sl + z * cl); };
         Func<double, double, double, double[]> hn = delegate(double x, double y, double z)
         {

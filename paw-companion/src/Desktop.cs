@@ -175,6 +175,7 @@ partial class DesktopCat : Form
     double birdBlinkT = 2, birdBlink, birdTail, birdCrest = 0, birdTailFan = .3, birdPitch, birdRoll = 0, birdFold = 1, birdGlide;
     double birdFlyT, birdFlyDur = 1, birdFlyMax = 60, birdCurve = 1, birdWob = 20, birdWobPh, birdSX, birdSY, birdSH, birdTX, birdTY;
     double birdNextFlyT = 1.8, birdChainLeft; bool birdAutoTakeoff;
+    double birdHopSX, birdHopSY, birdHopTX, birdHopTY;
     double birdFlap, birdFlapPh;
     int birdDir = 1;
     double birdYaw, birdYawT, birdPrevYawT, birdFlapA = 0.1;
@@ -794,7 +795,7 @@ partial class DesktopCat : Form
         birdH = 0; birdState = 0; birdT = 0;
         birdDir = lifeRng.Next(2) == 0 ? 1 : -1;
         birdFlap = 0.06; birdFlapPh = 0; birdFold = 1; birdGlide = 1;
-        birdPeck = 0; birdPeckT = LifeRnd(0.5, 1.8); birdHopT = 0; birdHopWait = LifeRnd(1.0, 2.8);
+        birdPeck = 0; birdPeckT = LifeRnd(0.5, 1.8); birdHopT = 0; birdHopWait = 0; birdHopSX = birdX; birdHopSY = birdY; birdHopTX = birdX; birdHopTY = birdY;
         birdLookT = LifeRnd(1.0, 2.8); birdLook = 0; birdLookTarget = 0; birdStepT = LifeRnd(1.6, 3.6); birdStepPh = 0; birdStepAmt = 0;
         birdBlinkT = LifeRnd(1.5, 4.5); birdBlink = 0; birdTail = 0; birdCrest = 0; birdTailFan = 0.3;
         birdPitch = 0; birdRoll = 0; birdEscape = false; birdAutoTakeoff = false; birdChainLeft = 0; birdNextFlyT = LifeRnd(1.6, 3.8);
@@ -921,7 +922,7 @@ partial class DesktopCat : Form
         {
             birdH = 0;
             birdPeckT -= dt; birdLookT -= dt; birdStepT -= dt; birdNextFlyT -= dt;
-            if (birdHopT > 0) { birdHopT -= dt; double hp = 1 - Math.Max(0, birdHopT) / 0.34; birdH = Math.Sin(Math.Min(1, hp) * Math.PI) * 3.4 * K; }
+            if (birdHopT > 0) { birdHopT -= dt; double hp = Math.Min(1, 1 - Math.Max(0, birdHopT) / 0.28); double hs = hp * hp * (3 - 2 * hp); birdX = birdHopSX + (birdHopTX - birdHopSX) * hs; birdY = birdHopSY + (birdHopTY - birdHopSY) * hs; birdH = Math.Sin(hp * Math.PI) * 2.3 * K; if (birdHopT <= 0) { birdX = birdHopTX; birdY = birdHopTY; birdH = 0; } } else birdH = 0;
             if (birdPeck > 0) birdPeck = Math.Max(0, birdPeck - dt * 3.2);
             if (birdPeckT <= 0 && birdHopT <= 0) { birdPeckT = LifeRnd(1.6, 4.6); birdPeck = 1; }
             if (birdLookT <= 0) {
@@ -938,9 +939,10 @@ partial class DesktopCat : Form
             birdYaw += NormAngle(birdYawT - birdYaw) * Math.Min(1, dt * 3.2);
             if (birdStepT <= 0 && birdHopT <= 0) {
                 birdStepT = LifeRnd(2.4, 5.4); birdHopT = 0.30;
-                double sl = LifeRnd(12, 34) * K;
-                birdX = ClampD(birdX + Math.Cos(birdYaw) * sl, 50 * K, Math.Max(51 * K, aw - 50 * K));
-                birdY = ClampD(birdY + Math.Sin(birdYaw) * sl * 0.3746, 90 * K, Math.Max(91 * K, ah - 50 * K));
+                double sl = LifeRnd(8, 20) * K;
+                double nx2 = ClampD(birdX + Math.Cos(birdYaw) * sl, 50 * K, Math.Max(51 * K, aw - 50 * K));
+                double ny2 = ClampD(birdY + Math.Sin(birdYaw) * sl * 0.3746, 90 * K, Math.Max(91 * K, ah - 50 * K));
+                birdHopSX = birdX; birdHopSY = birdY; birdHopTX = nx2; birdHopTY = ny2;
             }
             birdStepAmt += ((birdHopT > 0 ? 1.0 : 0.0) - birdStepAmt) * Math.Min(1, dt * 9);
             birdStepPh += dt * 12 * birdStepAmt;

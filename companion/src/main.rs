@@ -2256,10 +2256,12 @@ fn main() {
                     let tfront = tf[5] == "1";
                     let mut nb: usize = tf[6].parse().unwrap_or(0);
                     let off: usize = if tf.len() >= 8 { tf[7].parse().unwrap_or(0) } else { 0 };
+                    let tkind = if tf.len() >= 9 { tf[8] } else { "" };
+                    let want_ss: u32 = if let Ok(v) = std::env::var("JADE_TOY_SS") { v.parse::<u32>().unwrap_or(1).clamp(1, 3) } else { 1 };
                     if nb > 0 && tbw > 0 && tbh > 0 {
-                        if tbw != ts.w || tbh != ts.h {
+                        if tbw != ts.w || tbh != ts.h || ts.raster.ss != want_ss {
                             ts.w = tbw; ts.h = tbh;
-                            ts.raster.resize(tbw as u32, tbh as u32);
+                            ts.raster = Raster::new_ss(tbw as u32, tbh as u32, want_ss);
                             ts.dib.free();
                             ts.dib = Dib::new(tbw, tbh).expect("toy dib resize");
                         }
