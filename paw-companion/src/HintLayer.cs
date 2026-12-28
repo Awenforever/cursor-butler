@@ -451,14 +451,14 @@ internal sealed class PawToyOverlay : PawLayerForm
     static double PaperShape(double ang)
     {
         double a = ang % (Math.PI * 2); if (a < 0) a += Math.PI * 2;
-        double flat = 1.0 + 0.028 * Math.Sin(a * 3.0 + 0.4) + 0.014 * Math.Sin(a * 5.0 + 2.1);
+        double flat = 1.0 + 0.018 * Math.Sin(a * 3.0 + 0.4) + 0.009 * Math.Sin(a * 5.0 + 2.1) + 0.005 * Math.Sin(a * 7.0 + 0.8);
         if (a > 4.15 && a < 6.283)
         {
             double w = Smooth01((a - 4.15) / 0.42) * Smooth01((6.283 - a) / 0.36);
             if (w > 0.001)
             {
                 double u = (a - 4.15) / 2.133;
-                double steep = 1.0 - 0.30 * Math.Sin(u * Math.PI) + 0.07 * Math.Sin(u * Math.PI * 5.0 + 0.4) + 0.03 * Math.Sin(u * Math.PI * 11.0);
+                double steep = 1.0 - 0.13 * Math.Sin(u * Math.PI) + 0.040 * Math.Sin(u * Math.PI * 5.0 + 0.4) + 0.018 * Math.Sin(u * Math.PI * 11.0);
                 return flat * (1 - w) + steep * w;
             }
         }
@@ -1224,13 +1224,13 @@ internal sealed class PawToyOverlay : PawLayerForm
     {
         float roll = PaperRoll, sq = PaperSq;
         float syS = 1f - sq * 0.9f, sxS = 1f + sq * 0.65f;
-        GraphicsPath outline = PaperOutline(cx, cy, r, roll, sxS, syS, 1.0f, 54);
-        using (var pen = new Pen(Color.FromArgb(248, 246, 240), r * 0.16f + 5f) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, outline);
+        GraphicsPath outline = PaperOutline(cx, cy, r, roll, sxS, syS, 1.0f, 72);
+        using (var pen = new Pen(Color.White, r * 0.15f + 4.5f) { LineJoin = LineJoin.Round }) bmpG.DrawPath(pen, outline);
         using (var pg = new PathGradientBrush(outline))
         {
             pg.CenterPoint = new PointF(cx - r * 0.28f * sxS, cy - r * 0.32f * syS);
-            pg.CenterColor = Color.FromArgb(247, 243, 233);
-            pg.SurroundColors = new[] { Color.FromArgb(226, 216, 196) };
+            pg.CenterColor = Color.FromArgb(252, 251, 247);
+            pg.SurroundColors = new[] { Color.FromArgb(228, 227, 222) };
             bmpG.FillPath(pg, outline);
         }
         var cs = bmpG.Save();
@@ -1238,11 +1238,11 @@ internal sealed class PawToyOverlay : PawLayerForm
         // light & shade blobs
         var ls = bmpG.Save();
         bmpG.TranslateTransform(cx - r * 0.25f, cy - r * 0.3f); bmpG.RotateTransform(-34f);
-        using (var b = new SolidBrush(Color.FromArgb(150, 255, 253, 246))) bmpG.FillEllipse(b, -r * 0.78f * sxS, -r * 0.5f * syS, r * 1.56f * sxS, r * 1.0f * syS);
+        using (var b = new SolidBrush(Color.FromArgb(190, 255, 255, 252))) bmpG.FillEllipse(b, -r * 0.78f * sxS, -r * 0.5f * syS, r * 1.56f * sxS, r * 1.0f * syS);
         bmpG.Restore(ls);
         var ss = bmpG.Save();
         bmpG.TranslateTransform(cx + r * 0.35f, cy + r * 0.42f); bmpG.RotateTransform(23f);
-        using (var b = new SolidBrush(Color.FromArgb(56, 150, 132, 100))) bmpG.FillEllipse(b, -r * 0.86f, -r * 0.5f, r * 1.72f, r * 1.0f);
+        using (var b = new SolidBrush(Color.FromArgb(56, 128, 136, 154))) bmpG.FillEllipse(b, -r * 0.86f, -r * 0.5f, r * 1.72f, r * 1.0f);
         bmpG.Restore(ss);
         // bump wedges (uneven surface, rotates with roll)
         for (int b = 0; b < 10; b++)
@@ -1255,7 +1255,7 @@ internal sealed class PawToyOverlay : PawLayerForm
             pts[1] = new PointF(cx + (float)Math.Cos(a0) * r * (float)r0 * sxS, cy + (float)Math.Sin(a0) * r * (float)r0 * syS);
             pts[2] = new PointF(cx + (float)Math.Cos(a0 + Math.PI / 20) * r * (float)r1 * sxS, cy + (float)Math.Sin(a0 + Math.PI / 20) * r * (float)r1 * syS);
             pts[3] = new PointF(cx + (float)Math.Cos(a0 + Math.PI / 10) * r * (float)r2 * sxS, cy + (float)Math.Sin(a0 + Math.PI / 10) * r * (float)r2 * syS);
-            using (var b2 = new SolidBrush(higher ? Color.FromArgb(76, 255, 252, 242) : Color.FromArgb(34, 122, 104, 74))) bmpG.FillPolygon(b2, pts);
+            using (var b2 = new SolidBrush(higher ? Color.FromArgb(86, 255, 255, 250) : Color.FromArgb(40, 112, 120, 138))) bmpG.FillPolygon(b2, pts);
         }
         // rotating 3D crumple facets & lines (tumble with roll)
         float lon = roll, lat = 0.62f + 0.18f * (float)Math.Sin(roll * 0.5f);
@@ -1263,8 +1263,8 @@ internal sealed class PawToyOverlay : PawLayerForm
         float cosT = (float)Math.Cos(lat), sinT = (float)Math.Sin(lat);
         Color[] cols = new[]
         {
-            Color.FromArgb(160, 224, 214, 194), Color.FromArgb(170, 250, 246, 236),
-            Color.FromArgb(150, 208, 196, 170), Color.FromArgb(156, 234, 226, 210)
+            Color.FromArgb(168, 252, 251, 247), Color.FromArgb(176, 232, 234, 240),
+            Color.FromArgb(156, 202, 206, 218), Color.FromArgb(164, 242, 241, 236)
         };
         for (int i = 0; i + 2 < PaperTri.Length; i += 3)
         {
@@ -1280,8 +1280,8 @@ internal sealed class PawToyOverlay : PawLayerForm
             using (var b2 = new SolidBrush(cols[(i / 3) % 4]))
                 bmpG.FillPolygon(b2, new[] { new PointF(px0 * sxS + cx * (1 - sxS), py0 * syS + cy * (1 - syS)), new PointF(px1 * sxS + cx * (1 - sxS), py1 * syS + cy * (1 - syS)), new PointF(px2 * sxS + cx * (1 - sxS), py2 * syS + cy * (1 - syS)) });
         }
-        using (var penL = new Pen(Color.FromArgb(180, 156, 140, 108), Math.Max(1.1f, r * 0.06f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-        using (var penD = new Pen(Color.FromArgb(206, 148, 132, 100), Math.Max(1.2f, r * 0.085f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (var penL = new Pen(Color.FromArgb(176, 144, 146, 160), Math.Max(1.0f, r * 0.045f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (var penD = new Pen(Color.FromArgb(206, 104, 108, 124), Math.Max(1.1f, r * 0.065f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
             float px0 = 0, py0 = 0; bool has = false, any = false;
             for (int i = 0; i < PaperLine.Length; i++)
@@ -1296,8 +1296,8 @@ internal sealed class PawToyOverlay : PawLayerForm
             }
         }
         bmpG.Restore(cs);
-        using (var inner = PaperOutline(cx, cy, r, roll, sxS, syS, 0.95f, 54))
-        using (var pen = new Pen(Color.FromArgb(190, 150, 136, 108), Math.Max(1.2f, r * 0.12f)) { LineJoin = LineJoin.Round })
+        using (var inner = PaperOutline(cx, cy, r, roll, sxS, syS, 0.985f, 72))
+        using (var pen = new Pen(Color.FromArgb(158, 112, 116, 126), Math.Max(1.1f, r * 0.045f)) { LineJoin = LineJoin.Round })
             bmpG.DrawPath(pen, inner);
         outline.Dispose();
     }

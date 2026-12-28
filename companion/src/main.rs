@@ -675,10 +675,16 @@ struct Raster {
     clip: Option<tiny_skia::Mask>,
     clip_stack: Vec<Option<tiny_skia::Mask>>,
     scratch: Option<tiny_skia::Pixmap>,
+    ss: u32,
+    out_w: u32,
+    out_h: u32,
 }
 impl Raster {
-    fn new(w: u32, h: u32) -> Self {
-        Raster { pixmap: tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap(), zbuf: Vec::new(), atlas: None, cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new(), clip: None, clip_stack: Vec::new(), scratch: None }
+    fn new(w: u32, h: u32) -> Self { Self::new_ss(w, h, 1) }
+    fn new_ss(w: u32, h: u32, ss: u32) -> Self {
+        let ss = ss.max(1);
+        let ow = w.max(1); let oh = h.max(1);
+        Raster { pixmap: tiny_skia::Pixmap::new(ow * ss, oh * ss).unwrap(), zbuf: Vec::new(), atlas: None, cmds: Vec::with_capacity(4096), path_cache: None, path_dirty: true, bgra: Vec::new(), clip: None, clip_stack: Vec::new(), scratch: None, ss, out_w: ow, out_h: oh }
     }
     fn set_atlas_png(&mut self, bytes: &[u8], cols: u32, rows: u32) -> bool {
         match tiny_skia::Pixmap::decode_png(bytes) {
@@ -687,7 +693,8 @@ impl Raster {
         }
     }
     fn resize(&mut self, w: u32, h: u32) {
-        self.pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).unwrap();
+        self.out_w = w.max(1); self.out_h = h.max(1);
+        self.pixmap = tiny_skia::Pixmap::new(self.out_w * self.ss, self.out_h * self.ss).unwrap();
         self.zbuf.clear();
         self.cmds.clear(); self.path_cache = None; self.path_dirty = true;
         self.clip = None; self.clip_stack.clear(); self.scratch = None;
@@ -728,14 +735,15 @@ impl Raster {
         self.clip_stack.clear();
         let mut i = 0usize;
         let n = buf.len();
+        let ssc = self.ss as f32;
         while i < n {
             let op = buf[i] as i32;
             i += 1;
             match op {
-                1 => { if i + 2 > n { break; } self.cmds.push(Cmd::M(buf[i], buf[i + 1])); i += 2; self.path_dirty = true; }
-                2 => { if i + 2 > n { break; } self.cmds.push(Cmd::L(buf[i], buf[i + 1])); i += 2; self.path_dirty = true; }
-                3 => { if i + 4 > n { break; } self.cmds.push(Cmd::Q(buf[i], buf[i + 1], buf[i + 2], buf[i + 3])); i += 4; self.path_dirty = true; }
-                4 => { if i + 6 > n { break; } self.cmds.push(Cmd::C(buf[i], buf[i + 1], buf[i + 2], buf[i + 3], buf[i + 4], buf[i + 5])); i += 6; self.path_dirty = true; }
+                1 => { if i + 2 > n { break; } self.cmds.push(Cmd::M(buf[i] * ssc, buf[i + 1] * ssc)); i += 2; self.path_dirty = true; }
+                2 => { if i + 2 > n { break; } self.cmds.push(Cmd::L(buf[i] * ssc, buf[i + 1] * ssc)); i += 2; self.path_dirty = true; }
+                3 => { if i + 4 > n { break; } self.cmds.push(Cmd::Q(buf[i] * ssc, buf[i + 1] * ssc, buf[i + 2] * ssc, buf[i + 3] * ssc)); i += 4; self.path_dirty = true; }
+                4 => { if i + 6 > n { break; } self.cmds.push(Cmd::C(buf[i] * ssc, buf[i + 1] * ssc, buf[i + 2] * ssc, buf[i + 3] * ssc, buf[i + 4] * ssc, buf[i + 5] * ssc)); i += 6; self.path_dirty = true; }
                 5 => { self.cmds.push(Cmd::Z); self.path_dirty = true; }
                 6 => { self.cmds.clear(); self.path_dirty = true; }
                 7 => {
@@ -764,7 +772,7 @@ impl Raster {
                 8 => {
                     if i + 7 > n { break; }
                     let r = buf[i].clamp(0.0, 255.0) as u8; let g = buf[i + 1].clamp(0.0, 255.0) as u8; let b = buf[i + 2].clamp(0.0, 255.0) as u8;
-                    let a = buf[i + 3]; let w = buf[i + 4]; let cap = buf[i + 5] as i32; let join = buf[i + 6] as i32;
+                    let a = buf[i + 3]; let w = buf[i + 4] * ssc; let cap = buf[i + 5] as i32; let join = buf[i + 6] as i32;
                     i += 7;
                     if self.path_dirty { self.path_cache = build_path(&self.cmds); self.path_dirty = false; }
                     if let Some(ref path) = self.path_cache {
@@ -1154,18 +1162,44 @@ impl Raster {
             }
         }
     }
-    // Convert premultiplied RGBA pixmap into premultiplied BGRA buffer (for DIB).
+    // Convert premultiplied RGBA pixmap into premultiplied BGRA buffer (for DIB); box-filter when supersampled.
     fn to_bgra(&mut self) -> &mut [u8] {
+        let ss = self.ss as usize;
+        let ow = self.out_w as usize; let oh = self.out_h as usize;
+        let out_len = ow * oh * 4;
+        if self.bgra.len() != out_len { self.bgra.resize(out_len, 0); }
         let src = self.pixmap.data();
-        let n = src.len();
-        if self.bgra.len() != n { self.bgra.resize(n, 0); }
-        let mut i = 0;
-        while i < n {
-            self.bgra[i] = src[i + 2];
-            self.bgra[i + 1] = src[i + 1];
-            self.bgra[i + 2] = src[i];
-            self.bgra[i + 3] = src[i + 3];
-            i += 4;
+        if ss <= 1 {
+            let n = out_len.min(src.len());
+            let mut i = 0;
+            while i < n {
+                self.bgra[i] = src[i + 2];
+                self.bgra[i + 1] = src[i + 1];
+                self.bgra[i + 2] = src[i];
+                self.bgra[i + 3] = src[i + 3];
+                i += 4;
+            }
+            return &mut self.bgra;
+        }
+        let sw = self.pixmap.width() as usize;
+        let den = (ss * ss) as u32;
+        let half = den / 2;
+        for oy in 0..oh {
+            for ox in 0..ow {
+                let mut r = 0u32; let mut g = 0u32; let mut b = 0u32; let mut a = 0u32;
+                for dy in 0..ss {
+                    let row = (oy * ss + dy) * sw;
+                    for dx in 0..ss {
+                        let si = (row + ox * ss + dx) * 4;
+                        r += src[si] as u32; g += src[si + 1] as u32; b += src[si + 2] as u32; a += src[si + 3] as u32;
+                    }
+                }
+                let o = (oy * ow + ox) * 4;
+                self.bgra[o] = ((b + half) / den) as u8;
+                self.bgra[o + 1] = ((g + half) / den) as u8;
+                self.bgra[o + 2] = ((r + half) / den) as u8;
+                self.bgra[o + 3] = ((a + half) / den) as u8;
+            }
         }
         &mut self.bgra
     }
@@ -1706,7 +1740,7 @@ fn main() {
             let ex = 0x00080000u32 | 0x00000020u32 | 0x00000080u32 | 0x08000000u32 | 0x00000008u32;
             CreateWindowExW(ex, class_name.as_ptr(), title.as_ptr(), 0x80000000u32, -32000, -32000, 200, 200, ptr::null_mut(), ptr::null_mut(), hinst, ptr::null_mut())
         };
-        toy_slots.push(ToySlot { hwnd: hwnd_s, raster: Raster::new(200, 200), dib: Dib::new(200, 200).expect("toy dib"), w: 200, h: 200, shown: false, front: false });
+        toy_slots.push(ToySlot { hwnd: hwnd_s, raster: Raster::new_ss(200, 200, 2), dib: Dib::new(200, 200).expect("toy dib"), w: 200, h: 200, shown: false, front: false });
     }
     let mut left_is_toy = false;
 
