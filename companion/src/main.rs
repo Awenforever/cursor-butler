@@ -753,7 +753,8 @@ impl Raster {
                     i += 5;
                     if self.path_dirty { self.path_cache = build_path(&self.cmds); self.path_dirty = false; }
                     if let Some(ref path) = self.path_cache {
-                        let paint = paint_rgba(r, g, b, a);
+                        let mut paint = paint_rgba(r, g, b, a);
+                        if self.ss > 1 { paint.anti_alias = false; }
                         let fr = if rule == 1 { tiny_skia::FillRule::EvenOdd } else { tiny_skia::FillRule::Winding };
                         if self.clip.is_some() {
                             let (w, h) = (self.pixmap.width(), self.pixmap.height());
@@ -776,7 +777,8 @@ impl Raster {
                     i += 7;
                     if self.path_dirty { self.path_cache = build_path(&self.cmds); self.path_dirty = false; }
                     if let Some(ref path) = self.path_cache {
-                        let paint = paint_rgba(r, g, b, a);
+                        let mut paint = paint_rgba(r, g, b, a);
+                        if self.ss > 1 { paint.anti_alias = false; }
                         let stroke = tiny_skia::Stroke {
                             width: w.max(0.01),
                             line_cap: match cap { 1 => tiny_skia::LineCap::Round, 2 => tiny_skia::LineCap::Square, _ => tiny_skia::LineCap::Butt },
@@ -2257,7 +2259,8 @@ fn main() {
                     let mut nb: usize = tf[6].parse().unwrap_or(0);
                     let off: usize = if tf.len() >= 8 { tf[7].parse().unwrap_or(0) } else { 0 };
                     let tkind = if tf.len() >= 9 { tf[8] } else { "" };
-                    let want_ss: u32 = if let Ok(v) = std::env::var("JADE_TOY_SS") { v.parse::<u32>().unwrap_or(1).clamp(1, 3) } else { 1 };
+                    // Flighty toys get 2x supersampling for crisp feathers/wings; heavy 1x for the rest keeps 4 toys at 60fps.
+                    let want_ss: u32 = if let Ok(v) = std::env::var("JADE_TOY_SS") { v.parse::<u32>().unwrap_or(1).clamp(1, 3) } else if tkind == "bird" || tkind == "butterfly" { 2 } else { 1 };
                     if nb > 0 && tbw > 0 && tbh > 0 {
                         if tbw != ts.w || tbh != ts.h || ts.raster.ss != want_ss {
                             ts.w = tbw; ts.h = tbh;

@@ -19,6 +19,7 @@
   var windX = 0, windY = 0, windDrift = 0, lastLifeFX = null, lastLifeFY = null, lifeFrameSpd = 0, returnNudged = false;
   var swatPlan = null; // { toy, catchIt, dodged, miss, dodgeAt } resolved before the paw lands
   var swatResolve = null, chaseOverCD = 0;
+  var chaseStyle = null, chaseAggro = 1;
   var swatDodgeStreak = { bird: 0, butterfly: 0 }; // pity counter so the struggle animation is actually seen
   var steerPivot = false, steerRingAng = null;
   var frameScale = 0, frameYaw = 0, frameX = 0, frameY = 0, frameState = 'idle';
@@ -818,7 +819,8 @@
       var willCatch = swatDodgeStreak[lifeToy] >= 2 || rnd() < cp;   // after 2 dodges the 3rd pounce always connects
       if (willCatch) swatDodgeStreak[lifeToy] = 0;
       else swatDodgeStreak[lifeToy] = Math.min(2, swatDodgeStreak[lifeToy] + 1);
-      swatPlan = { toy: lifeToy, catchIt: willCatch, dodged: false, miss: false, dodgeAt: willCatch ? 1e9 : Math.max(0.06, windT - lrand(0.07, 0.12)) };
+      // Non-catch: react to the cat's crouch early, not at the moment the paw lands.
+      swatPlan = { toy: lifeToy, catchIt: willCatch, dodged: false, miss: false, dodgeAt: willCatch ? 1e9 : lrand(0.04, 0.09) };
     } else swatPlan = null;
     vpInit = true; vpX = windX; vpY = windY;
     rawMove(windX, windY);
@@ -845,7 +847,7 @@
     for (var i = 0; i < list.length; i++) { if (r < list[i][1]) return list[i][0]; r -= list[i][1]; }
     return list[list.length - 1][0];
   }
-  function startChase(){ lifeSit(1.0); chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; ev('life:chase'); }
+  function startChase(){ lifeSit(1.0); chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; chaseStyle = null; chaseAggro = lrand(0.90, 1.10); ev('life:chase'); }
   function startProbe(){ lifeSit(0.36); swatPlan = null; lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); holdTowardToy(lastDt); ev('life:probe'); }
   function startGaze(){ lifeSit(0.36); swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(2.2, 4.6); holdTowardToy(lastDt); ev('life:gaze'); }
   function holdTowardToy(dt){
@@ -1085,18 +1087,24 @@
         if (lifeT >= gazeT) goTired();
         break;
       case 'chase': {
-        var chaseSpd = LIFE.runV * 0.60;
+        var chaseSpd = LIFE.runV * 0.90 * chaseAggro;
         var stillPrey = preyStill();
+        if (!stillPrey) chaseStyle = null;
+        else if (chaseStyle === null) { chaseStyle = rnd() < 0.62 ? 'stalk' : 'rush'; ev('life:chase-style=' + chaseStyle); }
         if (stillPrey && bd <= rest + 12) {
           if (closeCalm(tp.x, tp.y)) { enterWindup(); break; }
           // stationary target: turn in place instead of dragging the root toward an off-axis hotspot
           ringPointer(tp.x, tp.y, dt);
           break;
         }
-        // Smooth distance-based throttle: full run far away, easing continuously down to a stalking pace near a
-        // moving target (or a slow creep into swat range for a stationary one). No pounce-stop-pounce or abrupt
-        // heel-braking, so the chase reads as one continuous run -> stalk -> pounce.
-        var ease = stillPrey ? clampv((bd - rest) / (170 * catScale()), 0.14, 1) : clampv((bd - rest) / (190 * catScale()), 0.16, 1);
+        // Run when chasing. A moving prey is pursued at run speed and only eased near the catch; a still prey
+        // gets one of two approaches picked per chase: 'rush' (full run in, prey flushes early) or 'stalk'
+        // (ease down early to a slow creep so a careful pounce is possible). Avoids the old fixed slow-in and swat.
+        var cs = catScale();
+        var ease;
+        if (!stillPrey) ease = clampv((bd - rest) / (95 * cs), 0.72, 1);
+        else if (chaseStyle === 'stalk') ease = clampv((bd - rest) / (260 * cs), 0.22, 1);
+        else ease = clampv((bd - rest) / (55 * cs), 0.45, 1);
         steerTo(tp.x, tp.y, chaseSpd * ease, dt);
         if (bd > 520 * catScale() && lifeT > 4.0 && enabledToys().length > 1) {
           attnSwitchT -= dt;
@@ -1366,20 +1374,33 @@
       var items = [];
       if (toyFlags.yarn) { var yc = ballYarn.center(); items.push({ kind: 'yarn', inFront: !(held && YA.kind === 'yarn') && ballYarn.b.z * VA > fr.y, cx: yc.x, cy: yc.y, win: Math.ceil(ballYarn.b.r * 6.5 + 48) }); }
       if (toyFlags.paper) { var pc = ballPaper.center(); items.push({ kind: 'paper', inFront: !(held && YA.kind === 'paper') && ballPaper.b.z * VA > fr.y, cx: pc.x, cy: pc.y - paperSim.bob, win: Math.ceil(ballPaper.b.r * 6.5 + 64) }); }
-      if (toyFlags.bird && bird) { var bsc = birdScreen(); items.push({ kind: 'bird', inFront: (bird.h > 6 || bird.y > fr.y), cx: bsc.x, cy: bsc.y, win: Math.ceil(300 * birdScale()) }); }
-      if (toyFlags.butterfly && flit) { var fsc = flitScreen(); items.push({ kind: 'butterfly', inFront: (flit.h > 8 || flit.y > fr.y), cx: fsc.x, cy: fsc.y, win: Math.ceil(280 * flitScale()) }); }
+      if (toyFlags.bird && bird) {
+        // Tight sprite+shadow bounds: keeps 2x supersampling cheap even while 4 toys run at 60fps.
+        var bsc = birdScreen(), bK = birdScale(), bW = Math.ceil(120 * bK);
+        var bTop = Math.ceil(36 * bK), bBot = Math.ceil(Math.max(36 * bK, bird.h < 90 * bK ? bird.h + 22 * bK : 22 * bK));
+        var bH = Math.ceil((bTop + bBot) / 32) * 32;
+        items.push({ kind: 'bird', inFront: (bird.h > 6 || bird.y > fr.y), cx: bsc.x, cy: bsc.y, x0: Math.round(bsc.x - bW * 0.5), y0: Math.round(bsc.y - bTop), w: bW, h: bH });
+      }
+      if (toyFlags.butterfly && flit) {
+        var fsc = flitScreen(), fK = flitScale(), fKf = fK * flit.size, fW = Math.ceil(80 * fKf);
+        var fTop = Math.ceil(34 * fKf), fBot = Math.ceil(Math.max(34 * fKf, flit.h + 22 * fKf));
+        var fH = Math.ceil((fTop + fBot) / 32) * 32;
+        items.push({ kind: 'butterfly', inFront: (flit.h > 8 || flit.y > fr.y), cx: fsc.x, cy: fsc.y, x0: Math.round(fsc.x - fW * 0.5), y0: Math.round(fsc.y - fTop), w: fW, h: fH });
+      }
       ballSink.reset();
       var groups = [];
       for (var it = 0; it < items.length; it++) {
         var item = items[it];
-        var win = item.win, bx0 = Math.round(item.cx - win * 0.5), by0 = Math.round(item.cy - win * 0.5);
+        var bx0 = item.x0 != null ? item.x0 : Math.round(item.cx - item.win * 0.5);
+        var by0 = item.y0 != null ? item.y0 : Math.round(item.cy - item.win * 0.5);
+        var iw = item.w != null ? item.w : item.win, ih = item.h != null ? item.h : item.win;
         var op0 = ballSink.count();
         ctxB.save();
         ctxB.translate(-bx0, -by0);
         drawToyKind(ctxB, item.kind);
         ctxB.restore();
         var op1 = ballSink.count();
-        groups.push('toy,' + bx0 + ',' + by0 + ',' + win + ',' + win + ',' + (item.inFront ? 1 : 0) + ',' + (op1 - op0) + ',' + op0 + ',' + item.kind);
+        groups.push('toy,' + bx0 + ',' + by0 + ',' + iw + ',' + ih + ',' + (item.inFront ? 1 : 0) + ',' + (op1 - op0) + ',' + op0 + ',' + item.kind);
       }
       if (groups.length) toyFields = groups.join(';');
     }
@@ -1409,8 +1430,8 @@
       react: lrand(0.12, 0.28), escape: false, autoTakeoff: false, chainLeft: 0, nextFlyT: lrand(10, 22),
       dir: rnd() < .5 ? -1 : 1, yaw: 0, yawT: 0, prevYawT: 0, pitch: 0, roll: 0, flapA: 0.1, turnV: 0,
       flap: 0.06, flapPhase: 0, fold: 1, glide: 1,
-      peck: 0, peckT: lrand(0.5, 1.8), peckRepeat: 0, hopT: 0, hopDur: 0.30, hopSX: bx, hopSY: by, hopTX: bx, hopTY: by,
-      walkT: 0, walkDur: 0.9, walkSX: bx, walkSY: by, walkTX: bx, walkTY: by, walkPauseT: lrand(0.8, 1.9),
+      peck: 0, peckT: lrand(0.5, 1.8), peckRepeat: 0, hopT: 0, hopDur: 0.22, hopSX: bx, hopSY: by, hopTX: bx, hopTY: by,
+      hopLeft: 0, hopGapT: 0, hopYaw: 0, hopPauseT: lrand(0.5, 1.5),
       lookT: lrand(1.0, 2.8), look: 0, lookTarget: 0, stepT: lrand(1.6, 3.6), stepPh: 0, stepAmt: 0,
       neck: 0.08, neckTarget: 0.08, neckT: lrand(1.2, 2.6),
       tilt: 0, tiltTarget: 0, tiltT: lrand(1.4, 3.2),
@@ -1441,7 +1462,7 @@
   function birdScare(fromAuto){
     if (!bird || bird.state !== 'perch') return;
     bird.state = 'takeoff'; bird.t = 0; bird.react = fromAuto ? lrand(0.16, 0.32) : lrand(0.10, 0.26);
-    bird.hopT = 0; bird.walkT = 0; bird.peck = 0; bird.glide = 1; bird.fold = 0.94; bird.flap = 0.3; bird.flapPhase = 0; bird.flapA = 0.32; bird.pitch = 0; bird.roll = 0;
+    bird.hopT = 0; bird.hopLeft = 0; bird.hopGapT = 0; bird.peck = 0; bird.glide = 1; bird.fold = 0.94; bird.flap = 0.3; bird.flapPhase = 0; bird.flapA = 0.32; bird.pitch = 0; bird.roll = 0;
     bird.autoTakeoff = !!fromAuto; bird.ruffleV = 0; bird.ruffle = 0; bird.chirp = 0;
     if (fromAuto) bird.nextFlyT = 999; else { bird.chainLeft = 0; bird.nextFlyT = lrand(8, 18); }
     ev(fromAuto ? 'bird:takeoff' : 'bird:flush');
@@ -1533,28 +1554,25 @@
     bird.prevX = bird.x;
     if (bird.state === 'perch') {
       var keepForSwat = !!(swatPlan && swatPlan.toy === 'bird' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
-      if (keepForSwat) { bird.hopT = 0; bird.walkT = 0; bird.h = 0; bird.stepAmt = 0; bird.nextFlyT = Math.max(bird.nextFlyT, 0.9); }
-      bird.peckT -= dt; bird.lookT -= dt; bird.walkPauseT -= dt; bird.nextFlyT -= dt;
+      if (keepForSwat) { bird.hopT = 0; bird.hopLeft = 0; bird.hopGapT = 0; bird.h = 0; bird.stepAmt = 0; bird.nextFlyT = Math.max(bird.nextFlyT, 0.9); }
+      bird.peckT -= dt; bird.lookT -= dt; bird.nextFlyT -= dt;
       bird.ruffleT -= dt; bird.neckT -= dt; bird.tiltT -= dt; bird.jawT -= dt;
-      var hopP = 0, moving = false, walking = false;
+      var hopP = 0, moving = false;
       if (bird.hopT > 0) {
         bird.hopT -= dt; moving = true;
         hopP = Math.min(1, 1 - Math.max(0, bird.hopT) / Math.max(0.05, bird.hopDur));
         var hs = hopP * hopP * (3 - 2 * hopP);
-        // glide the body along the short hop instead of teleporting forward then bobbing in place
+        // both feet push off together along a short arc
         bird.x = bird.hopSX + (bird.hopTX - bird.hopSX) * hs;
         bird.y = bird.hopSY + (bird.hopTY - bird.hopSY) * hs;
-        bird.h = Math.sin(hopP * Math.PI) * 2.6 * K;
-        if (bird.hopT <= 0) { bird.x = bird.hopTX; bird.y = bird.hopTY; bird.h = 0; hopP = 0; moving = false; }
-      } else if (bird.walkT > 0) {
-        bird.walkT -= dt; moving = true; walking = true;
-        var wp = Math.min(1, 1 - Math.max(0, bird.walkT) / Math.max(0.05, bird.walkDur));
-        var ws = wp * wp * (3 - 2 * wp);
-        bird.x = bird.walkSX + (bird.walkTX - bird.walkSX) * ws;
-        bird.y = bird.walkSY + (bird.walkTY - bird.walkSY) * ws;
-        bird.h = Math.abs(Math.sin(bird.stepPh)) * 0.45 * K;
-        if (bird.walkT <= 0) { bird.x = bird.walkTX; bird.y = bird.walkTY; bird.h = 0; moving = false; walking = false; }
+        bird.h = Math.sin(hopP * Math.PI) * 4.0 * K;
+        if (bird.hopT <= 0) {
+          bird.x = bird.hopTX; bird.y = bird.hopTY; bird.h = 0; hopP = 0; moving = false;
+          if (bird.hopLeft > 0) bird.hopGapT = lrand(0.07, 0.14);
+          else bird.hopPauseT = lrand(0.8, 2.0);
+        }
       } else bird.h = 0;
+      if (!moving && bird.hopLeft <= 0) bird.hopPauseT -= dt;
       if (bird.peck > 0) {
         bird.peck = Math.max(0, bird.peck - dt * 3.3);
         if (bird.peck <= 0 && bird.peckRepeat > 0) { bird.peckRepeat--; bird.peck = 1; }
@@ -1564,7 +1582,7 @@
       }
       if (bird.lookT <= 0) {
         bird.lookT = lrand(2.0, 5.2); bird.lookTarget = (rnd() - 0.5) * 2;
-        if (!moving && rnd() < 0.5) {
+        if (!moving && bird.hopLeft <= 0 && rnd() < 0.5) {
           if (rnd() < 0.8) {
             if (rnd() < .5) bird.yawT = lrand(-0.15, 0.75);
             else bird.yawT = Math.PI + lrand(-0.75, 0.15);
@@ -1576,7 +1594,7 @@
       if (bird.tiltT <= 0) { bird.tiltT = lrand(1.8, 4.0); bird.tiltTarget = rnd() < 0.65 ? lrand(-0.34, 0.34) : lrand(-0.08, 0.08); }
       if (bird.jawT <= 0) { bird.jawT = lrand(2.2, 5.6); bird.chirp = 1; }
       if (bird.chirp > 0) bird.chirp = Math.max(0, bird.chirp - dt * 3.6);
-      if (bird.ruffleT <= 0) { bird.ruffleT = lrand(4.2, 8.0); bird.ruffleV = 1; }
+      if (bird.ruffleT <= 0 && !moving) { bird.ruffleT = lrand(4.2, 8.0); bird.ruffleV = 1; }
       if (bird.ruffleV > 0) bird.ruffleV = Math.max(0, bird.ruffleV - dt / 0.62);
       var rEnv = bird.ruffleV > 0 ? Math.sin((1 - bird.ruffleV) * Math.PI) : 0;
       bird.ruffle = rEnv;
@@ -1584,60 +1602,72 @@
       bird.look += (bird.lookTarget - bird.look) * Math.min(1, dt * 3.8);
       bird.neck += (bird.neckTarget - bird.neck) * Math.min(1, dt * 3.2);
       bird.tilt += (bird.tiltTarget - bird.tilt) * Math.min(1, dt * 5);
-      bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * (walking ? 6.0 : 2.8));
-      // Real songbirds spend most of their time walking and hopping on the ground; only occasionally take off.
-      if (!keepForSwat && !moving && bird.walkPauseT <= 0) {
-        var mrand = rnd();
-        if (mrand < 0.70) {
-          var mAng = bird.yaw + lrand(-0.9, 0.9);
-          var mDist = lrand(34, 92) * K;
-          var mx = bird.x + Math.cos(mAng) * mDist, my = bird.y + Math.sin(mAng) * mDist * VA;
-          if (mx < 54 || mx > WW - 54 || my < 110 || my > WH - 56) {
-            mAng = rnd() * TAU - Math.PI;
-            mx = bird.x + Math.cos(mAng) * mDist; my = bird.y + Math.sin(mAng) * mDist * VA;
+      bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * (moving ? 8.0 : 5.0));
+      // Birds hop in short bursts (2-5 quick hops with both feet together), then pause/look/peck; never a walk cycle.
+      if (!keepForSwat && !moving) {
+        if (bird.hopGapT > 0) bird.hopGapT -= dt;
+        if (bird.hopGapT <= 0 && bird.hopLeft > 0) {
+          var nAng = bird.hopYaw + lrand(-0.16, 0.16);
+          var nLen = lrand(11, 23) * K;
+          var nx2 = bird.x + Math.cos(nAng) * nLen, ny2 = bird.y + Math.sin(nAng) * nLen * VA;
+          if (nx2 < 54 || nx2 > WW - 54 || ny2 < 110 || ny2 > WH - 56) {
+            bird.hopLeft = 0; bird.hopPauseT = lrand(0.5, 1.1);
+          } else {
+            bird.hopSX = bird.x; bird.hopSY = bird.y; bird.hopTX = nx2; bird.hopTY = ny2;
+            bird.hopT = bird.hopDur = lrand(0.18, 0.26);
+            bird.hopYaw = nAng;
+            bird.yawT = Math.atan2((ny2 - bird.y) / VA, nx2 - bird.x);
+            bird.dir = Math.cos(bird.yawT) >= 0 ? 1 : -1;
+            bird.hopLeft--;
+            moving = true;
           }
-          if (mx > 54 && mx < WW - 54 && my > 110 && my < WH - 56) {
-            bird.walkSX = bird.x; bird.walkSY = bird.y; bird.walkTX = mx; bird.walkTY = my;
-            bird.walkT = bird.walkDur = lrand(0.75, 1.5);
-            bird.yawT = Math.atan2((my - bird.y) / VA, mx - bird.x);
-            bird.dir = Math.cos(bird.yawT) >= 0 ? 1 : -1;
-            bird.walkPauseT = lrand(0.7, 2.0);
-          } else bird.walkPauseT = lrand(0.4, 0.9);
-        } else if (mrand < 0.90) {
-          var hAng = bird.yaw + lrand(-0.9, 0.9);
-          var hLen = lrand(16, 34) * K;
-          var hx = bird.x + Math.cos(hAng) * hLen, hy = bird.y + Math.sin(hAng) * hLen * VA;
-          if (hx > 54 && hx < WW - 54 && hy > 110 && hy < WH - 56) {
-            bird.hopSX = bird.x; bird.hopSY = bird.y; bird.hopTX = hx; bird.hopTY = hy;
-            bird.hopT = bird.hopDur = lrand(0.24, 0.38);
-            bird.yawT = Math.atan2((hy - bird.y) / VA, hx - bird.x);
-            bird.dir = Math.cos(bird.yawT) >= 0 ? 1 : -1;
-            bird.walkPauseT = lrand(0.8, 2.0);
-          } else bird.walkPauseT = lrand(0.4, 0.9);
-        } else {
-          bird.walkPauseT = lrand(0.9, 2.2);
-          if (bird.peckT > 0.2) bird.peckT = lrand(0.15, 0.5);
+        } else if (bird.hopLeft <= 0 && bird.hopPauseT <= 0) {
+          if (rnd() < 0.78) {
+            var bAng = bird.yaw + lrand(-0.95, 0.95);
+            var testX = bird.x + Math.cos(bAng) * 18 * K, testY = bird.y + Math.sin(bAng) * 18 * K * VA;
+            if (testX < 54 || testX > WW - 54 || testY < 110 || testY > WH - 56) bAng = rnd() * TAU - Math.PI;
+            bird.hopYaw = bAng;
+            bird.hopLeft = 2 + Math.floor(rnd() * 4);
+            bird.hopGapT = 0;
+            var sLen = lrand(11, 23) * K;
+            var sx2 = bird.x + Math.cos(bAng) * sLen, sy2 = bird.y + Math.sin(bAng) * sLen * VA;
+            if (sx2 > 54 && sx2 < WW - 54 && sy2 > 110 && sy2 < WH - 56) {
+              bird.hopSX = bird.x; bird.hopSY = bird.y; bird.hopTX = sx2; bird.hopTY = sy2;
+              bird.hopT = bird.hopDur = lrand(0.18, 0.26);
+              bird.yawT = Math.atan2((sy2 - bird.y) / VA, sx2 - bird.x);
+              bird.dir = Math.cos(bird.yawT) >= 0 ? 1 : -1;
+              // first hop of the bout; hopLeft counts hops still to come
+              bird.hopLeft--;
+              moving = true;
+            } else { bird.hopLeft = 0; bird.hopPauseT = lrand(0.4, 0.9); }
+          } else {
+            bird.hopPauseT = lrand(0.6, 1.5);
+            if (bird.peckT > 0.2) bird.peckT = lrand(0.15, 0.45);
+          }
         }
       }
-      bird.stepAmt += (((bird.hopT > 0 || bird.walkT > 0) ? 1 : 0) - bird.stepAmt) * Math.min(1, dt * 10);
-      bird.stepPh += dt * (walking ? 13.5 : 12) * bird.stepAmt;
+      bird.stepAmt += ((bird.hopT > 0 ? 1 : 0) - bird.stepAmt) * Math.min(1, dt * 12);
+      bird.stepPh += dt * 15 * bird.stepAmt;
       bird.flap = 0.06 + Math.sin(bird.t * 1.7) * 0.015;
       bird.fold = 1 - 0.25 * rEnv; bird.glide = 0.25 + 0.2 * rEnv;
       var peckAmt = Math.sin(Math.max(0, Math.min(1, bird.peck || 0)) * Math.PI);
-      bird.tailFan = 0.26 + Math.sin(bird.t * 1.3) * 0.05 + peckAmt * 0.10 + rEnv * 0.30 + (walking ? 0.08 : 0);
-      bird.tail += ((0.04 + Math.sin(bird.t * 1.1) * 0.05 + peckAmt * 0.16 + (walking ? Math.sin(bird.stepPh) * 0.05 : 0)) - bird.tail) * Math.min(1, dt * 6);
-      bird.tailWag += ((Math.sin(bird.t * 1.9) * (walking ? 0.34 : 0.20) + Math.sin(bird.t * 0.7) * 0.08) - bird.tailWag) * Math.min(1, dt * 6);
+      bird.tailFan = 0.26 + Math.sin(bird.t * 1.3) * 0.05 + peckAmt * 0.10 + rEnv * 0.30 + (hopP > 0 ? 0.06 : 0);
+      bird.tail += ((0.04 + Math.sin(bird.t * 1.1) * 0.05 + peckAmt * 0.16 + Math.sin(hopP * Math.PI) * 0.07) - bird.tail) * Math.min(1, dt * 6);
+      bird.tailWag += ((Math.sin(bird.t * 1.9) * 0.20 + Math.sin(bird.t * 0.7) * 0.08) - bird.tailWag) * Math.min(1, dt * 6);
       bird.sweep += (0 - bird.sweep) * Math.min(1, dt * 8);
       bird.tuck += (0 - bird.tuck) * Math.min(1, dt * 8);
-      var walkLean = walking ? Math.sin(bird.stepPh * 2) * 0.035 : 0;
-      bird.pitch += (Math.sin(hopP * Math.PI) * 0.12 + walkLean - bird.pitch) * Math.min(1, dt * 10);
-      bird.roll += ((walking ? Math.sin(bird.stepPh) * 0.04 : 0) - bird.roll) * Math.min(1, dt * 8);
+      bird.pitch += (Math.sin(hopP * Math.PI) * 0.15 - bird.pitch) * Math.min(1, dt * 12);
+      bird.roll += ((hopP > 0 ? Math.sin(hopP * Math.PI) * 0.05 * (bird.dir || 1) : 0) - bird.roll) * Math.min(1, dt * 10);
       bird.flapA = 0.07 + Math.sin(bird.t * 1.7) * 0.025 + (rEnv > 0.01 ? Math.sin(bird.t * 42) * 0.16 * rEnv : 0);
       bird.crest = Math.sin(bird.t * 2.1) * 0.12 + (bird.chirp > 0 ? 0.22 : 0);
       bird.y = clampv(bird.y, 110, Math.max(111, WH - 56));
-      var scareR = 34 * sc * K; // keep below cat stand-off so a stalking cat can actually reach windup before the bird flushes
-      if (Math.hypot(frameX - bird.x, frameY - bird.y) < scareR) { birdScare(false); return; }
-      if (!keepForSwat && bird.nextFlyT <= 0 && bird.hopT <= 0 && bird.walkT <= 0) {
+      // A rushing cat scares it from farther away; a slow stalk can get close enough for a pounce.
+      var catSpdNow = lifeFrameSpd || 0;
+      var alertR = (catSpdNow > 200 ? 125 : (catSpdNow > 140 ? 88 : 46)) * sc * K;
+      if (!keepForSwat && Math.hypot(frameX - bird.x, frameY - bird.y) < alertR) {
+        birdScare(false); bird.react = Math.min(bird.react, 0.10); ev('bird:alert'); return;
+      }
+      if (!keepForSwat && bird.nextFlyT <= 0 && bird.hopT <= 0 && bird.hopLeft <= 0) {
         if (bird.chainLeft <= 0 && rnd() < 0.16) bird.chainLeft = 1;
         birdScare(true);
       }
@@ -1734,7 +1764,7 @@
         bird.state = 'perch'; bird.h = 0; bird.t = 0; bird.pitch = 0; bird.roll = 0; bird.fold = 1; bird.glide = 0; bird.flapA = 0.1;
         bird.sweep = 0; bird.tailWag = 0; bird.tuck = 0; bird.ruffleV = 0; bird.chirp = 0; bird.jaw = 0.04;
         bird.neck = 0.08; bird.neckTarget = 0.08; bird.tilt = 0; bird.tiltTarget = 0; bird.look = 0; bird.peck = 0; bird.tail = 0.04;
-        bird.stepT = lrand(1.2, 3.2); bird.peckT = lrand(0.5, 1.8); bird.lookT = lrand(0.9, 2.4); bird.hopT = 0; bird.walkT = 0; bird.walkPauseT = lrand(0.8, 1.9);
+        bird.stepT = lrand(1.2, 3.2); bird.peckT = lrand(0.5, 1.8); bird.lookT = lrand(0.9, 2.4); bird.hopT = 0; bird.hopLeft = 0; bird.hopGapT = 0; bird.hopPauseT = lrand(0.5, 1.5);
         bird.ruffleT = lrand(3.4, 6.8); bird.jawT = lrand(1.4, 3.6); bird.neckT = lrand(1.2, 2.6); bird.tiltT = lrand(1.4, 3.2);
         if (bird.autoTakeoff) {
           bird.autoTakeoff = false;
@@ -1781,13 +1811,15 @@
   function makeProj(cx, cy, K, yaw, pitch, roll, camD){
     camD = camD || CAMD;
     var CE = 0.938, SE = 0.347; // camera elevated ~20 deg looking slightly down: keeps 3D planes readable
-    return function(x, y, z){
+    var fn = function(x, y, z){
       var r = v3rot(x, y, z, yaw, pitch, roll);
       var yc = r[1] * CE - r[2] * SE;
       var zc = r[1] * SE + r[2] * CE;
       var f = camD / Math.max(36, camD - zc);
       return { x: cx + r[0] * f * K, y: cy - yc * f * K, z: zc, f: f };
     };
+    fn.m = { cx: cx, cy: cy, K: K, camD: camD, cp: Math.cos(pitch), sp: Math.sin(pitch), cr: Math.cos(roll), sr: Math.sin(roll), cy: Math.cos(yaw), sy: Math.sin(yaw), ce: CE, se: SE };
+    return fn;
   }
   function makeBlade(r, t, w){
     var dx = t.x - r.x, dy = t.y - r.y, len = Math.hypot(dx, dy) || 1;
@@ -2182,12 +2214,14 @@
     flit.y = clampv(flit.y, 122, Math.max(123, WH - 70));
     flit.gy = flit.y;
     var cd = Math.hypot(frameX - flit.x, frameY - flit.gy);
-    var scareR = (flit.state === 'bask' ? 34 : 42) * sc * K;
-    if (flit.state !== 'flee' && flit.state !== 'caught') {
-      if (cd < scareR) flit.alert += dt * (flit.state === 'bask' ? 2.4 : 1.5);
+    var catSpdF = lifeFrameSpd || 0;
+    var scareR = (catSpdF > 200 ? 118 : (catSpdF > 140 ? 85 : 44)) * sc * K;
+    var keepForSwatF0 = !!(swatPlan && swatPlan.toy === 'butterfly' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
+    if (flit.state !== 'flee' && flit.state !== 'caught' && !keepForSwatF0) {
+      if (cd < scareR) flit.alert += dt * (catSpdF > 200 ? 4.6 : (flit.state === 'bask' ? 2.4 : 1.5));
       else flit.alert = Math.max(0, flit.alert - dt * 1.8);
-      if (flit.alert > flit.alertLim) { flit.alert = 0; flitStartFlee(); }
-    }
+      if (flit.alert > flit.alertLim) { flit.alert = 0; flitStartFlee(); ev('butterfly:alert'); }
+    } else if (flit.state !== 'caught') flit.alert = Math.max(0, flit.alert - dt * 2.0);
     if (flit.state === 'caught') {
       flit.caughtT += dt;
       flit.flapPhase += dt * 42; flit.flapAmp = 1; flit.glide = 1;
@@ -2440,40 +2474,51 @@
   }
   var MESH_CAMD = 230;
   function renderSkinnedMesh(c, mesh, boneFn, P, K, outlineW, lx, ly, lz){
-    var nv = mesh.verts.length, sv = new Array(nv), i, j, tris = [], nt = mesh.tris.length, yaw = lx || 0, pitch = ly || 0, roll = lz || 0;
+    var nv = mesh.verts.length, sv = new Array(nv), i, j, tris = [], nt = mesh.tris.length;
+    var M = P.m, mcx = M.cx, mcy = M.cy, mK = M.K, mcam = M.camD;
+    var mcp = M.cp, msp = M.sp, mcr = M.cr, msr = M.sr, mcyw = M.cy, msyw = M.sy, mce = M.ce, mse = M.se;
     for (i = 0; i < nv; i++) {
       var v = mesh.verts[i], bp = boneFn(v.b, v.x, v.y, v.z), w = v.w;
-      var lx0 = bp[0] * w + v.x * (1 - w), ly0 = bp[1] * w + v.y * (1 - w), lz0 = bp[2] * w + v.z * (1 - w);
-      var pr = P(lx0, ly0, lz0);
-      sv[i] = { x: pr.x, y: pr.y, z: pr.z, f: pr.f, lx: lx0, ly: ly0, lz: lz0, c: v.c };
+      var ax = bp[0] * w + v.x * (1 - w), ay = bp[1] * w + v.y * (1 - w), az = bp[2] * w + v.z * (1 - w);
+      var x1 = ax * mcp - ay * msp, y1 = ax * msp + ay * mcp;
+      var y2 = y1 * mcr - az * msr, z2 = y1 * msr + az * mcr;
+      var x3 = x1 * mcyw - z2 * msyw, y3 = y2, z3 = x1 * msyw + z2 * mcyw;
+      var yc = y3 * mce - z3 * mse, zc = y3 * mse + z3 * mce;
+      var f = mcam / Math.max(36, mcam - zc);
+      sv[i] = { x: mcx + x3 * f * mK, y: mcy - yc * f * mK, z: zc, lx: ax, ly: ay, lz: az, c: v.c };
     }
-    function layerOf(bn){
-      if (bn === 'root') return 'body';
-      if (bn === 'head' || bn === 'jaw' || bn === 'crest') return 'head';
-      if (bn.indexOf('wing') === 0) return bn.charAt(4) === 'L' ? 'wingL' : 'wingR';
-      if (bn.indexOf('wIn') === 0 || bn.indexOf('wMid') === 0 || bn.indexOf('wTip') === 0) return bn.charAt(bn.length - 1) === 'L' ? 'wingL' : 'wingR';
-      if (bn.indexOf('tail') === 0) return 'tail';
-      if (bn.indexOf('leg') === 0) return 'leg';
-      return 'body';
+    if (!mesh._lay) {
+      var lay = new Array(nt);
+      for (i = 0; i < nt; i++) {
+        var bn = mesh.verts[mesh.tris[i][0]].b;
+        lay[i] = bn === 'root' ? 'body' : (bn === 'head' || bn === 'jaw' || bn === 'crest') ? 'head'
+          : bn.indexOf('wIn') === 0 || bn.indexOf('wMid') === 0 || bn.indexOf('wTip') === 0 ? (bn.charAt(bn.length - 1) === 'L' ? 'wingL' : 'wingR')
+          : bn.indexOf('tail') === 0 ? 'tail' : bn.indexOf('leg') === 0 ? 'leg' : 'body';
+      }
+      mesh._lay = lay;
     }
+    var mlay = mesh._lay;
     for (i = 0; i < nt; i++) {
       var t = mesh.tris[i], A = sv[t[0]], B = sv[t[1]], C = sv[t[2]];
-      var ax = B.lx - A.lx, ay = B.ly - A.ly, az = B.lz - A.lz;
-      var bx = C.lx - A.lx, by = C.ly - A.ly, bz = C.lz - A.lz;
-      var nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-      var nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
-      var rn = v3rot(nx, ny, nz, yaw, pitch, roll);
-      var cy2 = rn[1] * 0.938 - rn[2] * 0.347, cz2 = rn[1] * 0.347 + rn[2] * 0.938;
-      if (!t[3] && cz2 < 0.0) continue;
-      if (t[3] && cz2 < 0) { cy2 = -cy2; cz2 = -cz2; }
-      var diff = Math.max(0, cy2 * 0.46 + cz2 * 0.9 - 0.06);
-      var shade = Math.min(1.26, 0.70 + 0.46 * diff);
-      var cr = (A.c[0] + B.c[0] + C.c[0]) / 3 * shade, cg = (A.c[1] + B.c[1] + C.c[1]) / 3 * shade, cb = (A.c[2] + B.c[2] + C.c[2]) / 3 * shade;
-      cr = Math.min(252, cr); cg = Math.min(252, cg); cb = Math.min(252, cb);
+      var vax = B.lx - A.lx, vay = B.ly - A.ly, vaz = B.lz - A.lz;
+      var vbx = C.lx - A.lx, vby = C.ly - A.ly, vbz = C.lz - A.lz;
+      var nx = vay * vbz - vaz * vby, ny = vaz * vbx - vax * vbz, nz = vax * vby - vay * vbx;
+      var nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      var r1x = nx * mcp - ny * msp, r1y = nx * msp + ny * mcp;
+      var r2y = r1y * mcr - nz * msr, r2z = r1y * msr + nz * mcr;
+      var r3y = r2y, r3z = r1x * msyw + r2z * mcyw;
+      var rny = r3y * mce - r3z * mse, rnz = r3y * mse + r3z * mce;
+      if (!t[3] && rnz < 0.0) continue;
+      if (t[3] && rnz < 0) { rny = -rny; rnz = -rnz; }
+      var diff = rny * 0.46 + rnz * 0.9 - 0.06;
+      if (diff < 0) diff = 0;
+      var shade = 0.70 + 0.46 * diff; if (shade > 1.26) shade = 1.26;
+      var cr = (A.c[0] + B.c[0] + C.c[0]) * (shade / 3), cg = (A.c[1] + B.c[1] + C.c[1]) * (shade / 3), cb = (A.c[2] + B.c[2] + C.c[2]) * (shade / 3);
+      if (cr > 252) cr = 252; if (cg > 252) cg = 252; if (cb > 252) cb = 252;
       var sx1 = B.x, sy1 = B.y, sx2 = C.x, sy2 = C.y;
       var sarea = (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x);
       if (sarea < 0) { var tx0 = sx1; sx1 = sx2; sx2 = tx0; var ty0 = sy1; sy1 = sy2; sy2 = ty0; }
-      tris.push({ p: [A.x, A.y, sx1, sy1, sx2, sy2], z: (A.z + B.z + C.z) / 3, r: cr, g: cg, b: cb, L: layerOf(mesh.verts[t[0]].b) });
+      tris.push({ p: [A.x, A.y, sx1, sy1, sx2, sy2], z: (A.z + B.z + C.z) / 3, r: cr, g: cg, b: cb, L: mlay[i] });
     }
     if (!tris.length) return;
     // 1) white sticker rim: dilated triangle union, fill-only (fast, crisp, no giant stroke path)
@@ -2481,38 +2526,45 @@
     c.beginPath();
     for (i = 0; i < tris.length; i++) {
       var q = tris[i].p;
-      var ecx = (q[0] + q[2] + q[4]) / 3, ecy = (q[1] + q[3] + q[5]) / 3, exs = [], eys = [];
-      for (var vi = 0; vi < 3; vi++) {
-        var ex = q[vi * 2] - ecx, ey = q[vi * 2 + 1] - ecy, el = Math.hypot(ex, ey) || 1;
-        exs.push(q[vi * 2] + ex / el * exp); eys.push(q[vi * 2 + 1] + ey / el * exp);
-      }
-      c.moveTo(exs[0], eys[0]); c.lineTo(exs[1], eys[1]); c.lineTo(exs[2], eys[2]); c.closePath();
+      var ecx = (q[0] + q[2] + q[4]) / 3, ecy = (q[1] + q[3] + q[5]) / 3;
+      var dx0 = q[0] - ecx, dy0 = q[1] - ecy, l0 = Math.sqrt(dx0 * dx0 + dy0 * dy0) || 1;
+      var dx1 = q[2] - ecx, dy1 = q[3] - ecy, l1 = Math.sqrt(dx1 * dx1 + dy1 * dy1) || 1;
+      var dx2 = q[4] - ecx, dy2 = q[5] - ecy, l2 = Math.sqrt(dx2 * dx2 + dy2 * dy2) || 1;
+      c.moveTo(q[0] + dx0 / l0 * exp, q[1] + dy0 / l0 * exp);
+      c.lineTo(q[2] + dx1 / l1 * exp, q[3] + dy1 / l1 * exp);
+      c.lineTo(q[4] + dx2 / l2 * exp, q[5] + dy2 / l2 * exp);
+      c.closePath();
     }
     c.fillStyle = '#FFFFFF'; c.fill();
-    // 2) group by rig layer so every fill path stays in a small bounding box (keeps overdraw low), sort layers/back-to-front
+    // 2) group by rig layer so every fill path stays in a small bounding box (keeps overdraw low), sort layers back-to-front
     var layers = {}, lkeys = [];
     for (i = 0; i < tris.length; i++) {
       var tr = tris[i], lb = layers[tr.L];
-      if (!lb) { lb = layers[tr.L] = { zs: 0, n: 0, list: [], rs: 0, gs: 0, bs: 0 }; lkeys.push(tr.L); }
-      lb.zs += tr.z; lb.n++; lb.list.push(tr); lb.rs += tr.r; lb.gs += tr.g; lb.bs += tr.b;
+      if (!lb) { lb = layers[tr.L] = { zs: 0, n: 0, list: [] }; lkeys.push(tr.L); }
+      lb.zs += tr.z; lb.n++; lb.list.push(tr);
     }
     lkeys.sort(function(a, b){ return layers[a].zs / layers[a].n - layers[b].zs / layers[b].n; });
-    function addTriPath(pp){ c.moveTo(pp[0], pp[1]); c.lineTo(pp[2], pp[3]); c.lineTo(pp[4], pp[5]); c.closePath(); }
+    // Slight per-triangle dilation closes anti-aliased hairline seams between quantized color buckets without
+    // needing a second full-silhouette pass (halves the per-frame op stream and raster work).
+    function addTriPath(pp){
+      var tx2 = (pp[0] + pp[2] + pp[4]) / 3, ty2 = (pp[1] + pp[3] + pp[5]) / 3;
+      var ex0 = pp[0] - tx2, ey0 = pp[1] - ty2, el0 = Math.sqrt(ex0 * ex0 + ey0 * ey0) || 1, k0 = 1 + 0.45 / el0;
+      var ex1 = pp[2] - tx2, ey1 = pp[3] - ty2, el1 = Math.sqrt(ex1 * ex1 + ey1 * ey1) || 1, k1 = 1 + 0.45 / el1;
+      var ex2 = pp[4] - tx2, ey2 = pp[5] - ty2, el2 = Math.sqrt(ex2 * ex2 + ey2 * ey2) || 1, k2 = 1 + 0.45 / el2;
+      c.moveTo(tx2 + ex0 * k0, ty2 + ey0 * k0); c.lineTo(tx2 + ex1 * k1, ty2 + ey1 * k1); c.lineTo(tx2 + ex2 * k2, ty2 + ey2 * k2); c.closePath();
+    }
     for (var lk = 0; lk < lkeys.length; lk++) {
-      var ly0 = layers[lkeys[lk]], list = ly0.list, minZ = 1e9, maxZ = -1e9;
+      var ldat = layers[lkeys[lk]], list = ldat.list, minZ = 1e9, maxZ = -1e9;
       for (i = 0; i < list.length; i++) { var z0 = list[i].z; if (z0 < minZ) minZ = z0; if (z0 > maxZ) maxZ = z0; }
       var zr = Math.max(0.001, maxZ - minZ), bandN = list.length > 24 ? 3 : 1;
-      // base silhouette fill in layer average color seals AA hairlines between color buckets
-      c.beginPath(); for (i = 0; i < list.length; i++) addTriPath(list[i].p);
-      var br = Math.round(ly0.rs / ly0.n), bg = Math.round(ly0.gs / ly0.n), bb = Math.round(ly0.bs / ly0.n);
-      c.fillStyle = 'rgb(' + Math.min(252, br) + ',' + Math.min(252, bg) + ',' + Math.min(252, bb) + ')'; c.fill();
-      // quantized lit-color buckets within the layer
-      var buckets = {}, keys = [];
+      var buckets = [], keys = [];
       for (i = 0; i < list.length; i++) {
-        var t2 = list[i], band = bandN > 1 ? Math.max(0, Math.min(bandN - 1, Math.floor((t2.z - minZ) / zr * bandN))) : 0;
-        var qr = Math.max(0, Math.min(240, Math.round(t2.r / 28) * 28)), qg = Math.max(0, Math.min(240, Math.round(t2.g / 28) * 28)), qb = Math.max(0, Math.min(240, Math.round(t2.b / 28) * 28));
-        var key = band + '_' + qr + '_' + qg + '_' + qb, bk = buckets[key];
-        if (!bk) { bk = buckets[key] = { band: band, zs: 0, n: 0, rgb: 'rgb(' + qr + ',' + qg + ',' + qb + ')', list: [] }; keys.push(key); }
+        var t2 = list[i];
+        var band = bandN > 1 ? Math.floor((t2.z - minZ) / zr * bandN) : 0; if (band >= bandN) band = bandN - 1;
+        var ir = Math.round(t2.r / 26), ig = Math.round(t2.g / 26), ib = Math.round(t2.b / 26);
+        if (ir > 9) ir = 9; if (ig > 9) ig = 9; if (ib > 9) ib = 9;
+        var key = (band * 1000 + ir * 100 + ig * 10 + ib), bk = buckets[key];
+        if (!bk) { bk = buckets[key] = { band: band, zs: 0, n: 0, rgb: 'rgb(' + Math.min(242, ir * 26) + ',' + Math.min(242, ig * 26) + ',' + Math.min(242, ib * 26) + ')', list: [] }; keys.push(key); }
         bk.zs += t2.z; bk.n++; bk.list.push(t2.p);
       }
       keys.sort(function(a, b){ var A2 = buckets[a], B2 = buckets[b]; return A2.band !== B2.band ? A2.band - B2.band : A2.zs / A2.n - B2.zs / B2.n; });
@@ -2527,20 +2579,20 @@
     var dx = t[0] - r[0], dy = t[1] - r[1], dz = t[2] - r[2];
     var len = Math.hypot(dx, dz) || 0.001;
     var px = -dz / len, pz = dx / len;
-    var ts = taper || [1, 0.96, 0.72, 0.16];
+    var ts = taper || [1, 0.9, 0.72, 0.16];
     var rows = [];
-    for (var k = 0; k < 4; k++) {
-      var s = k / 3;
+    for (var k = 0; k < 3; k++) {
+      var s = k / 2;
       var cx = r[0] + dx * s, cy = r[1] + dy * s + (lift || 0) * Math.sin(s * Math.PI), cz = r[2] + dz * s;
-      var hw = wRoot * ts[k];
+      var hw = wRoot * ts[Math.min(ts.length - 1, Math.round(s * (ts.length - 1)))];
       var cc = col;
-      if (tipCol) cc = k === 3 ? tipCol : (k === 2 ? mixCol(col, tipCol, 0.42) : (k === 1 ? mixCol(col, tipCol, 0.12) : col));
+      if (tipCol) cc = k === 2 ? tipCol : (k === 1 ? mixCol(col, tipCol, 0.34) : col);
       rows.push([
         meshVert(mesh, cx + px * hw, cy, cz + pz * hw, cc, bone, 1),
         meshVert(mesh, cx - px * hw, cy, cz - pz * hw, cc, bone, 1)
       ]);
     }
-    for (var q = 0; q < 3; q++) {
+    for (var q = 0; q < 2; q++) {
       var a0 = rows[q][0], a1 = rows[q][1], b0 = rows[q + 1][0], b1 = rows[q + 1][1];
       addQuad(mesh, a0, b0, b1, a1, true);
     }
@@ -2552,7 +2604,7 @@
     var m = { verts: [], tris: [] };
     var blue = [76, 144, 216], darkB = [59, 123, 196], lightB = [107, 168, 232], cream = [238, 246, 255], whiteC = [248, 251, 255];
     // body (denser ellipsoid for a smooth silhouette)
-    meshEllipsoid(m, -0.8, -0.4, 0, 14.5, 10.6, 10.2, 11, 6, function(nx, ny, nz){
+    meshEllipsoid(m, -0.8, -0.4, 0, 14.5, 10.6, 10.2, 10, 5, function(nx, ny, nz){
       var belly = Math.max(0, (nx * 0.45 - ny * 0.62)) * 1.25; belly = Math.min(1, belly);
       var col = mixCol(blue, cream, belly);
       col = mixCol(col, darkB, Math.max(0, ny) * 0.42);
@@ -2690,7 +2742,8 @@
       var lower = b.charAt(3) === 'D';
       var grounded = bird.state === 'perch' || (bird.state === 'takeoff' && bird.t < 0.10);
       var tuck = grounded ? 0 : (bird.tuck == null ? 0.8 : bird.tuck);
-      var lift = Math.max(0, Math.sin((bird.stepPh || 0) + (s2 > 0 ? 0 : Math.PI))) * (bird.stepAmt || 0) * (1 - tuck);
+      var hopP2 = (grounded && bird.state === 'perch' && bird.hopT > 0) ? Math.sin(Math.max(0, Math.min(1, 1 - bird.hopT / Math.max(0.05, bird.hopDur))) * Math.PI) : 0;
+      var lift = hopP2 * (bird.stepAmt || 0) * (1 - tuck);
       var hipP = [0.3, -5.8, s2 * 2.6], kneeP = [0.9, -9.2, s2 * 2.8];
       var ql = [x, y, z];
       if (lower) ql = rotAxisPt(ql[0], ql[1], ql[2], kneeP, 2, tuck * 1.50 + lift * 0.30);
@@ -2711,7 +2764,7 @@
     c.save(); c.translate(U.x, U.y);
     var yaw = bird.yaw || 0, pitch = bird.pitch || 0, roll = bird.roll || 0;
     var P = makeProj(0, 0, K, yaw, pitch, roll);
-    renderSkinnedMesh(c, getBirdMesh(), birdBoneFn, P, K, 3.0 * K, yaw, pitch, roll);
+    renderSkinnedMesh(c, getBirdMesh(), birdBoneFn, P, K, 2.4 * K, yaw, pitch, roll);
     // eyes projected through the same head bone (surface details on the skinned head)
     for (var s2 = -1; s2 <= 1; s2 += 2) {
       var en0 = [6.0, 1.0, s2 * 4.2];
@@ -2778,7 +2831,7 @@
     function addWing(uv, s, bn){
       var ru = 1.8, rv = 0.2, n = uv.length;
       var cIdx = meshVert(m, rv, 0, s * ru, wingCol(ru, rv, 0), bn, 0.55);
-      var params = [0.42, 0.72, 0.90, 1.0], rings = [];
+      var params = [0.50, 0.82, 1.0], rings = [];
       for (var r = 0; r < params.length; r++) {
         var fr = params[r], rg = [];
         for (var i = 0; i < n; i++) {
@@ -2818,9 +2871,10 @@
     c.save(); c.translate(U.x, U.y);
     var yaw = flit.yaw || 0, pitch = flit.pitchF || 0, roll = flit.rollB || 0;
     var P = makeProj(0, 0, Kf, yaw, pitch, roll, 130);
-    renderSkinnedMesh(c, getFlitMesh(palIdx), flitBoneFn, P, Kf, 2.2 * Kf, yaw, pitch, roll);
+    renderSkinnedMesh(c, getFlitMesh(palIdx), flitBoneFn, P, Kf, 1.7 * Kf, yaw, pitch, roll);
     // crisp wing veins attached to the wing bones (kept subtle so the pastel palette stays airy)
     c.strokeStyle = 'rgba(34,44,88,.34)'; c.lineWidth = Math.max(0.55, 0.52 * Kf); c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath();
     for (var sv = -1; sv <= 1; sv += 2) {
       var bnV = sv < 0 ? 'wingL' : 'wingR';
       var veins = [
@@ -2831,28 +2885,30 @@
         [[7.0, -2.4], [13.0, -7.0], [17.8, -8.8]]
       ];
       for (var vi = 0; vi < veins.length; vi++) {
-        c.beginPath();
         for (var pi = 0; pi < veins[vi].length; pi++) {
           var uu = veins[vi][pi][0], vv = veins[vi][pi][1];
           var bw = flitBoneFn(bnV, vv, 0, sv * uu);
           var pp = P(bw[0], bw[1], bw[2]);
           if (pi === 0) c.moveTo(pp.x, pp.y); else c.lineTo(pp.x, pp.y);
         }
-        c.stroke();
       }
     }
+    c.stroke();
     // antennae + eyes + legs as rig-attached surface details
     var pal = FLIT_PALS[palIdx];
     var sway = Math.sin((flit.t || 0) * 2.3) * 0.6;
-    for (var side = -1; side <= 1; side += 2) {
-      var ap = [[0.2, 10.2, side * 1.2], [0.9, 13.8, side * 3.4 + sway * 0.3], [1.8, 17.0, side * 6.0 + sway * 0.6], [2.6, 19.2, side * 8.4 + sway]];
-      var pp2 = [];
-      for (var ai = 0; ai < 4; ai++) pp2.push(P(ap[ai][0], ap[ai][1], ap[ai][2]));
-      for (var pass = 0; pass < 2; pass++) {
-        c.strokeStyle = pass === 0 ? '#FFFFFF' : pal.bodyD; c.lineWidth = pass === 0 ? 2.5 * Kf : 1.35 * Kf; c.lineCap = 'round'; c.lineJoin = 'round';
-        c.beginPath(); c.moveTo(pp2[0].x, pp2[0].y); for (var pi2 = 1; pi2 < 4; pi2++) c.lineTo(pp2[pi2].x, pp2[pi2].y); c.stroke();
+    for (var pass = 0; pass < 2; pass++) {
+      c.strokeStyle = pass === 0 ? '#FFFFFF' : pal.bodyD; c.lineWidth = pass === 0 ? 2.5 * Kf : 1.35 * Kf; c.lineCap = 'round'; c.lineJoin = 'round';
+      c.beginPath();
+      for (var side = -1; side <= 1; side += 2) {
+        var ap = [[0.2, 10.2, side * 1.2], [0.9, 13.8, side * 3.4 + sway * 0.3], [1.8, 17.0, side * 6.0 + sway * 0.6], [2.6, 19.2, side * 8.4 + sway]];
+        for (var ai = 0; ai < 4; ai++) { var pa = P(ap[ai][0], ap[ai][1], ap[ai][2]); if (ai === 0) c.moveTo(pa.x, pa.y); else c.lineTo(pa.x, pa.y); }
       }
-      var tip = pp2[3]; c.beginPath(); c.arc(tip.x, tip.y, 1.15 * Kf * tip.f + 0.95 * Kf, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
+      c.stroke();
+    }
+    for (var side = -1; side <= 1; side += 2) {
+      var apT = [2.6, 19.2, side * 8.4 + sway], tip = P(apT[0], apT[1], apT[2]);
+      c.beginPath(); c.arc(tip.x, tip.y, 1.15 * Kf * tip.f + 0.95 * Kf, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
       c.beginPath(); c.arc(tip.x, tip.y, 1.15 * Kf * tip.f, 0, TAU); c.fillStyle = pal.bodyD; c.fill();
     }
     for (var side2 = -1; side2 <= 1; side2 += 2) {
@@ -2868,11 +2924,13 @@
     if (flit.state === 'bask' || flit.state === 'caught') {
       for (var pass2 = 0; pass2 < 2; pass2++) {
         c.strokeStyle = pass2 === 0 ? '#FFFFFF' : pal.bodyD; c.lineWidth = pass2 === 0 ? 2.5 * Kf : 1.25 * Kf; c.lineCap = 'round'; c.lineJoin = 'round';
+        c.beginPath();
         for (var side3 = -1; side3 <= 1; side3 += 2) for (var li = 0; li < 3; li++) {
           var ry = -0.2 - li * 1.7;
           var a = P(0.2, ry, side3 * 2.5), b = P(1.4, ry - 1.4, side3 * 4.8), dd3 = P(2.4, ry - 3.4, side3 * 5.8);
-          c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.lineTo(dd3.x, dd3.y); c.stroke();
+          c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.lineTo(dd3.x, dd3.y);
         }
+        c.stroke();
       }
     }
     c.restore();
@@ -3054,7 +3112,7 @@
       var fg = fBuckets[fKeys[fbi]];
       c.beginPath();
       for (var fpi = 0; fpi < fg.list.length; fpi++) { var tq = fg.list[fpi]; c.moveTo(tq.p0.x, tq.p0.y); c.lineTo(tq.p1.x, tq.p1.y); c.lineTo(tq.p2.x, tq.p2.y); c.closePath(); }
-      c.fillStyle = 'rgba(' + fg.col + ',' + (0.62 + 0.16 * (fbi / Math.max(1, fKeys.length - 1))).toFixed(2) + ')'; c.fill();
+      c.fillStyle = 'rgb(' + fg.col + ')'; c.fill();
     }
     // paper fibres / grain: two combined paths (light + dark)
     var fibL = [], fibD = [];
@@ -3106,11 +3164,11 @@
   function toyInfo(){
     var l = enabledToys();
     var o = { toy: l.length ? l.join(',') : 'none', toys: l, lifeToy: lifeToy, held: !!(YA && YA.on), dragging: !!YA, life: lifeMode, hint: hideHint ? 0 : 1,
-      vp: [Math.round(vpX), Math.round(vpY)], cat: [Math.round(frameX), Math.round(frameY)] };
+      vp: [Math.round(vpX), Math.round(vpY)], cat: [Math.round(frameX), Math.round(frameY)], yaw: Math.round(frameYaw*1000)/1000, style: chaseStyle, lfs: Math.round(lifeFrameSpd) };
     o.attn = { yarn: Math.round((attn.yarn || 0) * 1000) / 1000, paper: Math.round((attn.paper || 0) * 1000) / 1000, bird: Math.round((attn.bird || 0) * 1000) / 1000, butterfly: Math.round((attn.butterfly || 0) * 1000) / 1000 };
     if (toyFlags.yarn && ballYarn) { var cy = ballYarn.center(); o.yarn = { x: Math.round(ballYarn.b.x), z: Math.round(ballYarn.b.z), y: Math.round(ballYarn.b.y), vx: Math.round(ballYarn.b.vx), vz: Math.round(ballYarn.b.vz), cx: Math.round(cy.x), cy: Math.round(cy.y) }; }
     if (toyFlags.paper && ballPaper) { var cp = ballPaper.center(); o.paper = { x: Math.round(ballPaper.b.x), z: Math.round(ballPaper.b.z), y: Math.round(ballPaper.b.y), vx: Math.round(ballPaper.b.vx), vz: Math.round(ballPaper.b.vz), cx: Math.round(cp.x), cy: Math.round(cp.y), roll: Math.round(paperSim.roll * 100) / 100, bob: Math.round(paperSim.bob * 10) / 10 }; }
-    if (toyFlags.bird && bird) { o.bird = bird.state; o.bx = Math.round(bird.x); o.by = Math.round(bird.y); o.bh = Math.round(bird.h); o.bdir = bird.dir; o.feathers = bird.feathers.length; o.bwalk = bird.walkT > 0 ? 1 : 0; o.bhop = bird.hopT > 0 ? 1 : 0; o.bstep = Math.round((bird.stepAmt || 0) * 100) / 100; }
+    if (toyFlags.bird && bird) { o.bird = bird.state; o.bx = Math.round(bird.x); o.by = Math.round(bird.y); o.bh = Math.round(bird.h); o.bdir = bird.dir; o.feathers = bird.feathers.length; o.bwalk = 0; o.bhop = bird.hopT > 0 ? 1 : 0; o.bhopLeft = bird.hopLeft || 0; o.bstep = Math.round((bird.stepAmt || 0) * 100) / 100; }
     if (toyFlags.butterfly && flit) { o.butterfly = flit.state; o.fx = Math.round(flit.x); o.fy = Math.round(flit.y); o.fh = Math.round(flit.h); o.fdir = flit.dir; o.fpal = flit.pal; }
     var b0 = lifeToyBall();
     if (b0) { o.r = b0.b.r; o.x = b0.b.x; o.z = b0.b.z; o.y = b0.b.y; o.vx = b0.b.vx; o.vz = b0.b.vz; var c0 = b0.center(); o.cx = c0.x; o.cy = c0.y; }
