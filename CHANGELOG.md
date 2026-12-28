@@ -22,6 +22,11 @@
 - **猫玩球/蝶**：追逐热点速度从 1.12×runV 降至 0.82×runV（≈353px/s）；拍击瞄准改用鸟/蝶可视屏幕坐标（不再瞄地面影子）；注意力衰减与抖动减半、watch/chase/stalk/pause 切换概率降至 0.05–0.10、远距切换阈值提高并延长间隔，更专注。
 - **V8 动作表**：新增第三张六动作表 `gemini/n2_action_pose_sheet_v4.jpg`（双手交叠胸前/侧卧小憩/俯身拨水/振翅回旋/托腮好奇/静谧漂浮入睡），累计 18 个参考动作。
 - **2D→3D 方案调研**：汇总 Tripo/Meshy/Rodin/AssetFurnace(TRELLIS.2+Pixal3D+SkinTokens+UniRig)/Mixamo/Cascadeur/Motion2MixamoRig 等成熟路线与取舍，推荐「多图/T-pose 图生3D + 自动绑骨 + 动作重定向」两段式；云端工具因需账号/积分仅调研比较、未逐一执行。
+## v5.2.0 追加 9（2026-12-28 · V8 本地多视图模型实测 + 8GB/A100 选型结论）
+- **本地 8GB 实测（invictus = 本机 RTX 4060 Ti 8GB / 34GB RAM / CUDA 12.8 torch 2.11）**：下载并跑通 **Hunyuan3D-2mv-Turbo 多视图形状模型**（`D:/jade3d/models/Hunyuan3D-2mv` 4.93GB + `Hunyuan3D-2/hunyuan3d-vae-v2-0-turbo` 0.41GB；输入 V8 三视图 front/left/back RGBA：`input/n2_{front,left,back}_v8_rgba.png`）。`enable_model_cpu_offload` 因该自定义 pipeline 无 `.components` 不可用（CPU 装载 322.8s 后报错）；改为直接 GPU 装载 254.5s（磁盘冷读慢），**5 步 / octree 320 / 7.42GB 可用显存下推理 150.1s 成功**，输出 `mesh/n2_shape_v8_mv.glb`（218,066 顶点 / 436,462 面 / 7.86MB）与五视角预览 `mesh/n2_shape_v8_mv_preview.png`。对比原单图 2mini v8（`n2_shape_v8_preview.png`）：多视图版**蝶翼前后翅分离、翼面更薄更平整、裙摆/双腿/手臂轮廓明显更清晰**，但仍是白模（无贴图/无骨骼），面部仍糊、部分丝带与裙边融合；证明 8GB 可跑多视图形状，但贴图（Paint-2.0-Turbo 14GB / Paint-2.1 21GB 级显存）与自动绑骨在 8GB 不现实。
+- **本地选型结论**（同日调研）：8GB 理论首选 **Pixal3D（ComfyUI int8_convrot 约 4.9GB + lowvram，4 视图、PBR、MIT；或 AssetFurnace 的 Windows 有限测试路径）**，但 ComfyUI 整套依赖/权重安装成本高、尚无 4060 Ti 实测；**TRELLIS.2（4B）官方 ≥24GB**，Hunyuan3D-2.1 合计 ~29GB，均需 A100 40/80GB；Hunyuan2mv 是 8GB 当前可实际跑通的最高形状质量。自动绑骨本地首选 SkinTokens（≥14GB，需 A100 或量化卸载），A100 上可用 TRELLIS.2/Pixal3D + SkinTokens/Kimodo 或 AssetFurnace 整合；需用户提供 A100 访问方式后做正式带贴图/绑骨对比。
+- **已交付的真机视觉证据**：`comp-test/out_liveverify/`（125 帧整屏，life 开始→返回→再追玩）与 `out_livesleep/`（sleep 后移动光标 14 帧整屏）+ `live_cat_sheet.png`/`live_sleep_cat_sheet.png`；确认星形热点中心与物理光标完全重合、睡眠唤醒不再侧躺漂移、奔跑姿态与位移同向。
+
 ## v5.2.0 追加 8（2026-12-28 · 猫转向/追姿/唤醒原位修复 + 热点跟手确认 + 四玩具全开 60fps + 小鸟跳跃/啄地 + V8 本地2mv）
 - **猫“侧躺漂移/追逐姿态乱”根因与修复（runtime.js）**：
   - 根因：CatController 的根位移会无视身体朝向直接被模拟指针“拖走”（真实鼠标下自然，但脚本虚拟热点会突变）；上一版 `windup` 每帧把指针贴到仍在滚动的球/飞行的鸟蝶上、`approach/chase` 在猫尚未停稳转向时就进入蓄力，停下 0.5s 后控制器还会自动 idle look-around 让身体转离目标并在热点周围绕动；`return` 时热点以 1.68×runV 滑走会把仍处于 wake/lieDown 姿态的猫直接拖过桌面（用户截图的黑猫侧躺漂移就是 sleep/tosleep→return 的 wake 阶段）。
