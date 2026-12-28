@@ -184,6 +184,7 @@ partial class DesktopCat : Form
     double flitX, flitY, flitH, flitTX, flitTY, flitTH, flitVX, flitVY, flitVH, flitT, flitDur = 1, flitPh;
     double flitFlapPh, flitFlapAmp = 1, flitGlide = 1, flitTilt, flitRoll, flitAlert, flitAlertLim = .3, flitBaskT = 6, flitSpeed = 85, flitFlee = 0, flitSize = 1;
     double flitYaw, flitYawT, flitPrevYawT, flitPitchF = -0.5;
+    double flitCaughtT, flitCaughtDur = 1.2, flitCaughtFromX, flitCaughtFromY, flitCaughtFromH, flitCaughtNextDust;
     int flitDir = 1, flitPal;
     Random lifeRng = new Random();
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -588,7 +589,7 @@ partial class DesktopCat : Form
             if (int.TryParse(Environment.GetEnvironmentVariable("PAWCURSOR_LIFE_FAST"), out lf) && lf > 1) { lifeScale = lf; lifeRng = new Random(424242); }
         }
         if (!lifeTuneArmed) { lifeTuneArmed = true; kitten.restLieAt = 1e9; kitten.restSleepAt = 1e9; observeDur = LifeRnd(48, 78); }
-        if (lifeToy == "bird" && birdState == 3) return; // spellbound by the struggling bird
+        if ((lifeToy == "bird" && birdState == 3) || (lifeToy == "butterfly" && flitState == 3)) return; // spellbound by the struggling catch
         lifeT += dt;
         double cx = kitten.x, cy = kitten.y;
         double tX0, tY0;
@@ -843,7 +844,7 @@ partial class DesktopCat : Form
     {
         if (birdState == 3) return;
         birdState = 3; birdT = 0; birdStruggleT = 0; birdStruggleDur = LifeRnd(1.15, 1.8); birdNextFeather = 0;
-        toyBirdOv.Feathers.Clear(); birdH = 20 * dpi; birdPitch = 0; birdFold = 0; birdTailFan = 1; birdFlapA = 0.2;
+        toyBirdOv.Feathers.Clear(); birdSX = birdX; birdSY = birdY; birdSH = birdH; birdPitch = 0; birdFold = 0; birdTailFan = 1; birdFlapA = 0.2;
         SpawnFeathers(12 + lifeRng.Next(7), true);
         LifeLog("bird caught");
     }
@@ -872,7 +873,7 @@ partial class DesktopCat : Form
                 SpawnFeathers(2 + lifeRng.Next(3), true);
                 LifeLog("bird dodge");
                 if (birdState == 1) { birdH = Math.Max(birdH, 6 * K); BirdStartFly(true); }
-                else { birdEscape = true; birdFlyMax = Math.Max(birdFlyMax, 110 * K); birdFlyDur *= 0.78; birdCurve *= 1.35; }
+                else { birdEscape = true; }
             }
             else if (birdState == 2 && dd < 92 * K) { SpawnFeathers(1, false); LifeLog("bird graze"); }
         }
@@ -949,9 +950,12 @@ partial class DesktopCat : Form
             birdRoll = Math.Sin(birdStruggleT * 21) * 0.30; birdPitch = Math.Sin(birdStruggleT * 15) * 0.16;
             birdFold = 0; birdTailFan = 1; birdEscape = false; birdLook = 0; birdFlapA = 0.2 + Math.Sin(birdFlapPh) * 0.85;
             birdYaw += NormAngle(Math.PI * 0.5 - birdYaw) * Math.Min(1, dt * 2.2);
-            birdX = ClampD(cxp + Math.Sin(kitten.path.yaw) * 20 * K, 40 * K, Math.Max(41 * K, aw - 40 * K));
-            birdY = ClampD(cyp + 10 * K, 80 * K, Math.Max(81 * K, ah - 40 * K));
-            birdH = 24 * K + Math.Abs(Math.Sin(birdStruggleT * 17)) * 5 * K;
+            double ck = Math.Min(1, birdStruggleT / 0.14), ck2 = ck * ck * (3 - 2 * ck);
+            double hx2 = ClampD(cxp + Math.Sin(kitten.path.yaw) * 20 * K, 40 * K, Math.Max(41 * K, aw - 40 * K));
+            double hy2 = ClampD(cyp + 10 * K, 80 * K, Math.Max(81 * K, ah - 40 * K));
+            birdX = birdSX + (hx2 - birdSX) * ck2;
+            birdY = birdSY + (hy2 - birdSY) * ck2;
+            birdH = birdSH * (1 - ck2) + (24 * K + Math.Abs(Math.Sin(birdStruggleT * 17)) * 5 * K) * ck2;
             if (birdStruggleT >= birdNextFeather) { birdNextFeather = birdStruggleT + 0.12; SpawnFeathers(1 + lifeRng.Next(2), true); }
             if (birdStruggleT >= birdStruggleDur) { LifeLog("bird free"); SpawnFeathers(3, true); birdRoll = 0; birdPitch = 0; BirdStartFly(true); }
             return;
@@ -1063,13 +1067,34 @@ partial class DesktopCat : Form
         }
         LifeLog("butterfly flee");
     }
+    void FlitCatch()
+    {
+        if (flitState == 3) return;
+        flitState = 3; flitCaughtT = 0; flitCaughtDur = LifeRnd(0.9, 1.45);
+        flitCaughtFromX = flitX; flitCaughtFromY = flitY; flitCaughtFromH = flitH; flitCaughtNextDust = 0;
+        double K = dpi;
+        for (int i = 0; i < 7; i++)
+        {
+            var d = new PawToyOverlay.Dust();
+            d.X = (float)(flitX + LifeRnd(-6, 6) * K); d.Y = (float)(flitY - flitH + LifeRnd(-6, 6) * K);
+            d.Vx = (float)(LifeRnd(-50, 50) * K); d.Vy = (float)(LifeRnd(-60, 20) * K);
+            d.Life = 0; d.Max = (float)LifeRnd(0.4, 0.8); d.R = (float)(LifeRnd(1.2, 2.8) * K);
+            if (toyFlitOv.Dusts.Count >= 32) toyFlitOv.Dusts.RemoveAt(0);
+            toyFlitOv.Dusts.Add(d);
+        }
+        LifeLog("butterfly caught");
+    }
     void FlitSwipeHit(double px, double py)
     {
+        if (flitState == 3) return;
         double K = dpi;
         double visy = flitY - flitH - 6 * K;
         double dvis = Math.Sqrt((px - flitX) * (px - flitX) + (py - visy) * (py - visy));
         double dg = Math.Sqrt((px - flitX) * (px - flitX) + (py - flitY) * (py - flitY));
-        if (dvis < 92 * K || dg < 98 * K) { FlitStartFlee(); LifeLog("butterfly dodge"); }
+        if (dvis < 92 * K || dg < 98 * K) {
+            if (lifeRng.NextDouble() < 0.05) { FlitCatch(); return; }
+            FlitStartFlee(); LifeLog("butterfly dodge");
+        }
     }
     void FlitStep(double dt)
     {
@@ -1090,6 +1115,33 @@ partial class DesktopCat : Form
             if (cd < scareR) flitAlert += dt * (flitState == 2 ? 2.4 : 1.5);
             else flitAlert = Math.Max(0, flitAlert - dt * 1.8);
             if (flitAlert > flitAlertLim) { flitAlert = 0; FlitStartFlee(); }
+        }
+        if (flitState == 3)
+        {
+            flitCaughtT += dt; flitFlapPh += dt * 42; flitFlapAmp = 1;
+            double ck = Math.Min(1, flitCaughtT / 0.14), ck2 = ck * ck * (3 - 2 * ck);
+            double hx3 = ClampD(kitten.x + Math.Sin(kitten.path.yaw) * 18 * K, 40 * K, Math.Max(41 * K, aw - 40 * K));
+            double hy3 = ClampD(kitten.y - 6 * K, 90 * K, Math.Max(91 * K, ah - 46 * K));
+            flitX = flitCaughtFromX + (hx3 - flitCaughtFromX) * ck2;
+            flitY = flitCaughtFromY + (hy3 - flitCaughtFromY) * ck2;
+            flitH = flitCaughtFromH * (1 - ck2) + (34 * K + Math.Abs(Math.Sin(flitCaughtT * 22)) * 4 * K) * ck2;
+            flitRoll = Math.Sin(flitCaughtT * 24) * 0.35; flitPitchF = Math.Sin(flitCaughtT * 17) * 0.18;
+            flitYaw += NormAngle(0.9 - flitYaw) * Math.Min(1, dt * 4);
+            if (flitCaughtT >= flitCaughtNextDust)
+            {
+                flitCaughtNextDust = flitCaughtT + 0.13;
+                for (int cdi = 0; cdi < 2; cdi++)
+                {
+                    var d2 = new PawToyOverlay.Dust();
+                    d2.X = (float)(flitX + LifeRnd(-5, 5) * K); d2.Y = (float)(flitY - flitH + LifeRnd(-5, 5) * K);
+                    d2.Vx = (float)(LifeRnd(-40, 40) * K); d2.Vy = (float)(LifeRnd(-45, 5) * K);
+                    d2.Life = 0; d2.Max = (float)LifeRnd(0.35, 0.7); d2.R = (float)(LifeRnd(1.1, 2.4) * K);
+                    if (toyFlitOv.Dusts.Count >= 32) toyFlitOv.Dusts.RemoveAt(0);
+                    toyFlitOv.Dusts.Add(d2);
+                }
+            }
+            if (flitCaughtT >= flitCaughtDur) { LifeLog("butterfly free"); flitRoll = 0; flitPitchF = -0.4; flitState = 0; flitFlapAmp = 1; FlitStartFlee(); }
+            return;
         }
         if (flitState == 2)
         {
@@ -1185,7 +1237,7 @@ partial class DesktopCat : Form
         {
             double rpx = Math.Max(5 * dpi, r * rC);
             double dirSign = Math.Abs(dxp) >= Math.Abs(dzp) ? (dxp >= 0 ? 1 : -1) : (dzp >= 0 ? -1 : 1);
-            double w = (spd / rpx) * 4.6 * (rC < 0.86 ? 1.12 : 0.88);
+            double w = spd / rpx;
             paperRollV += (w * dirSign - paperRollV) * Math.Min(1, dt * 12);
         }
         else paperRollV *= Math.Exp(-dt * 3.2);
