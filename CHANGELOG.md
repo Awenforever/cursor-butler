@@ -16,6 +16,18 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加 17（2026-12-29 · 鸟/蝶动作细化补间与透视修正 + 纸团替换为带羽毛弹力球）
+- **小鸟动画粒度与补间（runtime.js · drawBirdToy/birdStep）**：
+  - 新增平滑骨骼字段 `sPitch/sRoll/sLook/sNeck/sTilt/sPeck/sJaw/sFold/sFlapA/sTailFan/sTail/sTailWag/sCrouch/sCrest/sTuck/sSweep/sWingLag/sBlink/sGlide`（`birdSecondary` 用 8–24/s 一阶平滑）；呼吸起伏；颈中段新增过渡椭球 `neckMid` 使转头/啄地时头-颈轮廓连续；翅膀由 3 段增为 **4 段** 3D 链（肩/腕/中/尖，逐段相位滞后 `A0..A3`）且翼尖副羽椭球改为随 `of` 连续混合（取消 `of>0.25` 硬切）；尾羽每片独立 flutter 微抖；脚趾随展翼比例淡出；喙取消可见性硬切、始终加入深度排序；眼睛改为 3D 切平面圆盘投影（`rigEll`）按朝向产生正确透视压扁、带眼白圈/双眼皮眨眼。
+  - **修复起飞/挣脱瞬间折翼**：`birdStartFly` 此前把 `fold` 重置为 1（收翅）并与起飞阶段 `fold=1-0.84*sm` 冲突，导致起飞一小段翅膀先合再开；改为 `fold=0` 且不再重置 `flapPhase`。**尾羽前后遮挡**：按尾羽中心与身体深度比较，面向镜头时尾在身后先画，背对/侧身时尾在身前画（背后视角能看到尾扇盖在腰背而不是消失）。`sGlide/sTuck` 消除落地一瞬的翼尖滞后与收腿跳变。
+- **蝴蝶动画粒度与补间（runtime.js · drawFlitToy/flitStep）**：
+  - 新增状态混合权重 `wBask/wCatch` + 前/后翅独立二面角角弹簧 `wingA/hindA`（刚度 135/122、阻尼 11），飞行/栖息/被抓三态连续过渡无跳变；每侧 6 个 3D 翅面椭球（前翅根/中/尖 + 后翅根/中/尖）带独立翼尖滞后；身体 5 椭球链（胸/头弹簧滞后/腹 2 级滞后）；触角 4 关节 3D 曲线 + 一级/二级弹簧拖尾；新增 `sPitchF/sRollB` 平滑（修被抓/挣脱瞬间身体俯仰翻转硬切）；腿改为 `legVis` 淡入淡出（栖息/被抓不再弹出）；复眼改 3D 圆盘投影贴花（按朝向透视压扁、取消 `facing>0.12` 硬阈值导致 45% 透明度闪现）；眨眼上下眼睑压缩。
+- **纸团 → 带羽毛弹力球（替代原皱纸球）**：
+  - **物理（makeBall kind:'feather' + paperUpdate）**：真实重力 1850px/s²，地面恢复系数 0.72（阈值 -55px/s 停止微弹）、墙面反弹 0.78、空中阻尼小（e^-0.07t）/贴地滚动阻尼大（e^-0.82t），每次触地额外施加切向摩擦 ×0.90 使回弹与水平滑行同时衰减；猫自动拍/手动拍/带球给羽毛球的竖直冲量分别提高至 170–430 / 320 px/s（原 70–240 / 210），实测 120s fast12 共 29 次回弹、最大弹高 41px（≈1.7R）、回弹间隔递减（0.28→0.20→0.13s）；触地弹簧挤压 `sq` 峰值 0.44（渲染横向 1+0.42·sq、纵向 1-0.42·sq，约 18% 压扁），空中按竖直速度轻微拉伸（≤12%）。
+  - **外观（drawPaperToy）**：珊瑚色橡胶球 + 随球体 3D 旋转矩阵 `A.m` 滚动的奶油条纹（两条大圆环带）、高光/暗部/描边；顶部绒球领口 8 个蓬松小团；3 片奶油色羽毛（弯脊 + 不对称羽片 + 羽轴/羽枝 + 羽尖色）根部锚在随球滚动的球顶法线，用角度弹簧（刚度 145、阻尼 12.5）跟随「球顶法线 + 逆速度拖曳 + 向上」目标并叠加 flutter 与触地/碰墙甩动，触地时羽尖贴合地面；白色贴纸描边覆盖球+羽+绒球；阴影随弹跳高度缩小变淡。
+  - **UI/接口**：内置猫设置卡玩具标签「纸团」→「羽毛球」（`src/JadeCursorUi.cs`，PawCursor 的 `pPaper` 仍为纸团未改）；helper 内部玩具 ID 仍为 `paper`/`--toy paper`，`toyInfo.paper` 保留 `roll/bob` 兼容字段并输出 `squash`。
+- **验证**：valentines 真机 `out_v53_*`：小鸟 60.9–63.4fps、蝴蝶 60.4–63.8fps、羽毛球 60.6–63.5fps、四玩具 62.6–63.7fps（首帧 57.3 为启动），恢复 canonical 62.7fps（Active=cat-cursor / Prop_toy=yarn / HintShape=star / HotspotHint=on，helper+tray 运行）。绘制规模：鸟 avg 4233 ops（max 4451）、蝶 3378、羽毛球 2609、毛线球 1254；本地 CPU/帧 鸟 14.3ms、蝶 10.6ms、羽毛球 10.3ms、四玩具 21.1ms。VM 回归（pose/prey_alert/catch/bird_hop/chase_event/idle + 全玩具绘制 smoke）0 报错；鸟警觉 12 次/拍中 12、蝶警觉 8 次/拍中 6；本地截图 `out_bird_anim2`、`out_flit_anim2`、`out_feather3`，valentines 截图 `out_v53_*`（evidence-local/r10-20261227/comp-test/）。
+
 ## v5.2.0 追加 16（2026-12-29 · 鸟/蝶改用猫同路 2.5D 投影融合骨架，360° 转身不再左右翻纸片）
 - **问题定位**：上一版鸟/蝶是固定一张 2D 外形按 `dir` 左右镜像翻转，翅膀/头/尾只是屏幕平面位移，没有真实朝向与遮挡，所以看起来像贴纸只能翻面；猫的源码（CatRig）核心是 **3D 骨架 → 投影到 2.2×仰角正交相机 → 投影椭球隐式平滑并集 → 连续矢量轮廓 + 表面贴花**，任意 yaw/pitch/roll 下每条轮廓线都随之变形。
 - **新增同架构 2.5D 投影融合工具（runtime.js）**：`rigMat/rigCam`（roll→pitch→yaw 旋转 + 22° 仰角正交投影）、`rigEll`（3D 椭球投影为 2D 椭圆二次型）、`rigContour`（沿角度射线求各椭球精确交点 + log-sum-exp 平滑并集 + 轮廓平滑，输出连续闭合曲线）、`rigBlobAxes/rigLine3/rigWhiteContour` 等；无 3D 三角网格、无平面贴纸翻转。

@@ -783,7 +783,7 @@ namespace JadeCursor
             settingsCard.Controls.Add(compScale);
 
             tYarn = MakeToyToggle("毛线球", 14, 248);
-            tPaper = MakeToyToggle("纸团", 142, 248);
+            tPaper = MakeToyToggle("羽毛球", 142, 248);
             tBird = MakeToyToggle("小鸟", 14, 280);
             tFlit = MakeToyToggle("蝴蝶", 142, 280);
 
