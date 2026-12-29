@@ -308,6 +308,7 @@ namespace JadeCursor
                         else if (k == "toy") { toyAcc = v; }
                         else if (k == "trail" && (v == "short" || v == "normal" || v == "long")) cs.Trail = v;
                         else if (k == "hintshape" && Companion.IsHintShape(v)) cs.HintShape = v;
+                        else if (k == "coat" && Companion.IsCoat(v)) cs.Coat = v;
                         else if (k == "sound") cs.PawSound = (v == "on" || v == "1" || v == "true");
                         else if (k == "yarn") cs.PawYarn = (v == "on" || v == "1" || v == "true");
                     }
@@ -315,7 +316,7 @@ namespace JadeCursor
                     Companion.SaveSettings(cid, cs);
                     IntPtr hw = FindMsgWindow();
                     if (hw != IntPtr.Zero) Native.PostMessage(hw, MsgWindow.WM_APP_COMPANION_CHG, IntPtr.Zero, IntPtr.Zero);
-                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " hintColor=" + cs.HintColor + " hintShape=" + cs.HintShape + " outline=" + cs.HintOutline + " fill=" + cs.HintFill + " toy=" + cs.Toy + " trail=" + cs.Trail + " sound=" + (cs.PawSound ? "on" : "off") + " yarn=" + (cs.PawYarn ? "on" : "off"));
+                    CliLogLine("companion-setting " + cid + " mode=" + cs.Mode + " scale=" + cs.Scale + " hint=" + cs.Hint + " hintColor=" + cs.HintColor + " hintShape=" + cs.HintShape + " outline=" + cs.HintOutline + " fill=" + cs.HintFill + " toy=" + cs.Toy + " trail=" + cs.Trail + " coat=" + cs.Coat + " sound=" + (cs.PawSound ? "on" : "off") + " yarn=" + (cs.PawYarn ? "on" : "off"));
                     Environment.Exit(0);
                 }
             }

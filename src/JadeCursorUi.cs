@@ -579,6 +579,7 @@ namespace JadeCursor
         GlassButton btnCompStore, btnCompSelf, btnCompUpdates, btnHintStyle;
         GlassSegmented segMode, segHint, segTrail, segPawSound;
         GlassToggle tYarn, tPaper, tBird, tFlit, pYarn, pPaper, pBird, pFlit;
+        GlassCoatPicker coatPicker;
         GlassRangeSlider compScale;
         GlassCard settingsCard;
         string compActId = Companion.BuiltinId;
@@ -587,7 +588,7 @@ namespace JadeCursor
         // two-column layout: fixed hero + settings on the left, theme/companion list on the right
         const float MX = 24f, Gap = 16f;
         const float LeftX = MX, LeftW = 280f, RightX = MX + LeftW + Gap, RightW = DW - RightX - MX;
-        const float HeroY = 64f, HeroH = 164f, SetY = 240f, SetHTheme = 150f, SetHComp = 310f;
+        const float HeroY = 64f, HeroH = 164f, SetY = 240f, SetHTheme = 150f, SetHComp = 364f;
         const float HeadY = 64f, HeadH = 40f, ListY = 112f, ListH = 488f;
         const float FootY = 612f, FootH = 40f;
         float xMin, yMin, xClose, yClose, xGear, yGear;
@@ -787,6 +788,11 @@ namespace JadeCursor
             tBird = MakeToyToggle("小鸟", 14, 280);
             tFlit = MakeToyToggle("蝴蝶", 142, 280);
 
+            coatPicker = new GlassCoatPicker();
+            coatPicker.Bounds = Ui.Ri(16, 334, 248, 26);
+            coatPicker.SelectedChanged += delegate { if (!Program.UiSyncing) { settingsCard.Invalidate(true); SaveCompanionSettings(); } };
+            settingsCard.Controls.Add(coatPicker);
+
             segTrail = new GlassSegmented();
             segTrail.Items = new string[] { "短", "标准", "长" };
             segTrail.Bounds = Ui.Ri(16, 250, 248, 32);
@@ -890,7 +896,10 @@ namespace JadeCursor
             s.HintOutline = curHintOutline;
             s.HintFill = curHintFill;
             if (string.Equals(id, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase))
+            {
                 s.Toy = ToyCsv(tYarn.Checked, tPaper.Checked, tBird.Checked, tFlit.Checked);
+                s.Coat = coatPicker.SelectedKey;
+            }
             if (string.Equals(id, "little-fairy", StringComparison.OrdinalIgnoreCase))
                 s.Trail = segTrail.SelectedIndex == 0 ? "short" : (segTrail.SelectedIndex == 2 ? "long" : "normal");
             Program.UiCompanionSaveSettings(id, s);
@@ -926,6 +935,7 @@ namespace JadeCursor
             btnHintStyle.Visible = !p0;
             compScale.Visible = !p0;
             tYarn.Visible = !p0 && cat; tPaper.Visible = !p0 && cat; tBird.Visible = !p0 && cat; tFlit.Visible = !p0 && cat;
+            coatPicker.Visible = !p0 && cat;
             segTrail.Visible = !p0 && fairy;
             segPawSound.Visible = !p0 && paw;
             pYarn.Visible = !p0 && paw; pPaper.Visible = !p0 && paw; pBird.Visible = !p0 && paw; pFlit.Visible = !p0 && paw;
@@ -1049,7 +1059,13 @@ namespace JadeCursor
                 Ui.Text(g, "大小", lf, Ui.TextHi, Ui.R(16, 166, 90, 20), StringAlignment.Near, StringAlignment.Center, false);
                 bool cat = string.Equals(compActId, Companion.BuiltinId, StringComparison.OrdinalIgnoreCase);
                 bool fairy = string.Equals(compActId, "little-fairy", StringComparison.OrdinalIgnoreCase);
-                if (cat) Ui.Text(g, "玩具（可多选）", lf, Ui.TextHi, Ui.R(16, 226, 160, 20), StringAlignment.Near, StringAlignment.Center, false);
+                if (cat)
+                {
+                    Ui.Text(g, "玩具（可多选）", lf, Ui.TextHi, Ui.R(16, 226, 160, 20), StringAlignment.Near, StringAlignment.Center, false);
+                    Ui.Text(g, "毛色", lf, Ui.TextHi, Ui.R(16, 314, 90, 18), StringAlignment.Near, StringAlignment.Center, false);
+                    string coatName = GlassCoatPicker.LabelFor(coatPicker != null ? coatPicker.SelectedKey : "black");
+                    Ui.Text(g, coatName, Ui.F(9.5f, false), Ui.TextMid, Ui.R(106, 314, 158, 18), StringAlignment.Far, StringAlignment.Center, false);
+                }
                 else if (fairy) Ui.Text(g, "尾迹", lf, Ui.TextHi, Ui.R(16, 228, 90, 20), StringAlignment.Near, StringAlignment.Center, false);
             }
         }
@@ -1102,6 +1118,7 @@ namespace JadeCursor
                     pYarn.SetCheckedSilent(ty); pPaper.SetCheckedSilent(tp); pBird.SetCheckedSilent(tb); pFlit.SetCheckedSilent(tf);
                     segTrail.SetSelectedSilent(cs.Trail == "short" ? 0 : (cs.Trail == "long" ? 2 : 1));
                     segPawSound.SetSelectedSilent(cs.PawSound ? 1 : 0);
+                    coatPicker.SetSelectedSilent(cs.Coat);
                     compScale.SetValueSilent(cs.Scale);
                     ApplyPageVisibility();
                 }

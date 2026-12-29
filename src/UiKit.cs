@@ -443,6 +443,131 @@ namespace JadeUi
         }
     }
 
+    // Cat coat swatches (built-in black/orange + CatCursor-Lite's 6 extra coats).
+    public class GlassCoatPicker : Control
+    {
+        public static readonly string[] Keys = { "black", "orange", "calico", "ragdoll", "tabby", "siamese", "abyssinian", "blue" };
+        public static readonly string[] Names = { "黑猫", "橘猫", "三花", "布偶", "狸花", "暹罗", "阿比", "蓝咪" };
+        static readonly string[][] Tones = {
+            new string[] { "#161815", "#414141", "#EAB73C" },
+            new string[] { "#EE8E35", "#C55F14", "#FFF3D6" },
+            new string[] { "#FFF4DF", "#ED9038", "#363138" },
+            new string[] { "#FFF7EB", "#B99888", "#78D4FF" },
+            new string[] { "#A38569", "#523B32", "#F2DDBB" },
+            new string[] { "#EFCF9F", "#433439", "#7BDAFA" },
+            new string[] { "#C4622D", "#783221", "#FFBC70" },
+            new string[] { "#667C99", "#384B69", "#FFCA54" }
+        };
+        int selected, hoverIndex = -1;
+        public event EventHandler SelectedChanged;
+        public GlassCoatPicker()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(13, 18, 30);
+            Cursor = CursorThemed.Hand;
+            TabStop = false;
+            AccessibleRole = AccessibleRole.ComboBox;
+            AccessibleName = "毛色";
+        }
+        public string SelectedKey
+        {
+            get { return Keys[Math.Max(0, Math.Min(Keys.Length - 1, selected))]; }
+            set
+            {
+                int idx = Array.IndexOf(Keys, (value ?? "").ToLowerInvariant());
+                if (idx < 0) idx = 0;
+                if (idx == selected) return;
+                selected = idx; Invalidate();
+                if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
+            }
+        }
+        public void SetSelectedSilent(string key)
+        {
+            int idx = Array.IndexOf(Keys, (key ?? "").ToLowerInvariant());
+            selected = idx < 0 ? 0 : idx; Invalidate();
+        }
+        public static string LabelFor(string key)
+        {
+            int idx = Array.IndexOf(Keys, (key ?? "").ToLowerInvariant());
+            return idx < 0 ? Names[0] : Names[idx];
+        }
+        int IndexAt(int x)
+        {
+            float gap = Ui.P(4), cell = (Width - gap * (Keys.Length - 1)) / Keys.Length;
+            if (cell <= 1f) return 0;
+            return Math.Max(0, Math.Min(Keys.Length - 1, (int)(x / (cell + gap))));
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { int hi = IndexAt(e.X); if (hi != hoverIndex) { hoverIndex = hi; Invalidate(); } base.OnMouseMove(e); }
+        protected override void OnMouseLeave(EventArgs e) { hoverIndex = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location)) SelectedKey = Keys[IndexAt(e.X)];
+        }
+        static Color Hex(string h) { return ColorTranslator.FromHtml(h); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.SetupGfx(g);
+            float gap = Ui.P(4), cell = (Width - gap * (Keys.Length - 1)) / Keys.Length;
+            float rad = Math.Min(cell * 0.5f - Ui.P(1), Ui.P(10));
+            for (int i = 0; i < Keys.Length; i++)
+            {
+                float cx = i * (cell + gap) + cell * 0.5f, cy = Height * 0.5f;
+                var circle = new RectangleF(cx - rad, cy - rad, rad * 2, rad * 2);
+                var t = Tones[i];
+                Color baseC = Hex(t[0]), acc = Hex(t[1]);
+                using (var b = new SolidBrush(baseC)) g.FillEllipse(b, circle);
+                using (var clip = new GraphicsPath())
+                {
+                    clip.AddEllipse(circle);
+                    var oldClip = g.Clip;
+                    g.SetClip(clip, CombineMode.Intersect);
+                    using (var ba = new SolidBrush(acc))
+                    {
+                        if (Keys[i] == "calico")
+                        {
+                            g.FillEllipse(ba, cx - rad * 0.15f, cy - rad * 1.05f, rad * 1.35f, rad * 1.25f);
+                            using (var b2 = new SolidBrush(Hex(t[2]))) g.FillEllipse(b2, cx - rad * 1.1f, cy + rad * 0.05f, rad * 1.1f, rad * 1.05f);
+                        }
+                        else if (Keys[i] == "ragdoll")
+                        {
+                            g.FillEllipse(ba, cx - rad * 0.95f, cy - rad * 0.95f, rad * 0.8f, rad * 0.8f);
+                            g.FillEllipse(ba, cx + rad * 0.15f, cy - rad * 0.95f, rad * 0.8f, rad * 0.8f);
+                        }
+                        else if (Keys[i] == "siamese")
+                        {
+                            g.FillEllipse(ba, cx - rad * 0.75f, cy - rad * 0.2f, rad * 1.5f, rad * 1.35f);
+                        }
+                        else if (Keys[i] == "tabby" || Keys[i] == "abyssinian" || Keys[i] == "orange")
+                        {
+                            using (var pen = new Pen(acc, Math.Max(1.3f, Ui.P(1.6f)) * Ui.S * 0.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                            {
+                                g.DrawLine(pen, cx - rad * 0.45f, cy - rad * 0.55f, cx - rad * 0.15f, cy - rad * 0.15f);
+                                g.DrawLine(pen, cx + rad * 0.05f, cy - rad * 0.65f, cx + rad * 0.35f, cy - rad * 0.2f);
+                            }
+                        }
+                        else if (Keys[i] == "blue")
+                        {
+                            g.FillEllipse(ba, cx - rad, cy - rad * 0.9f, rad * 2f, rad * 0.8f);
+                        }
+                    }
+                    g.Clip = oldClip;
+                }
+                using (var rim = new Pen(Color.FromArgb(70, 255, 255, 255), Math.Max(1f, Ui.S))) g.DrawEllipse(rim, circle);
+                if (i == selected)
+                {
+                    using (var ring = new Pen(Ui.Accent, Math.Max(1.7f, Ui.P(2f))))
+                        g.DrawEllipse(ring, cx - rad - Ui.P(2.2f), cy - rad - Ui.P(2.2f), (rad + Ui.P(2.2f)) * 2, (rad + Ui.P(2.2f)) * 2);
+                }
+                else if (i == hoverIndex)
+                {
+                    using (var ring = new Pen(Color.FromArgb(140, 255, 255, 255), Math.Max(1.2f, Ui.S))) g.DrawEllipse(ring, circle);
+                }
+            }
+        }
+    }
+
     // 15-step size slider (32..256 px) with tick dots, key labels and a glowing thumb.
     public class GlassSlider : Control
     {

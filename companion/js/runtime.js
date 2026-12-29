@@ -35,10 +35,14 @@
   var lifeMode = 'off', hideHint = false, lifeScale = 1, lifeRngState = 0;
   var observeDur = 0, lifeT = 0, findDur = 0, windT = 0, watchT = 0, stalkDur = 0, pauseT = 0, wakeAt = 0;
   var playLeft = 0, swatSide = 0, autoSwatAt = -9, wanderLegs = 0;
+  var sessionDone = false, coolT = 0, coolPhase = 'follow', coolFollowDur = 1.8, coolWatchDur = 3.5, coolEndNext = 'tired', coolReengaged = false;
+  var coolLookCur = 0, coolLookTarget = 0, coolLookT = 0, coolAlignT = 0;
   var destX = 0, destY = 0, fixX = 0, fixY = 0;
   var lifeHomeX = 0, lifeHomeY = 0, lifeStuckT = 0, swatAnchorX = 0, swatAnchorY = 0, nearSwats = 0;
   // cat appearance / testing
   var catCoat = 'black', calmMode = false;
+  var heartFxT = -1, heartFxDur = 2.1, sitT = 0;
+  var lifeFaceYaw = -0.9, sleepOrientDone = false;
   // passive environmental awareness, settled front-facing & comfort moments
   var noticeCD = 0, catGlance = null, lifeNotice = null;
   var sitHomeYaw = -0.9, glanceReturn = false, prevFrameState = 'idle';
@@ -55,7 +59,12 @@
     sleepQuietMin: 45, sleepQuietMax: 140, wakeChance: 0.62,
     walkV: 122, slowV: 88, runV: 430, reachPad: 92, arrivePad: 16
   };
-  function synT(){ return tBase == null ? simT * 1000 : tBase + simT * 1000; }
+  function synT(){ return simT * 1000; }
+  function relT(t){
+    if (t == null || !isFinite(t)) return simT * 1000;
+    if (tBase == null) tBase = t - simT * 1000;
+    return t - tBase;
+  }
   function clampv(v, a, b) { return v < a ? a : v > b ? b : v; }
   function enabledToys(){
     var r = [];
@@ -559,6 +568,8 @@
     lifeMode = 'off'; hideHint = false; lifeT = 0; autoSwatAt = -9; vpInit = false;
     observeDur = lrand(LIFE.observeMin, LIFE.observeMax);
     idleT = 0; catGlance = null; lifeNotice = null; glanceReturn = false; noticeCD = 0; wakeStretch = 0;
+    heartFxT = -1; sitT = 0; lifeFaceYaw = -0.9; sleepOrientDone = false;
+    sessionDone = false; coolT = 0; coolPhase = 'follow'; coolReengaged = false; coolLookCur = 0; coolLookTarget = 0; coolLookT = 0; coolAlignT = 0;
     offPurrT = lrand(10, 18); offMeowT = lrand(30, 55); offStretchT = lrand(45, 80);
     applyTune();
   }
@@ -804,11 +815,12 @@
   function exitLife(){
     if (lifeMode === 'off' || lifeMode === 'return') return;
     lifeMode = 'return'; hideHint = false; autoSwatAt = -9; returnNudged = false; swatPlan = null; swatResolve = null;
-    lifeNotice = null; catGlance = null; glanceReturn = false;
+    lifeNotice = null; catGlance = null; glanceReturn = false; coolLookCur = 0; coolLookTarget = 0;
     ev('life:return');
   }
   function finishReturn(){
     lifeMode = 'off'; hideHint = false; lifeT = 0; autoSwatAt = -9; returnNudged = false; steerPivot = false; steerRingAng = null; swatPlan = null; swatResolve = null;
+    coolLookCur = 0; coolLookTarget = 0;
     vpInit = true; vpX = realX == null ? vpX : realX; vpY = realY == null ? vpY : realY;
     if (realX != null) rawMove(vpX, vpY);
     observeDur = lrand(LIFE.observeMin, LIFE.observeMax);
@@ -829,6 +841,7 @@
     steerPivot = false; steerRingAng = null;
     lifeMode = 'find'; hideHint = true; lifeT = 0; findDur = lrand(0.9, 1.8);
     playLeft = LS(lrand(LIFE.playMin, LIFE.playMax));
+    sessionDone = false; coolReengaged = false; coolLookCur = 0; coolLookTarget = 0; coolLookT = 0;
     swatSide = rnd() < 0.5 ? 0 : 1;
     ev('life:start');
     // if the cat fell asleep during the idle observation (native sleepAfter), wake it naturally first
@@ -907,7 +920,7 @@
   function startChase(){ chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; chaseStyle = 'rush'; chaseAggro = lrand(0.95, 1.05); ev('life:chase'); }
   function swatReachPx(rest){ return Math.max(rest + 12, 60 * speedK()); }
   function startProbe(){ swatPlan = null; lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); ev('life:probe'); }
-  function startGaze(){ swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(1.1, 1.9); ev('life:gaze'); }
+  function startGaze(){ swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(2.4, 4.0); ev('life:gaze'); }
   function holdTowardToy(dt){
     dt = dt || lastDt || 0.016;
     var tp = toyPoint();
@@ -921,8 +934,20 @@
   }
   function startPause(){
     swatPlan = null;
-    lifeMode = 'pause'; lifeT = 0; pauseT = lrand(0.9, 1.8);
+    lifeMode = 'pause'; lifeT = 0; pauseT = lrand(3.2, 5.8);
+    lifeFaceYaw = pickLifeFaceYaw();
     ev('life:pause');
+  }
+  // Play -> not-playing taper: gentle trot after the toy, stop & watch (sitting, looking around), then stroll off / get tired.
+  function startCool(nextMode, endsSession){
+    swatPlan = null;
+    lifeMode = 'cool'; lifeT = 0; coolT = 0; coolPhase = 'follow';
+    coolEndNext = nextMode === 'wander' ? 'wander' : 'tired';
+    coolFollowDur = (lifeToy === 'bird' || lifeToy === 'butterfly') ? lrand(0.8, 1.5) : lrand(1.3, 2.4);
+    coolWatchDur = lrand(4.0, 5.8);
+    coolReengaged = false; coolLookCur = 0; coolLookTarget = 0; coolLookT = 0; coolAlignT = 0;
+    if (endsSession) sessionDone = true;
+    ev('life:cool:' + coolEndNext);
   }
   function startWander(){
     swatPlan = null;
@@ -986,8 +1011,8 @@
     pickStrollPoint(); ev('life:stroll');
   }
   function startSleepRoutine(){
-    lifeMode = 'tosleep'; lifeT = 0;
-    // the hotspot stays at the chosen spot; the original controller settles, sits, lies down & sleeps on its own
+    lifeMode = 'tosleep'; lifeT = 0; sleepOrientDone = false; lifeFaceYaw = pickLifeFaceYaw();
+    // orient first, then let the original controller settle, sit, lie down & sleep on its own
     ev('life:tosleep');
   }
   function enterSleep(){
@@ -1015,6 +1040,7 @@
     } else if (enabledToys().length > 1 && rnd() < 0.65) { pickLifeToy(true); ev('life:toy=' + lifeToy); }
     lifeMode = 'find'; lifeT = 0; findDur = lrand(0.8, 1.5);
     playLeft = LS(lrand(LIFE.wakePlayMin, LIFE.wakePlayMax));
+    sessionDone = false; coolReengaged = false; coolLookCur = 0; coolLookTarget = 0; coolLookT = 0;
     ev('life:wakeplay');
   }
   function bdToToy(){ var p = catPos(), tp = toyPoint(); return Math.hypot(tp.x - p.x, tp.y - p.y); }
@@ -1058,13 +1084,31 @@
     if (Math.abs(err) < 0.004) return;
     setCtrlYaw(frameYaw + clampv(err, -(rate || 3.0) * dt, (rate || 3.0) * dt));
   }
+  function startHearts(){ heartFxT = 0; heartFxDur = 2.1; }
+  function pickLifeFaceYaw(){
+    var cy = normAngle(frameYaw);
+    if (cy >= -1.45 && cy <= -0.4) return cy;
+    return -0.9 + lrand(-0.32, 0.32);
+  }
+  // Turn to the chosen 3/4-front heading while keeping the hidden hotspot on the facing ray at the native
+  // stand-off, so the controller turns/keeps still instead of orbiting a blank stationary hotspot.
+  function orientLifeFace(dt, yawT){
+    if (!ctrl) return true;
+    if (frameState === 'purr360' || frameState === 'stretch' || frameState === 'meow' || frameState === 'roll' || frameState === 'spinFall' || frameState === 'pawLeft' || frameState === 'pawRight' || frameState === 'pawBoth' || frameState === 'wake') return false;
+    var err = normAngle(yawT - frameYaw), rate = 3.1, ae = Math.abs(err);
+    if (ae < 0.035) return true;
+    setCtrlYaw(frameYaw + clampv(err, -rate * dt, rate * dt));
+    var sc = catScale(), D = 41.8 * sc;
+    rawMove(frameX + Math.sin(frameYaw) * D, frameY + Math.cos(frameYaw) * D * GROUND_DV);
+    return false;
+  }
   function finishLifeNotice(){
     var n = lifeNotice; lifeNotice = null;
     if (!n) return false;
     if (n.toy !== lifeToy && toyPresent(n.toy) && rnd() < (n.switchP || 0)) {
       setLifeToy(n.toy, false);
       lifeMode = 'find'; lifeT = 0; findDur = lrand(0.6, 1.1);
-      playLeft = Math.max(playLeft, LS(lrand(70, 150)));
+      playLeft = Math.max(playLeft, LS(lrand(70, 150))); sessionDone = false;
       ev('life:notice-chase');
       return true;
     }
@@ -1134,7 +1178,7 @@
     // occasional original content clips while sitting calmly (hearts / meow / stretch)
     offPurrT -= dt; offMeowT -= dt; offStretchT -= dt;
     if (frameState === 'sit' || frameState === 'idle') {
-      if (offPurrT <= 0) { offPurrT = lrand(16, 32); ev('cat:purr'); ctrl.trigger('purr360'); }
+      if (offPurrT <= 0) { offPurrT = lrand(16, 32); ev('cat:purr'); startHearts(); }
       else if (offMeowT <= 0) { offMeowT = lrand(36, 72); if (rnd() < 0.5) { ev('cat:meow'); ctrl.meow(1); } }
       else if (offStretchT <= 0) { offStretchT = lrand(45, 90); if (rnd() < 0.4) { ev('cat:stretch'); ctrl.trigger('stretch'); } }
     }
@@ -1153,11 +1197,14 @@
     if (TUNE && TUNE0) {
       // Preserve the original CatController tuning (faceAfter front-3/4 idle turn, sitAfter, sleepAfter, back, lead).
       // Only suppress the native idle face-turn while the passive glance layer is temporarily steering the cat.
-      TUNE.faceAfter = (lifeNotice || catGlance || glanceReturn) ? 1e9 : TUNE0.faceAfter;
+      // life mode drives a hidden virtual hotspot: suppress the native idle orbit around that invisible point
+      TUNE.faceAfter = (lifeMode !== 'off' || lifeNotice || catGlance || glanceReturn) ? 1e9 : TUNE0.faceAfter;
       TUNE.sitAfter = TUNE0.sitAfter;
       // a passive glance turns in place without moving the pointer; let it finish and turn back to the
       // sit-home heading before the original sleepAfter nap timer fires, otherwise the cat can doze off facing away
-      TUNE.sleepAfter = (catGlance || glanceReturn) ? 1e9 : TUNE0.sleepAfter;
+      // life pauses keep the cat seated instead of folding into a nap mid-pause (longer sitting)
+      var lifeSitHold = (lifeMode === 'pause' || lifeMode === 'gaze' || lifeMode === 'strollpause' || lifeMode === 'find' || lifeMode === 'cool');
+      TUNE.sleepAfter = (catGlance || glanceReturn || lifeSitHold) ? 1e9 : TUNE0.sleepAfter;
       if (TUNE0.back != null) TUNE.back = TUNE0.back;
       if (TUNE0.lead) TUNE.lead = TUNE0.lead;
     }
@@ -1190,24 +1237,19 @@
     lifeT += dt;
     // occasional original content clip while sitting during life pauses (natively driven sit)
     if (frameState === 'sit' && !lifeNotice && !catGlance && !glanceReturn) {
-      if (lifePurrCD <= 0 && rnd() < dt * 0.30) { lifePurrCD = 24; ev('cat:purr'); ctrl.trigger('purr360'); }
-      else if (lifeMeowCD <= 0 && rnd() < dt * 0.20) { lifeMeowCD = 34; ev('cat:meow'); ctrl.meow(1); }
+      if (lifePurrCD <= 0 && sitT > 0.5 && rnd() < dt * 0.30) { lifePurrCD = 24; ev('cat:purr'); startHearts(); }
+      else if (lifeMeowCD <= 0 && sitT > 0.35 && rnd() < dt * 0.20) { lifeMeowCD = 34; ev('cat:meow'); ctrl.meow(1); }
     }
     var p = catPos(), tp = toyPoint();
     var inPlay = (lifeMode === 'find' || lifeMode === 'approach' || lifeMode === 'windup' || lifeMode === 'watch' || lifeMode === 'chase' || lifeMode === 'stalk' || lifeMode === 'wander' || lifeMode === 'pause' || lifeMode === 'probe' || lifeMode === 'gaze');
     if (inPlay) {
-      if (lifeMode !== 'gaze') playLeft -= dt;
+      if (lifeMode !== 'gaze') { playLeft -= dt; if (playLeft <= 0) sessionDone = true; }
       // Only give up when an approach/chase is genuinely stuck near home — not while the cat is actively
       // playing with a toy that happens to sit close to its starting spot.
       if (lifeMode !== 'find' && (lifeMode === 'approach' || lifeMode === 'chase') && lifeFrameSpd < 6 && Math.hypot(p.x - lifeHomeX, p.y - lifeHomeY) < 190) {
         lifeStuckT += dt;
         if (lifeStuckT > LS(30)) { ev('life:leave'); goTired(); return; }
       } else lifeStuckT = 0;
-      if (playLeft <= 0 && !(autoSwatAt >= 0 && simT - autoSwatAt < 0.9) && lifeMode !== 'windup' && lifeMode !== 'gaze' && lifeMode !== 'probe') {
-        if ((lifeToy === 'bird' || lifeToy === 'butterfly') && toyPresent(lifeToy) && bdToToy() < 760 * catScale()) { startGaze(); return; }
-        if (maybeSwitchToy(0.55)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.7, 1.3); playLeft = LS(lrand(90, 180)); ev('life:resume'); return; }
-        goTired(); return;
-      }
     }
     var bx = tp.x - p.x, by = tp.y - p.y, bd = Math.hypot(bx, by) || 1, bux = bx / bd, buy = by / bd;
     var rest = nativeRest(bux, buy);
@@ -1227,6 +1269,7 @@
           break;
         }
         if ((lifeToy === 'bird' || lifeToy === 'butterfly') && bd > 220 * catScale()) { startChase(); break; }
+        if (sessionDone && lifeT > 1.6) { startCool('tired', true); break; }
         steerTo(tp.x, tp.y, LIFE.runV * 0.90, dt);
         break;
       case 'windup': {
@@ -1263,22 +1306,69 @@
         if (lifeT >= watchT) {
           var cen2 = toyPoint();
           if (Math.hypot(cen2.x - swatAnchorX, cen2.y - swatAnchorY) < 190) nearSwats++; else { swatAnchorX = cen2.x; swatAnchorY = cen2.y; nearSwats = 0; }
-          if (nearSwats >= 2) { nearSwats = 0; swatAnchorX = cen2.x; swatAnchorY = cen2.y; startWanderFar(); break; }
+          if (nearSwats >= 2) { nearSwats = 0; swatAnchorX = cen2.x; swatAnchorY = cen2.y; startCool('wander', true); break; }
+          if (sessionDone) { startCool('tired', true); break; }
           var preyMoving = lifeToy === 'bird' ? (bird && bird.state !== 'perch' && bird.state !== 'caught') : lifeToy === 'butterfly' ? (flit && flit.state !== 'bask' && flit.state !== 'caught') : ballSpeed() > 80;
-          if (!lastSwatContact && preyMoving && rnd() < 0.86) { startChase(); break; }
-          if (preyMoving && rnd() < 0.62) { startChase(); break; }
+          if (preyMoving) {
+            if (rnd() < 0.86) { startChase(); break; }
+            startCool('wander', false); break;
+          }
           if (maybeSwitchToy(0.09)) { startChase(); break; }
-          var w = chooseAfter([['chase', 0.69], ['probe', 0.08], ['wander', 0.13], ['pause', 0.10]]);
-          if (w === 'chase') startChase(); else if (w === 'probe') startProbe(); else if (w === 'wander') startWander(); else startPause();
+          var w = chooseAfter([['chase', 0.62], ['cool', 0.22], ['wander', 0.08], ['pause', 0.08]]);
+          if (w === 'chase') startChase(); else if (w === 'cool') startCool('wander', false); else if (w === 'wander') startWander(); else startPause();
         }
         break;
+      case 'cool': {
+        var cspeed = ballSpeed();
+        var cmoving = lifeToy === 'bird' ? (bird && bird.state !== 'perch' && bird.state !== 'caught' && bird.state !== 'gone') : lifeToy === 'butterfly' ? (flit && flit.state !== 'bask' && flit.state !== 'caught' && flit.state !== 'away') : cspeed > 22;
+        if (coolPhase === 'follow') {
+          coolT += dt;
+          if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
+          if (bd <= swatReachPx(rest) + 16 || (!cmoving && bd < 190 * catScale()) || coolT >= coolFollowDur) {
+            coolPhase = 'watch'; lifeT = 0; coolLookT = 0; coolAlignT = 0.55; break;
+          }
+          steerTo(tp.x, tp.y, LIFE.slowV * 1.45, dt);
+          break;
+        }
+        lifeT += dt;
+        if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
+        if (!coolReengaged && bd < swatReachPx(rest) + 26 && cmoving && lifeT > 0.35) {
+          coolReengaged = true; sessionDone = false; coolLookCur = 0; coolLookTarget = 0;
+          playLeft = Math.max(playLeft, LS(lrand(12, 26)));
+          ev('life:reengage:' + lifeToy);
+          startChase(); break;
+        }
+        var tyaw = yawToScreen(tp.x, tp.y);
+        if (coolAlignT > 0 && frameState !== 'sit') {
+          if (orientLifeFace(dt, tyaw)) coolAlignT = 0; else coolAlignT -= dt;
+        } else if (Math.abs(normAngle(tyaw - frameYaw)) > 0.07) {
+          faceYawToward(tyaw, dt, frameState === 'sit' ? 2.2 : 2.8);
+        }
+        if (frameState === 'sit') {
+          if (!cmoving) {
+            coolLookT -= dt;
+            if (coolLookT <= 0) { coolLookT = lrand(0.85, 1.6); coolLookTarget = lrand(-0.42, 0.42); }
+          } else coolLookTarget = 0;
+          coolLookCur += (coolLookTarget - coolLookCur) * Math.min(1, dt * 4.5);
+        } else {
+          coolLookTarget = 0; coolLookCur += (0 - coolLookCur) * Math.min(1, dt * 8);
+        }
+        if (lifeT >= coolWatchDur) {
+          coolLookCur = 0; coolLookTarget = 0;
+          if (coolEndNext === 'wander') startWander();
+          else if (maybeSwitchToy(0.55)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.9, 1.6); playLeft = LS(lrand(90, 180)); sessionDone = false; coolLookCur = 0; ev('life:resume'); }
+          else goTired();
+          break;
+        }
+        break;
+      }
       case 'probe':
         if (lifeT >= probeT) startChase();
         break;
       case 'gaze':
         if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
         if (lifeT >= gazeT && !lifeNotice) {
-          if (maybeSwitchToy(0.55)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.7, 1.3); playLeft = Math.max(playLeft, LS(lrand(90, 180))); ev('life:resume'); }
+          if (!sessionDone && maybeSwitchToy(0.55)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.7, 1.3); playLeft = Math.max(playLeft, LS(lrand(90, 180))); ev('life:resume'); }
           else goTired();
         }
         break;
@@ -1291,6 +1381,7 @@
           ringPointer(tp.x, tp.y, dt);
           break;
         }
+        if (sessionDone && lifeT > 1.8) { startCool('tired', true); break; }
         steerTo(tp.x, tp.y, chaseSpd, dt);
         if (bd > 520 * catScale() && lifeT > 4.0 && enabledToys().length > 1) {
           attnSwitchT -= dt;
@@ -1301,7 +1392,8 @@
       case 'stalk':
         if (bd > rest + 55) steerTo(tp.x, tp.y, LIFE.slowV, dt); else holdTowardToy(dt);
         if (lifeT >= stalkDur) {
-          if (nearSwats >= 2) { nearSwats = 0; var cs = toyPoint(); swatAnchorX = cs.x; swatAnchorY = cs.y; startWanderFar(); break; }
+          if (nearSwats >= 2) { nearSwats = 0; var cs = toyPoint(); swatAnchorX = cs.x; swatAnchorY = cs.y; startCool('wander', true); break; }
+          if (sessionDone) { startCool('tired', true); break; }
           if (maybeSwitchToy(0.16)) { startChase(); break; }
           var w2 = chooseAfter([['chase', 0.62], ['probe', 0.08], ['wander', 0.18], ['pause', 0.12]]);
           if (w2 === 'chase') startChase(); else if (w2 === 'probe') startProbe(); else if (w2 === 'wander') startWander(); else startPause();
@@ -1321,12 +1413,13 @@
           var sArr = steerTo(destX, destY, LIFE.slowV, dt);
           if (sArr) {
             if (wanderLegs > 1) { wanderLegs--; pickStrollPoint(); lifeT = 0; break; }
-            lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(0.9, 1.8);
-          } else if (lifeT > 12) { lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(0.9, 1.8); }
+            lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(3.0, 4.8); lifeFaceYaw = pickLifeFaceYaw();
+          } else if (lifeT > 12) { lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(3.0, 4.8); lifeFaceYaw = pickLifeFaceYaw(); }
         }
         break;
       case 'strollpause':
         if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
+        orientLifeFace(dt, lifeFaceYaw);
         if (lifeT >= pauseT && !lifeNotice) {
           if (hasToy()) enterLife(); else beginStroll();
         }
@@ -1345,8 +1438,10 @@
         break;
       case 'pause':
         if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
+        orientLifeFace(dt, lifeFaceYaw);
         if (lifeT >= pauseT && !lifeNotice) {
-          if (nearSwats >= 2) { nearSwats = 0; var cp = toyPoint(); swatAnchorX = cp.x; swatAnchorY = cp.y; startWanderFar(); break; }
+          if (nearSwats >= 2) { nearSwats = 0; var cp = toyPoint(); swatAnchorX = cp.x; swatAnchorY = cp.y; startCool('wander', true); break; }
+          if (sessionDone) { goTired(); break; }
           if (maybeSwitchToy(0.24)) { startChase(); break; }
           var w3 = chooseAfter([['chase', 0.68], ['probe', 0.06], ['wander', 0.16], ['pause', 0.10]]);
           if (w3 === 'chase') startChase(); else if (w3 === 'wander') startWander(); else if (w3 === 'probe') startProbe(); else startPause();
@@ -1361,6 +1456,10 @@
         }
         break;
       case 'tosleep':
+        if (!sleepOrientDone) {
+          if (orientLifeFace(dt, lifeFaceYaw) || lifeT > 1.6) sleepOrientDone = true;
+          break;
+        }
         if (frameState === 'sleep') { enterSleep(); break; }
         if (frameState === 'lieDown') { break; }
         if (lifeT > 11) { enterSleep(); ev('life:sleep-fb'); }
@@ -1446,6 +1545,9 @@
     prevCat = null; YA = null;
     lifeMode = 'off'; hideHint = false; lifeT = 0; autoSwatAt = -9; swatSide = 0;
     idleT = 0; catGlance = null; lifeNotice = null; glanceReturn = false; noticeCD = 0; wakeStretch = 0; sitHomeYaw = -0.9; prevFrameState = 'idle';
+    heartFxT = -1; sitT = 0; lifeFaceYaw = -0.9; sleepOrientDone = false;
+    sessionDone = false; coolT = 0; coolPhase = 'follow'; coolReengaged = false; coolLookCur = 0; coolLookTarget = 0; coolLookT = 0; coolAlignT = 0;
+    tBase = null; realX = null; realY = null;
     offPurrT = lrand(10, 18); offMeowT = lrand(30, 55); offStretchT = lrand(45, 80);
     lifePurrCD = 0; lifeMeowCD = 0; lifeStretchCD = 0;
     vpX = opt.x != null ? opt.x : WW * 0.5; vpY = opt.y != null ? opt.y : WH * 0.62; vpInit = false;
@@ -1513,6 +1615,21 @@
     lifeTick(dt);
     var fr = ctrl.update(dt);
     frameScale = fr.scale; frameYaw = fr.pose.root.yaw; frameX = fr.x; frameY = fr.y; frameState = fr.state;
+    sitT = frameState === 'sit' ? sitT + dt : 0;
+    if (lifeMode === 'cool' && coolPhase === 'watch' && (frameState === 'sit' || frameState === 'idle') && Math.abs(coolLookCur) > 0.004 && fr.pose && fr.pose.head) {
+      fr.pose.head.yaw = (fr.pose.head.yaw || 0) + coolLookCur;
+    }
+    if (heartFxT >= 0) {
+      heartFxT += dt;
+      var hq = heartFxT / heartFxDur;
+      if (hq >= 1 || (frameState !== 'sit' && frameState !== 'idle' && frameState !== 'lieDown')) heartFxT = -1;
+      else if (fr.pose && fr.pose.fx) {
+        var hE = Math.min(1, hq / 0.16) * Math.min(1, (1 - hq) / 0.22);
+        fr.pose.fx.hearts = 0.95 * hE;
+        fr.pose.fx.phase = (hq * 2) % 1;
+        if (fr.pose.eyes) fr.pose.eyes.happy = Math.max(fr.pose.eyes.happy || 0, 0.8 * hE);
+      }
+    }
     if (frameState === 'sit' && prevFrameState !== 'sit' && !catGlance && !glanceReturn) {
       var syN = normAngle(frameYaw);
       sitHomeYaw = (syN >= -1.4 && syN <= -0.45) ? syN : -0.9;
@@ -1656,6 +1773,7 @@
       tPuff: 0, sPuff: 0, tFluff: 0, sFluff: 0, tShake: 0, sShake: 0,
       hopYaw0: 0, hopYaw1: 0,
       stress: 0, leaving: false, entering: false, flyChain: 0, goneT: 0,
+      mode: 'leg', orbitT: 0, orbitDur: 2, orbitCx: bx, orbitCy: by, orbitRx: 120, orbitRy: 70, orbitAng: 0, orbitDir: 1, orbitSpd: 2.4, orbitH: 70,
       prevX: bx, prevY: by
     };
     if (place && place.h != null) bird.h = place.h;
@@ -1709,7 +1827,7 @@
     bird.sx = sx; bird.sy = sy; bird.sh = sh; bird.tx = best.x; bird.ty = best.y;
     var gd = Math.hypot(best.x - sx, best.y - sy);
     var spd = escape ? lrand(560, 760) : (auto ? lrand(340, 500) : lrand(300, 470));
-    bird.state = 'fly'; bird.t = 0; bird.flyT = 0; bird.escape = !!escape; bird.leaving = false; bird.squashV -= 0.75;
+    bird.mode = 'leg'; bird.state = 'fly'; bird.t = 0; bird.flyT = 0; bird.escape = !!escape; bird.leaving = false; bird.squashV -= 0.75;
     bird.autoTakeoff = auto;
     if (!keepAir) bird.flyChain = 0;
     bird.flyDur = Math.min(3.6, Math.max(0.9, gd / (spd * K)));
@@ -1732,7 +1850,7 @@
     bird.tx = side > 0 ? WW + 200 * K : -200 * K;
     bird.ty = clampv(bird.y + lrand(-110, 110), 100, Math.max(110, WH - 70));
     var gd = Math.hypot(bird.tx - bird.sx, bird.ty - bird.sy);
-    bird.state = 'fly'; bird.t = 0; bird.flyT = 0; bird.escape = true; bird.leaving = true; bird.flyChain = 0; bird.autoTakeoff = false;
+    bird.mode = 'leg'; bird.state = 'fly'; bird.t = 0; bird.flyT = 0; bird.escape = true; bird.leaving = true; bird.flyChain = 0; bird.autoTakeoff = false;
     bird.flyDur = Math.max(1.0, Math.min(3.2, gd / (lrand(560, 720) * K)));
     bird.flyMaxH = lrand(90, 140) * K;
     bird.curve = (rnd() < .5 ? -1 : 1) * lrand(0.35, 0.9); bird.wob = lrand(18, 40) * K; bird.wobPh = rnd() * TAU;
@@ -1757,7 +1875,7 @@
     if (!best) best = { x: clampv(WW * 0.5 + (side > 0 ? WW * 0.25 : -WW * 0.25), 80, Math.max(81, WW - 80)), y: WH * 0.42 };
     bird.sx = bird.x; bird.sy = bird.y; bird.sh = lrand(10, 24) * K; bird.tx = best.x; bird.ty = best.y;
     var gd = Math.hypot(best.x - bird.x, best.y - bird.y);
-    bird.state = 'fly'; bird.t = 0; bird.flyT = 0; bird.escape = false; bird.autoTakeoff = false; bird.leaving = false; bird.entering = true; bird.flyChain = 1;
+    bird.mode = 'leg'; bird.state = 'fly'; bird.t = 0; bird.flyT = 0; bird.escape = false; bird.autoTakeoff = false; bird.leaving = false; bird.entering = true; bird.flyChain = 1;
     bird.flyDur = Math.min(3.4, Math.max(1.2, gd / (lrand(300, 430) * K)));
     bird.flyMaxH = lrand(70, 120) * K; bird.curve = (rnd() < .5 ? -1 : 1) * lrand(0.4, 1.1); bird.wob = lrand(18, 44) * K; bird.wobPh = rnd() * TAU;
     bird.glide = 1; bird.fold = 0; bird.pitch = 0; bird.roll = 0; bird.sweep = 0.08; bird.tailWag = 0; bird.tuck = 0.8;
@@ -1853,6 +1971,53 @@
     sm('sPuff', bird.tPuff || 0, 9);
     sm('sFluff', bird.tFluff || 0, 11);
     sm('sShake', bird.tShake || 0, 18);
+  }
+  function birdChased(){
+    if (!bird) return false;
+    if (lifeMode === 'off' || lifeMode === 'sleep' || lifeMode === 'tosleep' || lifeMode === 'waking') return false;
+    var K = birdScale(), p = catPos();
+    var d = Math.hypot(bird.x - p.x, bird.y - p.y);
+    var cm = lifeMode === 'chase' || lifeMode === 'approach' || lifeMode === 'windup' || lifeMode === 'watch';
+    var targeting = cm && lifeToy === 'bird' && d < 620 * K;
+    return targeting || ((lifeFrameSpd || 0) > 170 && d < 440 * K);
+  }
+  function birdStartOrbit(){
+    var K = birdScale();
+    var cx = clampv(bird.x, 46 + 120 * K, Math.max(47 + 120 * K, WW - 46 - 120 * K));
+    var cy = clampv(bird.y, 96 + 70 * K, Math.max(97 + 70 * K, WH - 44 - 70 * K));
+    var rxMax = Math.max(40 * K, Math.min(cx - 46, WW - 46 - cx));
+    var ryMax = Math.max(30 * K, Math.min(cy - 96, WH - 44 - cy));
+    bird.mode = 'orbit'; bird.state = 'fly'; bird.t = 0; bird.flyT = 0;
+    bird.escape = false; bird.leaving = false; bird.entering = false; bird.autoTakeoff = false;
+    bird.orbitCx = cx; bird.orbitCy = cy;
+    bird.orbitRx = Math.min(lrand(120, 220) * K, rxMax);
+    bird.orbitRy = Math.min(lrand(64, 118) * K, ryMax);
+    bird.orbitAng = Math.atan2((bird.y - cy) / Math.max(1, bird.orbitRy), (bird.x - cx) / Math.max(1, bird.orbitRx));
+    bird.orbitDir = rnd() < 0.5 ? -1 : 1;
+    bird.orbitSpd = lrand(1.9, 2.9) * bird.orbitDir;
+    bird.orbitDur = lrand(1.7, 3.4); bird.orbitT = 0;
+    bird.orbitH = Math.max(60 * K, Math.min(lrand(68, 112) * K, bird.y - 34 * K));
+    bird.flyDur = bird.orbitDur; bird.flyMaxH = bird.orbitH;
+    bird.fold = 0; bird.glide = 1; bird.tuck = 0.8; bird.act = 'idle'; bird.actT = 0;
+    bird.ruffleV = 0; bird.chirp = 0; bird.jaw = 0.04; bird.sweep = 0.08; bird.tailWag = 0; bird.crest = -0.15; bird.tailFan = 0.9;
+    bird.pitch = 0; bird.roll = 0; bird.squashV += 0.4;
+    ev('bird:soar');
+  }
+  function birdLand(){
+    var wasChain = bird.flyChain; bird.flyChain = 0; bird.mode = 'leg';
+    bird.squashV += 2.2; bird.antCrouch = 0;
+    bird.state = 'perch'; bird.h = 0; bird.t = 0; bird.pitch = 0; bird.roll = 0; bird.fold = 1; bird.glide = 0; bird.flapA = 0.1;
+    bird.sweep = 0; bird.tailWag = 0; bird.tuck = 0; bird.ruffleV = 0; bird.chirp = 0; bird.jaw = 0.04;
+    bird.neck = 0.08; bird.neckTarget = 0.08; bird.tilt = 0; bird.tiltTarget = 0; bird.look = 0; bird.peck = 0; bird.tail = 0.04;
+    bird.act = 'idle'; bird.actT = 0; bird.nextActT = lrand(1.4, 3.2); bird.hopYaw0 = bird.yaw; bird.hopYaw1 = bird.yaw; bird.yawT = bird.yaw;
+    bird.stepT = lrand(1.2, 3.2); bird.peckT = lrand(0.5, 1.8); bird.lookT = lrand(0.9, 2.4); bird.hopT = 0; bird.hopLeft = 0; bird.hopGapT = 0; bird.hopPauseT = lrand(0.5, 1.5);
+    bird.ruffleT = lrand(3.4, 6.8); bird.jawT = lrand(1.4, 3.6); bird.neckT = lrand(1.2, 2.6); bird.tiltT = lrand(1.4, 3.2);
+    if (bird.autoTakeoff) {
+      bird.autoTakeoff = false;
+      if (bird.chainLeft > 0) { bird.chainLeft--; bird.nextFlyT = lrand(0.45, 0.9); }
+      else bird.nextFlyT = (bird.stress || 0) > 0.35 || wasChain > 0 ? lrand(1.5, 4.5) : lrand(10, 24);
+    } else bird.nextFlyT = (bird.stress || 0) > 0.35 || wasChain > 0 ? lrand(1.5, 4.5) : lrand(10, 24);
+    ev('bird:perch');
   }
   function birdStep(dt){
     if (!bird) resetBird(null);
@@ -2170,25 +2335,43 @@
     if (bird.state === 'fly') {
       bird.flyT += dt;
       var ox = bird.x, oy = bird.y, oh = bird.h;
-      var u = Math.min(1, bird.flyT / bird.flyDur), su = u * u * (3 - 2 * u);
-      var dx = bird.tx - bird.sx, dy = bird.ty - bird.sy;
-      var dl = Math.hypot(dx, dy) || 1, px = -dy / dl, py = dx / dl;
-      var env = Math.sin(Math.min(1, u * 1.15) * Math.PI);
-      var wob = Math.sin(u * Math.PI * 1.7 + bird.wobPh) * bird.wob * env * bird.curve;
-      var nx1 = bird.sx + dx * su + px * wob, ny1 = bird.sy + dy * su + py * wob;
-      if (!bird.leaving && !bird.entering) { nx1 = clampv(nx1, 46, Math.max(47, WW - 46)); ny1 = clampv(ny1, 96, Math.max(97, WH - 44)); }
-      bird.x = nx1; bird.y = ny1;
-      if (bird.entering && bird.x > 46 && bird.x < WW - 46 && bird.y > 96 && bird.y < WH - 44) bird.entering = false;
-      var climb = Math.sin(Math.min(1, u * 2.6) * Math.PI * 0.5);
-      var land = Math.sin(Math.min(1, (1 - u) * 2.8) * Math.PI * 0.5);
-      var bob = Math.sin(u * Math.PI * 2.0 + bird.wobPh) * 5.0 * K * env;
-      bird.h = Math.max(0, bird.sh * (1 - Math.min(1, u * 3)) + bird.flyMaxH * climb * land + bob + Math.sin(bird.flyT * 7 + bird.wobPh) * 2.2 * K);
-      bird.h = Math.min(bird.h, Math.max(0, bird.y - 30 * K));
-      var glideT = (bird.flyDur > 1.0 && !bird.escape && u > 0.42 && u < 0.64) ? 0.15 : 1;
-      bird.glide += (glideT - bird.glide) * Math.min(1, dt * 9);
-      bird.fold += (0 - bird.fold) * Math.min(1, dt * 12);
-      bird.flapPhase += dt * (bird.escape ? 36 : 30);
-      bird.flap = Math.sin(bird.flapPhase) * bird.glide;
+      var orbitNow = bird.mode === 'orbit';
+      var u, env;
+      if (orbitNow) {
+        bird.orbitT += dt;
+        bird.orbitAng += bird.orbitSpd * dt;
+        bird.x = clampv(bird.orbitCx + Math.cos(bird.orbitAng) * bird.orbitRx, 46, Math.max(47, WW - 46));
+        bird.y = clampv(bird.orbitCy + Math.sin(bird.orbitAng) * bird.orbitRy, 96, Math.max(97, WH - 44));
+        u = Math.min(1, bird.orbitT / bird.orbitDur);
+        env = 0.7 + 0.3 * Math.sin(Math.min(1, u * 6) * Math.PI * 0.5);
+        bird.h = Math.max(16 * K, bird.orbitH + Math.sin(bird.orbitT * 3.1 + bird.wobPh) * 7 * K);
+        bird.h = Math.min(bird.h, Math.max(0, bird.y - 30 * K));
+        bird.glide += ((u > 0.55 && u < 0.82 ? 0.25 : 1) - bird.glide) * Math.min(1, dt * 7);
+        bird.fold += (0 - bird.fold) * Math.min(1, dt * 12);
+        bird.flapPhase += dt * 33;
+        bird.flap = Math.sin(bird.flapPhase) * bird.glide;
+      } else {
+        u = Math.min(1, bird.flyT / bird.flyDur);
+        var su = u * u * (3 - 2 * u);
+        var dx = bird.tx - bird.sx, dy = bird.ty - bird.sy;
+        var dl = Math.hypot(dx, dy) || 1, px = -dy / dl, py = dx / dl;
+        env = Math.sin(Math.min(1, u * 1.15) * Math.PI);
+        var wob = Math.sin(u * Math.PI * 1.7 + bird.wobPh) * bird.wob * env * bird.curve;
+        var nx1 = bird.sx + dx * su + px * wob, ny1 = bird.sy + dy * su + py * wob;
+        if (!bird.leaving && !bird.entering) { nx1 = clampv(nx1, 46, Math.max(47, WW - 46)); ny1 = clampv(ny1, 96, Math.max(97, WH - 44)); }
+        bird.x = nx1; bird.y = ny1;
+        if (bird.entering && bird.x > 46 && bird.x < WW - 46 && bird.y > 96 && bird.y < WH - 44) bird.entering = false;
+        var climb = Math.sin(Math.min(1, u * 2.6) * Math.PI * 0.5);
+        var land = Math.sin(Math.min(1, (1 - u) * 2.8) * Math.PI * 0.5);
+        var bob = Math.sin(u * Math.PI * 2.0 + bird.wobPh) * 5.0 * K * env;
+        bird.h = Math.max(0, bird.sh * (1 - Math.min(1, u * 3)) + bird.flyMaxH * climb * land + bob + Math.sin(bird.flyT * 7 + bird.wobPh) * 2.2 * K);
+        bird.h = Math.min(bird.h, Math.max(0, bird.y - 30 * K));
+        var glideT = (bird.flyDur > 1.0 && !bird.escape && u > 0.42 && u < 0.64) ? 0.15 : 1;
+        bird.glide += (glideT - bird.glide) * Math.min(1, dt * 9);
+        bird.fold += (0 - bird.fold) * Math.min(1, dt * 12);
+        bird.flapPhase += dt * (bird.escape ? 36 : 30);
+        bird.flap = Math.sin(bird.flapPhase) * bird.glide;
+      }
       var ivx = (bird.x - ox) / Math.max(dt, 0.004), ivy = (bird.y - oy) / Math.max(dt, 0.004), ivh = (bird.h - oh) / Math.max(dt, 0.004);
       var iwz = ivy / VA, gsp = Math.hypot(ivx, iwz);
       if (gsp > 22 * K) { bird.yawT = Math.atan2(iwz, ivx); }
@@ -2212,6 +2395,19 @@
       bird.jaw += (0.04 - bird.jaw) * Math.min(1, dt * 10);
       bird.crest = -0.15 + Math.sin(bird.flyT * 8) * 0.05;
       bird.dir = Math.cos(bird.yaw) >= 0 ? 1 : -1;
+      if (orbitNow) {
+        if (u >= 1) {
+          if ((bird.stress || 0) > 0.80) { birdFlyOut(); return; }
+          if (birdChased() && bird.flyChain < 8) {
+            bird.flyChain++;
+            if (rnd() < 0.35) { birdStartOrbit(); return; }
+            birdStartFly((bird.stress || 0) > 0.55, true); return;
+          }
+          birdLand();
+          return;
+        }
+        return;
+      }
       if (u > 0.86) { bird.fold += (1 - bird.fold) * Math.min(1, dt * 10); bird.flap *= 0.55; bird.flapPhase += dt * 6; }
       if (u >= 1) {
         if (bird.leaving) {
@@ -2220,28 +2416,17 @@
           ev('bird:gone');
           return;
         }
-        // Harassed bird stays airborne (immediate next flight leg); when stress boils over it leaves the screen for a while.
+        // Harassed / chased bird stays airborne: soar in circles or take another flight leg before tiring to perch.
         if ((bird.stress || 0) > 0.80) { birdFlyOut(); return; }
-        if ((bird.stress || 0) > 0.55 && bird.flyChain < 6) {
+        var chased = birdChased(), stNow = bird.stress || 0;
+        if ((chased || stNow > 0.55) && bird.flyChain < 8) {
           bird.flyChain++;
           bird.squashV += 0.5;
-          birdStartFly(true, true);
+          if (chased && !bird.entering && rnd() < 0.58) { birdStartOrbit(); return; }
+          birdStartFly(chased ? false : stNow > 0.55, true);
           return;
         }
-        var wasChain = bird.flyChain; bird.flyChain = 0;
-        bird.squashV += 2.2; bird.antCrouch = 0;
-        bird.state = 'perch'; bird.h = 0; bird.t = 0; bird.pitch = 0; bird.roll = 0; bird.fold = 1; bird.glide = 0; bird.flapA = 0.1;
-        bird.sweep = 0; bird.tailWag = 0; bird.tuck = 0; bird.ruffleV = 0; bird.chirp = 0; bird.jaw = 0.04;
-        bird.neck = 0.08; bird.neckTarget = 0.08; bird.tilt = 0; bird.tiltTarget = 0; bird.look = 0; bird.peck = 0; bird.tail = 0.04;
-        bird.act = 'idle'; bird.actT = 0; bird.nextActT = lrand(1.4, 3.2); bird.hopYaw0 = bird.yaw; bird.hopYaw1 = bird.yaw; bird.yawT = bird.yaw;
-        bird.stepT = lrand(1.2, 3.2); bird.peckT = lrand(0.5, 1.8); bird.lookT = lrand(0.9, 2.4); bird.hopT = 0; bird.hopLeft = 0; bird.hopGapT = 0; bird.hopPauseT = lrand(0.5, 1.5);
-        bird.ruffleT = lrand(3.4, 6.8); bird.jawT = lrand(1.4, 3.6); bird.neckT = lrand(1.2, 2.6); bird.tiltT = lrand(1.4, 3.2);
-        if (bird.autoTakeoff) {
-          bird.autoTakeoff = false;
-          if (bird.chainLeft > 0) { bird.chainLeft--; bird.nextFlyT = lrand(0.45, 0.9); }
-          else bird.nextFlyT = (bird.stress || 0) > 0.35 || wasChain > 0 ? lrand(1.5, 4.5) : lrand(10, 24);
-        } else bird.nextFlyT = (bird.stress || 0) > 0.35 || wasChain > 0 ? lrand(1.5, 4.5) : lrand(10, 24);
-        ev('bird:perch');
+        birdLand();
       }
       return;
     }
@@ -3586,7 +3771,7 @@
     o.attn = { yarn: Math.round((attn.yarn || 0) * 1000) / 1000, paper: Math.round((attn.paper || 0) * 1000) / 1000, bird: Math.round((attn.bird || 0) * 1000) / 1000, butterfly: Math.round((attn.butterfly || 0) * 1000) / 1000 };
     if (toyFlags.yarn && ballYarn) { var cy = ballYarn.center(); o.yarn = { x: Math.round(ballYarn.b.x), z: Math.round(ballYarn.b.z), y: Math.round(ballYarn.b.y), vx: Math.round(ballYarn.b.vx), vz: Math.round(ballYarn.b.vz), cx: Math.round(cy.x), cy: Math.round(cy.y) }; }
     if (toyFlags.paper && ballPaper) { var cp = ballPaper.center(); o.paper = { x: Math.round(ballPaper.b.x), z: Math.round(ballPaper.b.z), y: Math.round(ballPaper.b.y), vx: Math.round(ballPaper.b.vx), vz: Math.round(ballPaper.b.vz), vy: Math.round(ballPaper.b.vy), cx: Math.round(cp.x), cy: Math.round(cp.y), squash: Math.round((paperSim.sq || 0) * 100) / 100, roll: 0, bob: 0 }; }
-    if (toyFlags.bird && bird) { o.bird = bird.state; o.bact = bird.act || 'idle'; o.byaw = Math.round((bird.yaw || 0) * 1000) / 1000; o.bstress = Math.round((bird.stress || 0) * 100) / 100; o.bx = Math.round(bird.x); o.by = Math.round(bird.y); o.bh = Math.round(bird.h); o.bdir = bird.dir; o.feathers = bird.feathers.length; o.bwalk = 0; o.bhop = bird.hopT > 0 ? 1 : 0; o.bhopLeft = bird.hopLeft || 0; o.bstep = Math.round((bird.stepAmt || 0) * 100) / 100; }
+    if (toyFlags.bird && bird) { o.bird = bird.state; o.bmode = bird.mode || 'leg'; o.bact = bird.act || 'idle'; o.byaw = Math.round((bird.yaw || 0) * 1000) / 1000; o.bstress = Math.round((bird.stress || 0) * 100) / 100; o.bx = Math.round(bird.x); o.by = Math.round(bird.y); o.bh = Math.round(bird.h); o.bdir = bird.dir; o.feathers = bird.feathers.length; o.bwalk = 0; o.bhop = bird.hopT > 0 ? 1 : 0; o.bhopLeft = bird.hopLeft || 0; o.bstep = Math.round((bird.stepAmt || 0) * 100) / 100; }
     if (toyFlags.butterfly && flit) { o.butterfly = flit.state; o.fgact = flit.gact || 'sun'; o.fyaw = Math.round((flit.yaw || 0) * 1000) / 1000; o.fstress = Math.round((flit.stress || 0) * 100) / 100; o.fprob = Math.round((flit.prob || 0) * 100) / 100; o.fx = Math.round(flit.x); o.fy = Math.round(flit.y); o.fh = Math.round(flit.h); o.fdir = flit.dir; o.fpal = flit.pal; }
     var b0 = lifeToyBall();
     if (b0) { o.r = b0.b.r; o.x = b0.b.x; o.z = b0.b.z; o.y = b0.b.y; o.vx = b0.b.vx; o.vz = b0.b.vz; var c0 = b0.center(); o.cx = c0.x; o.cy = c0.y; }
@@ -3596,6 +3781,7 @@
     if (!ctrl) return false;
     nm = String(nm || '').toLowerCase();
     if (nm === 'meow') { ctrl.meow(1); ev('cat:meow'); return true; }
+    if (nm === 'hearts') { startHearts(); ev('cat:hearts'); return true; }
     if (nm === 'purr360' || nm === 'stretch' || nm === 'roll' || nm === 'spinfall' || nm === 'sit' || nm === 'idle') { ctrl.trigger(nm === 'spinfall' ? 'spinFall' : nm); ev('cat:' + nm); return true; }
     if (nm === 'walk' || nm === 'run') { ctrl.trigger(nm); return true; }
     return false;
@@ -3610,7 +3796,7 @@
         if (n > 1) { lifeScale = n; lifeRngState = 123456789; observeDur = lrand(LIFE.observeMin, LIFE.observeMax); ev('life:fast=' + n); }
       } else if (k === 'coat') {
         var c = String(v || '').toLowerCase();
-        if (c === 'orange' || c === 'black') catCoat = c;
+        if (CatRig && CatRig.COATS && CatRig.COATS[c]) catCoat = c;
       } else if (k === 'calm') {
         calmMode = !!v && String(v) !== '0' && String(v) !== 'false';
         if (calmMode) { if (lifeMode !== 'off') { lifeMode = 'off'; } idleT = 0; catGlance = null; lifeNotice = null; }
@@ -3619,12 +3805,11 @@
       }
     },
     move: function(x, y, t){
-      if (tBase == null && t) tBase = t;
       var jd = realX == null ? 1e9 : Math.hypot(x - realX, y - realY);
       realX = x; realY = y;
       if (lifeMode === 'off') {
         if (jd >= 2.5) idleT = 0;
-        vpInit = true; vpX = x; vpY = y; ctrl.pointerMove(x, y, t);
+        vpInit = true; vpX = x; vpY = y; ctrl.pointerMove(x, y, relT(t));
       } else if (lifeMode === 'return') {
         // destination updated; the return handler walks over
       } else if (jd >= 4) {
@@ -3636,12 +3821,12 @@
       idleT = 0; realX = x; realY = y;
       if (lifeMode !== 'off') { if (lifeMode !== 'return') exitLife(); var pp = catPos(); if (Math.hypot(x - pp.x, y - pp.y) > 170) return true; }
       vpInit = true; vpX = x; vpY = y;
-      return ctrl.press(side, x, y, t);
+      return ctrl.press(side, x, y, relT(t));
     },
     scroll: function(dx, dy, t){
       idleT = 0;
       if (lifeMode !== 'off') { if (lifeMode !== 'return') exitLife(); return false; }
-      return ctrl.scroll(dx, dy, t);
+      return ctrl.scroll(dx, dy, relT(t));
     },
     grabH: function(h, dy){
       idleT = 0;

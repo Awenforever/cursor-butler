@@ -1417,6 +1417,13 @@ struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_
 impl Default for Settings {
     fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "on".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string(), hint_shape: "".to_string(), coat: "black".to_string() } }
 }
+fn norm_coat(raw: &str) -> Option<String> {
+    let c = raw.trim().to_lowercase();
+    match c.as_str() {
+        "black" | "orange" | "calico" | "ragdoll" | "tabby" | "siamese" | "abyssinian" | "blue" => Some(c),
+        _ => None,
+    }
+}
 fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     let sub = format!("Software\\JadeCursor\\Companion\\Settings\\{}", reg_id);
     let mut s = Settings::default();
@@ -1450,8 +1457,7 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
         if hs == "default" || hs == "ring" || hs == "star" { s.hint_shape = hs; any = true; }
     }
     if let Some(ct) = reg_str(&sub, "Prop_coat") {
-        let ct = ct.trim().to_lowercase();
-        if ct == "black" || ct == "orange" { s.coat = ct; any = true; }
+        if let Some(c) = norm_coat(&ct) { s.coat = c; any = true; }
     }
     if any { Some(s) } else { None }
 }
@@ -1567,7 +1573,7 @@ fn main() {
     if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
     if let Some(ref tr) = cli_trail { if tr == "short" || tr == "normal" || tr == "long" { settings.trail = tr.clone(); } }
     if let Some(ref hs) = cli_hintshape { if hs == "default" || hs == "ring" || hs == "star" { settings.hint_shape = hs.clone(); } }
-    if let Some(ref ct) = cli_coat { if ct == "black" || ct == "orange" { settings.coat = ct.clone(); } }
+    if let Some(ref ct) = cli_coat { if let Some(c) = norm_coat(ct) { settings.coat = c; } }
     let sim_mode = sim_name.is_some();
     if sim_mode && preview_rect.is_none() { preview_rect = Some((0, 0, 480, 480)); }
     let preview_mode = preview_rect.is_some();
@@ -1625,7 +1631,7 @@ fn main() {
     let (src, src_kind, hint_style, atlas_info) = if builtin_cat {
         let hs = reg_str(&comp_key, "HintStyle").unwrap_or_else(|| "ring".to_string());
         comp_root = String::new();
-        (format!("{}\n;\n{}", include_str!("../js/engine.js"), include_str!("../js/runtime.js")), "builtin-cat".to_string(), hs, None)
+        (format!("{}\n;\n{}\n;\n{}", include_str!("../js/engine.js"), include_str!("../js/coats.js"), include_str!("../js/runtime.js")), "builtin-cat".to_string(), hs, None)
     } else {
         let root = cli_comp_dir.clone().or_else(|| reg_str(&comp_key, "Root")).unwrap_or_default();
         comp_root = root.clone();
@@ -1715,7 +1721,7 @@ fn main() {
             let _ = call_fn!(scope, fn_setopt, recv_val, lk, lv);
         }
     }
-    log.log(&format!("v8 ready initMs={} kind={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={} toy={} hintStyle={} trail={}", t_v8.elapsed().as_millis(), src_kind, src.len(), win_w, win_h, cur_scale, f_cap, settings.toy, hint_style, settings.trail));
+    log.log(&format!("v8 ready initMs={} kind={} engineJs={}B win={}x{} effScale={:.3} fbufFloats={} toy={} coat={} hintStyle={} trail={}", t_v8.elapsed().as_millis(), src_kind, src.len(), win_w, win_h, cur_scale, f_cap, settings.toy, settings.coat, hint_style, settings.trail));
 
     // ---- window ----
     let hwnd = unsafe {
@@ -1896,6 +1902,8 @@ fn main() {
                 if cli_fill.is_none() && rs.hint_fill != settings.hint_fill { settings.hint_fill = rs.hint_fill; changed = true; }
                 if cli_trail.is_none() && rs.trail != settings.trail { settings.trail = rs.trail; changed = true; }
                 if cli_hintshape.is_none() && rs.hint_shape != settings.hint_shape { settings.hint_shape = rs.hint_shape; changed = true; }
+                let mut coat_changed = false;
+                if cli_coat.is_none() && rs.coat != settings.coat { settings.coat = rs.coat.clone(); changed = true; coat_changed = true; }
                 if changed {
                     let ns = eff_scale(settings.scale_pct); let ws = win_size(settings.scale_pct);
                     if ws != win_w {
@@ -1914,8 +1922,13 @@ fn main() {
                         let k_v: v8::Local<v8::Value> = v8::String::new(scope, "trail").unwrap().into();
                         let v_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.trail).unwrap().into();
                         let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
+                        if coat_changed {
+                            let ck: v8::Local<v8::Value> = v8::String::new(scope, "coat").unwrap().into();
+                            let cv: v8::Local<v8::Value> = v8::String::new(scope, &settings.coat).unwrap().into();
+                            let _ = call_fn!(scope, fn_setopt, recv_val, ck, cv);
+                        }
                     }
-                    log.log(&format!("settings applied mode={} scale={}% hint={} toy={} hintColor={} trail={} hintShape={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, settings.toy, settings.hint_color, settings.trail, settings.hint_shape, cur_scale, win_w));
+                    log.log(&format!("settings applied mode={} scale={}% hint={} toy={} hintColor={} trail={} hintShape={} coat={} eff={:.3} win={}", settings.mode, settings.scale_pct, settings.hint, settings.toy, settings.hint_color, settings.trail, settings.hint_shape, settings.coat, cur_scale, win_w));
                 }
             }
         }

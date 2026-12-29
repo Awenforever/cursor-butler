@@ -28,6 +28,7 @@ namespace JadeCursor
         public string Toy = "yarn";          // cat-cursor / paw: yarn | bird | paper | none
         public string Trail = "normal";      // little-fairy: short | normal | long
         public string HintShape = "default"; // default | ring | wand-a..d | star-a..d
+        public string Coat = "black";        // cat-cursor coat: black|orange|calico|ragdoll|tabby|siamese|abyssinian|blue
         public bool PawSound = true;         // PawCursor 3D cats: sound on/off
         public bool PawYarn = true;          // PawCursor 3D cats: yarn ball on/off
     }
@@ -161,6 +162,8 @@ namespace JadeCursor
                         if (tr == "short" || tr == "normal" || tr == "long") s.Trail = tr;
                         string hsh = (k.GetValue("HintShape") as string ?? "").ToLowerInvariant();
                         if (IsHintShape(hsh)) s.HintShape = hsh;
+                        string ct = (k.GetValue("Prop_coat") as string ?? "").Trim().ToLowerInvariant();
+                        if (IsCoat(ct)) s.Coat = ct;
                         object ps = k.GetValue("PawSound"); if (ps != null) s.PawSound = Convert.ToInt32(ps) != 0;
                         object py = k.GetValue("PawYarn"); if (py != null) s.PawYarn = Convert.ToInt32(py) != 0;
                     }
@@ -173,6 +176,15 @@ namespace JadeCursor
         public static bool IsHintShape(string s)
         {
             return s == "default" || s == "ring" || s == "star";
+        }
+        public static bool IsCoat(string s)
+        {
+            return s == "black" || s == "orange" || s == "calico" || s == "ragdoll" || s == "tabby" || s == "siamese" || s == "abyssinian" || s == "blue";
+        }
+        public static string NormalizeCoat(string raw)
+        {
+            string c = (raw ?? "").Trim().ToLowerInvariant();
+            return IsCoat(c) ? c : "black";
         }
         public static string NormalizeToyCsv(string raw)
         {
@@ -223,6 +235,7 @@ namespace JadeCursor
                 k.SetValue("Prop_toy", NormalizeToyCsv(s.Toy), RegistryValueKind.String);
                 k.SetValue("Prop_trail", (s.Trail == "short" || s.Trail == "long") ? s.Trail : "normal", RegistryValueKind.String);
                 k.SetValue("HintShape", IsHintShape(s.HintShape) ? s.HintShape : "default", RegistryValueKind.String);
+                k.SetValue("Prop_coat", NormalizeCoat(s.Coat), RegistryValueKind.String);
                 k.SetValue("PawSound", s.PawSound ? 1 : 0, RegistryValueKind.DWord);
                 k.SetValue("PawYarn", s.PawYarn ? 1 : 0, RegistryValueKind.DWord);
             }
@@ -545,6 +558,7 @@ namespace JadeCursor
                         var dst = new CompanionSettings();
                         dst.Mode = src.Mode; dst.Scale = src.Scale; dst.Hint = src.Hint;
                         dst.HintColor = src.HintColor; dst.HintOutline = src.HintOutline; dst.HintFill = src.HintFill;
+                        dst.Coat = src.Coat;
                         if (IsPawId(id)) dst.Mode = "follow";
                         SaveSettings(id, dst);
                     }
