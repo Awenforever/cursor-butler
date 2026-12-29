@@ -1412,9 +1412,9 @@ fn norm_toy(raw: &str) -> String {
 }
 
 #[derive(Clone)]
-struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_color: String, hint_outline: String, hint_fill: String, trail: String, hint_shape: String }
+struct Settings { mode: String, scale_pct: i32, hint: String, toy: String, hint_color: String, hint_outline: String, hint_fill: String, trail: String, hint_shape: String, coat: String }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "on".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string(), hint_shape: "".to_string() } }
+    fn default() -> Self { Settings { mode: "replace".to_string(), scale_pct: 100, hint: "on".to_string(), toy: "yarn".to_string(), hint_color: "default".to_string(), hint_outline: "#FF3B30".to_string(), hint_fill: "#FFFFFF".to_string(), trail: "normal".to_string(), hint_shape: "".to_string(), coat: "black".to_string() } }
 }
 fn read_reg_settings(reg_id: &str) -> Option<Settings> {
     let sub = format!("Software\\JadeCursor\\Companion\\Settings\\{}", reg_id);
@@ -1448,6 +1448,10 @@ fn read_reg_settings(reg_id: &str) -> Option<Settings> {
         let hs = hs.trim().to_lowercase();
         if hs == "default" || hs == "ring" || hs == "star" { s.hint_shape = hs; any = true; }
     }
+    if let Some(ct) = reg_str(&sub, "Prop_coat") {
+        let ct = ct.trim().to_lowercase();
+        if ct == "black" || ct == "orange" { s.coat = ct; any = true; }
+    }
     if any { Some(s) } else { None }
 }
 
@@ -1473,6 +1477,10 @@ fn main() {
     let mut cli_fill: Option<String> = None;
     let mut cli_trail: Option<String> = None;
     let mut cli_hintshape: Option<String> = None;
+    let mut cli_coat: Option<String> = None;
+    let mut cli_calm = false;
+    let mut cli_cat_clip: Option<String> = None;
+    let mut cli_cat_clip_delay: u64 = 700;
     let mut cli_comp_dir: Option<String> = None;
     let mut start_x: Option<i32> = None;
     let mut start_y: Option<i32> = None;
@@ -1500,6 +1508,10 @@ fn main() {
             "--fill" if i + 1 < args.len() => { cli_fill = Some(args[i + 1].clone()); i += 1; }
             "--trail" if i + 1 < args.len() => { cli_trail = Some(args[i + 1].to_lowercase()); i += 1; }
             "--hintshape" if i + 1 < args.len() => { cli_hintshape = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--coat" if i + 1 < args.len() => { cli_coat = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--calm" => { cli_calm = true; }
+            "--cat-clip" if i + 1 < args.len() => { cli_cat_clip = Some(args[i + 1].to_lowercase()); i += 1; }
+            "--cat-clip-delay" if i + 1 < args.len() => { cli_cat_clip_delay = args[i + 1].parse().unwrap_or(700); i += 1; }
             "--comp-dir" if i + 1 < args.len() => { cli_comp_dir = Some(args[i + 1].clone()); i += 1; }
             "--reg-id" if i + 1 < args.len() => { reg_id = args[i + 1].clone(); i += 1; }
             "--status" if i + 1 < args.len() => { status_path = Some(PathBuf::from(&args[i + 1])); i += 1; }
@@ -1554,6 +1566,7 @@ fn main() {
     if let Some(ref hf) = cli_fill { if parse_hex(hf).is_some() { settings.hint_fill = hf.trim().to_string(); } }
     if let Some(ref tr) = cli_trail { if tr == "short" || tr == "normal" || tr == "long" { settings.trail = tr.clone(); } }
     if let Some(ref hs) = cli_hintshape { if hs == "default" || hs == "ring" || hs == "star" { settings.hint_shape = hs.clone(); } }
+    if let Some(ref ct) = cli_coat { if ct == "black" || ct == "orange" { settings.coat = ct.clone(); } }
     let sim_mode = sim_name.is_some();
     if sim_mode && preview_rect.is_none() { preview_rect = Some((0, 0, 480, 480)); }
     let preview_mode = preview_rect.is_some();
@@ -1686,6 +1699,14 @@ fn main() {
         let k_v: v8::Local<v8::Value> = v8::String::new(scope, "trail").unwrap().into();
         let v_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.trail).unwrap().into();
         let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
+        let ck: v8::Local<v8::Value> = v8::String::new(scope, "coat").unwrap().into();
+        let cv: v8::Local<v8::Value> = v8::String::new(scope, &settings.coat).unwrap().into();
+        let _ = call_fn!(scope, fn_setopt, recv_val, ck, cv);
+        if cli_calm {
+            let kk: v8::Local<v8::Value> = v8::String::new(scope, "calm").unwrap().into();
+            let kv: v8::Local<v8::Value> = v8::String::new(scope, "1").unwrap().into();
+            let _ = call_fn!(scope, fn_setopt, recv_val, kk, kv);
+        }
         if cli_life_fast > 1 {
             let lk: v8::Local<v8::Value> = v8::String::new(scope, "lifeFast").unwrap().into();
             let lv: v8::Local<v8::Value> = v8::String::new(scope, &cli_life_fast.to_string()).unwrap().into();
@@ -1809,6 +1830,7 @@ fn main() {
     let mut autocast_done = false;
     let mut dump_next = Instant::now();
     let mut dump_idx: u32 = 0;
+    let mut cat_clip_sent = false;
     if let Some(ref dd) = dump_frames_dir {
         let _ = fs::create_dir_all(dd);
         let _ = fs::write(dd.join("frames.csv"), "idx,t_ms,state,w,h\n");
@@ -1836,6 +1858,13 @@ fn main() {
         }
         if quit { break; }
         if exit_after_ms > 0 && t_start.elapsed().as_millis() as u64 > exit_after_ms { break; }
+        if !cat_clip_sent && cli_cat_clip.is_some() && t_start.elapsed().as_millis() as u64 >= cli_cat_clip_delay {
+            cat_clip_sent = true;
+            let nm = cli_cat_clip.clone().unwrap_or_default();
+            let k_v: v8::Local<v8::Value> = v8::String::new(scope, "catClip").unwrap().into();
+            let v_v: v8::Local<v8::Value> = v8::String::new(scope, &nm).unwrap().into();
+            let _ = call_fn!(scope, fn_setopt, recv_val, k_v, v_v);
+        }
         if preview_mode && preview_hwnd != 0 && last_preview_poll.elapsed() >= Duration::from_millis(300) {
             last_preview_poll = Instant::now();
             if unsafe { IsWindow(preview_hwnd as HWND) } == 0 { log.log("preview window closed -> exit"); quit = true; }

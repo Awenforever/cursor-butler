@@ -16,6 +16,27 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加 19（2026-12-29 · 修小鸟眼睛错位 + 猫原版状态/特效/形态接通 + 静止朝前/不长期站立 + 被动环境感知 + 玩具注意力平衡 + 鸟蝶远飞与骚扰逃离）
+- **小鸟眼睛错位修复（runtime.js）**：上一轮眼睛改 3D 圆盘投影贴花时 `headLocal(9.8 + enL[0]*6.6, …)` 把头部中心 X 多加了一次 9.8，眼睛整体偏向一侧；改为 `headLocal(enL[0]*6.6, 9.8 + enL[1]*6.6, 9.8 + enL[2]*6.6)`。逐项排查蝴蝶复眼、喙/下颚、冠羽、尾羽、腿趾与着色贴花坐标无同类偏移；本地放大截图 `bird_eye_views.png` 正/侧/飞各角度眼睛归位。
+- **猫原版状态/特效/形态盘点与接通**：原版 CatClips 共 16 个片段：idle/walk/run/sit/lieDown/sleep/wake/pawLeft/pawRight/pawBoth 由控制器原生驱动（含 zzz、挥爪冲击线、眯眼/眩晕眼）；此前我们**未触发**的是 purr360（Purr and turn：冒爱心+呼噜+开心眯眼+转体）、stretch（伸懒腰）、meow（喵叫+口型）、roll（滚动/随滚轮翻滚）、spinFall（转晕跌倒+冒星星/蚊香眼）、loading spinner（绘图加载态，不适用原生 helper）以及引擎内置的**第二种毛色橙虎斑**。现接通：
+  - 运行时 `setSetting('coat'|'calm'|'catClip')`；`CatRig.draw` 传入 `coat`；helper 新增 CLI `--coat black|orange`、`--calm`（演示/测试：不自动进入生活，保留坐姿朝前/社交/被动感知）、`--cat-clip <purr360|stretch|roll|spinFall|meow|…>` 与 `--cat-clip-delay <ms>`；注册表读取 `Prop_coat`。
+  - 自主内容时刻：off 模式静坐时每 16–32s 触发 purr360（爱心+呼噜），36–72s 50% meow，45–90s 40% stretch；life 的 `rest` 期间 42% purr360 / 30% meow；睡醒后 60% 先触发 `cat:stretch`（原版 Stretch 片段）再开始玩；鼠标滚轮滚动（原版 `ctrl.scroll`）在 off 模式触发 roll（VM 实测 state:roll），快速/柔和划动鼠标仍走原版软/硬抚摸检测触发 spinFall/purr360。
+  - 橙虎斑经 `--coat orange` / `Prop_coat=orange` 可用（本地截图 `out_cat_orange` 橙色条纹+爱心+眯眼）；主界面暂未增加毛色开关（见盲区）。
+- **小猫朝向与站姿/休息重排（runtime.js）**：
+  - 禁用控制器原生 0.5s idle 乱转乱走（`TUNE.faceAfter=1e9`），由运行时接管静止朝向：off 模式指针静止 >0.85s 且坐/趴/睡时平滑转向镜头（yaw≈0±0.35，约 0.3s 转正）；life 的 `find/pause/rest/strollpause/tosleep` 用 `holdFacing` 转向镜头；行走/追逐/扑击/绕圈仍朝向目标。VM 150s fast12 静止采样 yaw 前/侧/后 = 327/12/6（≈95% 面向镜头）。
+  - 不再长时间站立：`pause` 0.9–1.8s 且允许坐下（每帧 `lifeSit(0.30)`）；新增 `life:rest`（坐姿朝前 3.8–7.5s，可长时间）；`playLeft` 到期先 `gaze`(≤2.0s) 再 `rest`，结束后 62% 换玩具继续（`life:resume`）否则 `tired`→sleep；`tosleep` 每帧维持 `sleepAfter=1.5` 修复此前靠 11s 兜底的问题（600s/12 次睡眠均为自然 sit→lieDown→sleep，0 次 sleep-fb）；`strollpause` 同样坐姿朝前。
+- **被动环境感知**：新增 `envNoticeTick`：小鸟起飞/飞行在 340×catScale、蝴蝶在 270×catScale 内时按距离加权速率 0.10–0.45/s、冷却 6–12s 触发 `notice:<toy>`，提升该玩具一点好奇度（base +0.05、decay +0.06）：
+  - off 静坐（idleT>0.8）时转头注视飞过的鸟/蝶 1.2–2.2s 再回正（`out_cat_glance` 截图可见猫由正面坐姿转头看蝶再回正）；life 的 `find/pause/rest/gaze/strollpause` 进入 `lifeNotice` 转头追踪 1.1–1.9s（`life:glance=<toy>`），结束按概率切到该玩具追玩（`life:notice-chase`）；忙碌追别的玩具时仅提升兴趣/偶尔记下；睡眠中飞近 190×catScale 有概率被吸引醒（0.35/s，按兴趣加权选玩具，不再强制小鸟）。
+- **玩具注意力/衰减平衡（中庸）**：
+  - 邻近权重由 3 倍差（1/(0.35+d/260)）改为 0.75–1.25 缓变；
+  - 每次挥爪/推球/闪避/抓捕消耗当前玩具兴趣 0.06–0.16（`depleteToy`），选中上限 0.88，聚焦时 0.011/s 衰减、非聚焦 0.020/s 恢复；权重钳制 0.08–0.46；
+  - `attnPick` 对连续重复选同一玩具按 0.72→0.30 惩罚并优先换玩具；`maybeSwitchToy` 按权重比自适应放大 1–5 倍（watch/pause/chase/stalk 概率提高）；会话时长 300–480s→150–300s；`rest` 结束优先换玩具；休眠/闲置 dist 不再强制小鸟。
+  - VM 480s/600s fast12 四玩具：`toyTime` paper 204.6s / bird 103.0 / butterfly 113.7 / yarn 58.2（480s）与 paper 235.7 / bird 129.6 / butterfly 180.3 / yarn 53.9（600s）；`life:toy=` 21–32 次、picks 序列轮换全部玩具，不再长期锁定小鸟。
+- **小鸟/蝴蝶飞得更远更久 + 被持续骚扰就飞走**：
+  - 小鸟 `birdStartFly`：目标距离 190–800×K（原 155–660）、逃逸 280–980×K（原 230–840）；速度 300–470 / 340–500 / 560–760；单次时长 0.9–3.6s（原 0.62–2.5）；高度 72–135/110–170×K。蝴蝶：flutter 目标 230–580px、dur 1.7–3.3s（原 150–420、1.1–2.4）；flee 340–820px、dur 1.5–2.8s（原 260–620、1.0–1.9）。
+  - 新增压力值：鸟（逼近警觉+0.10、挥爪闪避+0.16、擦过+0.08、被抓+0.35、预闪+0.14、栖息惊飞+0.06；飞行衰减 0.012/s、栖息 0.020/s）：>0.55 落地立即接续下一段飞行（`bird:chain`，起始保持 ≥22×K 高度不落地，最多 6 段）；>0.80 越界飞离（`bird:leave`→`bird:gone` 隐藏 8–16s）再从屏外飞回（`bird:return`，压力回到 0.3 左右）。蝴蝶（被抓+0.32、挣脱+0.25、闪避+0.14、惊飞+0.08、预闪+0.10）：>0.5 降落概率 28%→8%、停留缩短；≥0.80 飞离（`butterfly:leave`→`gone` 8–16s→`return`）。life 侧新增 `life:prey-gone`：目标飞出屏幕后自动换玩具或坐下休息，不追空气。VM 连续骚扰 70s：鸟 3 段 gone 共约 32s、蝶 3 段 away 约 36s，均会自行返回。
+- **验证**：VM pose/prey_alert/catch/bird_hop/chase_event/idle/swat_aim/comfort/stress 回归 0 报错（鸟警觉 8、拍中 9；蝶 5/3；240s 抓捕挣脱鸟 1/1、蝶 1/1；鸟非腾空转身 0 次）。本地预览截图 `bird_eye_views`、`out_cat_purr/stretch/meow/spin/orange/roll/glance`、`out_bird_eye`。valentines v55 真机：小鸟 59.9–63.5fps、蝴蝶 59.8–63.7、羽毛球 60.3–63.7、四玩具 57.0 首帧→63.5、calm 演示（purr360 爱心）57.5→63.6；恢复 canonical 62.6fps（Active=cat-cursor / Prop_toy=yarn / HintShape=star / HotspotHint=on，helper+tray 运行）；真机截图 `out_v55_*`。
+
 ## v5.2.0 追加 18（2026-12-29 · 小鸟/蝴蝶复刻真实习性：梳理/展翼/挠头/抖羽/鸣叫/单脚休息 + 蝴蝶晒翅/吸蜜探须/合翅停歇 + 取消原地平转）
 - **参考依据**：先检索现成行为谱与实拍素材——鸟类（犀鸟行为谱：梳理前胸羽/后背羽/飞羽/尾羽、抖羽、甩头、磨喙；鸣禽从翼后抬爪挠头；玄凤等「一侧展翼+同侧伸腿+尾扇」伸懒腰；花鸟实拍中的单脚休息、展翼梳理）；蝴蝶（《蝴蝶的行为》：体温调节晒翅、访花吸蜜（双翅合拢竖起、触角前探、卷须口器左右刺探）、趋泥、停歇；AMNH/园图实拍：晒翅开合、栖息合翅、缓慢扇翅）。按这些模式在现有 3D 投影骨架上复刻，不新增贴图/网格。
 - **小鸟新增栖息行为系统（runtime.js · birdStep/drawBirdToy）**：新增 `act` 活动状态与平滑姿态目标（`sPreYaw/Pitch/Roll/OX/OY/OZ` 头部后转/俯身/位移、`sWingL/R`+`sWingAL/R` 左右翼独立半张/抬起角、`sScratch/scratchPh` 抬腿挠头、`sRest/restSide` 单脚收腿、`sStretch/sStretchLeg/stretchSide` 伸懒腰、`sPuff/sFluff/sShake` 鼓胸/蓬羽/抖动），每项 0.17s 渐入 / 0.22s 渐出，移动/受惊/起飞时平滑收束；空闲随机权重播放：
