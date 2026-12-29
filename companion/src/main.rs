@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 // ================= Win32 FFI =================
@@ -354,6 +355,9 @@ struct RawEv { kind: u32, x: i32, y: i32, data: i32, t: u64 }
 const EV0: RawEv = RawEv { kind: 0, x: 0, y: 0, data: 0, t: 0 };
 static mut EVQ: [RawEv; 128] = [EV0; 128];
 static mut EVN: usize = 0;
+static EV_LOCK: AtomicBool = AtomicBool::new(false);
+fn ev_lock() { while EV_LOCK.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { std::hint::spin_loop(); } }
+fn ev_unlock() { EV_LOCK.store(false, Ordering::Release); }
 
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
@@ -369,11 +373,13 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
             _ => None,
         };
         if let Some(k) = kind {
+            ev_lock();
             if (EVN) < 128 {
                 let data = if k == 4 || k == 5 { ((info.mouseData >> 16) as u16 as i16) as i32 } else { 0 };
                 EVQ[EVN] = RawEv { kind: k, x: info.pt.x, y: info.pt.y, data, t: GetTickCount64() };
                 EVN += 1;
             }
+            ev_unlock();
         }
     }
     CallNextHookEx(ptr::null_mut(), code, wparam, lparam)
@@ -1843,6 +1849,7 @@ fn main() {
     let mut reg_fail_logged = false;
     let mut sleep_skip = false;
     let mut autocast_done = false;
+    let mut miss_up_frames: u8 = 0;
     let mut menu_open = false;
     let mut menu_k: f64 = 1.0;
     let mut disp_scale = cur_scale;
@@ -2133,12 +2140,17 @@ fn main() {
             }
         }
         }
-        // hook events
-        let n_ev = if sim_mode { unsafe { EVN = 0; } 0 } else { unsafe { EVN } };
-        if n_ev > 0 {
-            let mut evs = [EV0; 128];
-            for k in 0..n_ev { evs[k] = unsafe { EVQ[k] }; }
+        // hook events (spinlocked copy+clear so a release event arriving during the copy can never be lost)
+        let mut evs = [EV0; 128];
+        let n_ev = if sim_mode { 0 } else {
+            ev_lock();
+            let n = unsafe { EVN };
+            for k in 0..n { evs[k] = unsafe { EVQ[k] }; }
             unsafe { EVN = 0; }
+            ev_unlock();
+            n
+        };
+        if n_ev > 0 {
             for k in 0..n_ev {
                 let mut e = evs[k];
                 if preview_mode {
@@ -2148,7 +2160,12 @@ fn main() {
                 }
                 match e.kind {
                     1 => { // LBUTTONDOWN (original fires the left swat on press, drag still grabs toys/stretches after)
-                        left_down = true; dragging = false; down_x = e.x; down_y = e.y;
+                        if left_is_toy {
+                            let _ = call_fn!(scope, fn_pup, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                        } else if dragging {
+                            let _ = call_fn!(scope, fn_drop, recv_val);
+                        }
+                        left_down = true; dragging = false; down_x = e.x; down_y = e.y; miss_up_frames = 0;
                         let rv = call_fn!(scope, fn_pdown, recv_val, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
                         left_is_toy = match rv { Some(v) => v.to_rust_string_lossy(scope) == "toy", None => false };
                         let _ = call_fn!(scope, fn_press, recv_val, s_left, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
@@ -2179,6 +2196,25 @@ fn main() {
                 }
             }
         }
+        // safety net: if a LBUTTONUP was missed (hook race / release outside a preview stage / etc.), the cat
+        // could stay in the held "stretch" pose or keep carrying a toy forever. Reconcile with the physical
+        // button state; after ~6 frames of physical release force drop.
+        if !sim_mode && (left_down || dragging || left_is_toy) {
+            let phys_down = unsafe { GetAsyncKeyState(0x01) } < 0;
+            if !phys_down {
+                miss_up_frames = miss_up_frames.saturating_add(1);
+                if miss_up_frames >= 6 {
+                    let now_ms = unsafe { GetTickCount64() } as f64;
+                    if left_is_toy {
+                        let _ = call_fn!(scope, fn_pup, recv_val, v8::Number::new(scope, cur_x as f64).into(), v8::Number::new(scope, cur_y as f64).into(), v8::Number::new(scope, now_ms).into());
+                        left_is_toy = false;
+                    }
+                    if dragging { let _ = call_fn!(scope, fn_drop, recv_val); }
+                    left_down = false; dragging = false; left_is_toy = false; miss_up_frames = 0;
+                    log.log("input: missed left-button release -> forced drop");
+                }
+            } else { miss_up_frames = 0; }
+        } else { miss_up_frames = 0; }
         // drag detection (cat stretch drag; skipped while dragging the yarn toy)
         if autocast_ms > 0 && !autocast_done && t_start.elapsed().as_millis() as u64 >= autocast_ms {
             autocast_done = true;

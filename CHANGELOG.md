@@ -16,6 +16,11 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加 23（2026-12-29 · 修 valentines 小猫卡在“手往前扑”的拖拽保持态：鼠标松开丢失 + 输入队列竞态）
+- **根因**：valentines 上出现 `state=stretch` 长时间不恢复、`life:swat` 全部被忽略——是拖拽/拉伸保持态 `mA.on`（引擎 grab 无 until 时不自动释放，必须靠 `ctrl.drop()`）没有收到释放：旧输入队列 `EVQ/EVN` 在钩子线程写入与主循环“拷贝后清零”之间无锁，存在丢事件窗口；且 preview/特殊路径下 LBUTTONUP 可能被过滤。一旦 UP 丢失，`left_down/dragging=true` 残留，下一次 LBUTTONDOWN 只重置标志而不 drop，猫就永久停在伸爪/扑前姿势，引擎 `mA.on` 还会吞掉所有 press 挥爪。
+- **修复（main.rs）**：① 给 EVQ 加自旋锁（`EV_LOCK`），钩子写入与主循环取出+清零全程互斥，不再丢按钮事件；② 每帧用 `GetAsyncKeyState(VK_LBUTTON)` 对账物理左键：若程序认为按住但物理键已松开连续 6 帧（约 100ms），强制 `pointerUp/drop` 并记录 `input: missed left-button release -> forced drop`；③ 新的 LBUTTONDOWN 到来时若仍有残留 drag/toy 抓取，先 drop 再开始新动作，避免旧保持态泄漏；④ 保留正常拖拽拉伸/拖玩具语义（本地 `drag_test.ps1`：按住拖拽 `state=stretch`，松开立即回 `state=idle`）。
+- **验证与部署**：本地重建 helper 45,826,048 B sha256 `27964e78…`；valentines 已热更新到该版本并重启 helper，保留了你当前的替身设置（Prop_toy=yarn,paper,bird,butterfly、HintShape=ring、HotspotHint=on、coat=black），状态从卡死 `stretch` 恢复为正常 sit/lieDown/run，日志可见挥爪/抓捕正常（state:pawLeft/hit:left/butterfly:caught）；本地已 `--restore`、无残留进程。
+
 ## v5.2.0 追加 22（2026-12-29 · 修小鸟盘旋前瞬移/加大圆圈/盘旋与飞离解耦 + 菜单/子菜单打开时小猫缩小 + 修“冒爱心后必睡觉”计时器 bug）
 - **小鸟盘旋前瞬移修复 + 更大圆圈**：根因是旧 `birdStartOrbit` 先把圆心 clamp 进屏幕边距，鸟在边角/边缘时首帧会被拉到新椭圆上造成瞬移。现改为按当前位置反推圆心与初始相位（从 24 个相位中选椭圆完全在屏内的解，保证当前位置严格落在椭圆上），并对盘旋高度做 0.35s 平滑过渡；盘旋半径由 120–220K/64–118K 加大到 175–300K/95–165K，时长 2.2–4.2s、0.85–1.2 圈、角速度按半径缩放保持柔和线速度。VM 240s：盘旋起始步进 0–7.9px，盘旋中最大单帧位移 9.5px，椭圆归一化半径恒为 1.00（无瞬移）；valentines v59 日志 `bird:soar` 正常。
 - **盘旋与“飞离屏幕”解耦**：删除盘旋/飞行段结束时按 `stress>0.80` 强制 `birdFlyOut` 的分支；改为在实际骚扰（挥爪闪避/擦过/抓住，由 `birdStress` 累加越过 0.84）时立即 `bird:leave`。盘旋结束后若猫不再追就直接落地（不因历史压力飞走），仍被追才继续盘旋或接飞行段。VM 240s：盘旋后紧跟离屏 0 次；stress 测试仍 2–3 段离屏并自行返回；prey_alert/catch/chase_angle 回归通过（均角约 2°）。
