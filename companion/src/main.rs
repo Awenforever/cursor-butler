@@ -2259,8 +2259,8 @@ fn main() {
                     let mut nb: usize = tf[6].parse().unwrap_or(0);
                     let off: usize = if tf.len() >= 8 { tf[7].parse().unwrap_or(0) } else { 0 };
                     let tkind = if tf.len() >= 9 { tf[8] } else { "" };
-                    // Flighty toys get 2x supersampling for crisp feathers/wings; heavy 1x for the rest keeps 4 toys at 60fps.
-                    let want_ss: u32 = if let Ok(v) = std::env::var("JADE_TOY_SS") { v.parse::<u32>().unwrap_or(1).clamp(1, 3) } else if tkind == "bird" || tkind == "butterfly" { 2 } else { 1 };
+                    // Vector bird/butterfly at 1x with tiny-skia AA stays crisp and cheap; JADE_TOY_SS=1..3 remains a debug override.
+                    let want_ss: u32 = if let Ok(v) = std::env::var("JADE_TOY_SS") { v.parse::<u32>().unwrap_or(1).clamp(1, 3) } else { 1 };
                     if nb > 0 && tbw > 0 && tbh > 0 {
                         if tbw != ts.w || tbh != ts.h || ts.raster.ss != want_ss {
                             ts.w = tbw; ts.h = tbh;
