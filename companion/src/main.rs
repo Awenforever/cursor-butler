@@ -53,6 +53,12 @@ struct WNDCLASSW {
 #[repr(C)]
 struct MSLLHOOKSTRUCT { pt: POINT, mouseData: u32, flags: u32, time: u32, dwExtraInfo: usize }
 #[repr(C)]
+struct GUITHREADINFO {
+    cbSize: u32, flags: u32,
+    hwndActive: HWND, hwndFocus: HWND, hwndCapture: HWND,
+    hwndMenuOwner: HWND, hwndMoveSize: HWND, hwndCaret: HWND, rcCaret: RECT,
+}
+#[repr(C)]
 struct MONITORINFO { cbSize: u32, rcMonitor: RECT, rcWork: RECT, dwFlags: u32 }
 #[repr(C)]
 struct PROCESSENTRY32W {
@@ -88,6 +94,7 @@ extern "system" {
     fn CopyImage(hImage: HANDLE, uType: u32, cxDesired: i32, cyDesired: i32, fuFlags: u32) -> HANDLE;
     fn SystemParametersInfoW(uiAction: u32, uiParam: u32, pvParam: *mut c_void, fWinIni: u32) -> BOOL;
     fn GetDpiForSystem() -> u32;
+    fn GetGUIThreadInfo(idThread: u32, pgui: *mut GUITHREADINFO) -> BOOL;
     fn OpenInputDesktop(dwFlags: u32, fInherit: BOOL, dwDesiredAccess: u32) -> HANDLE;
     fn CloseDesktop(hDesktop: HANDLE) -> BOOL;
     fn GetUserObjectInformationW(hObj: HANDLE, nIndex: i32, pvInfo: *mut u16, nLength: u32, lpnLengthNeeded: *mut u32) -> BOOL;
@@ -1836,6 +1843,10 @@ fn main() {
     let mut reg_fail_logged = false;
     let mut sleep_skip = false;
     let mut autocast_done = false;
+    let mut menu_open = false;
+    let mut menu_k: f64 = 1.0;
+    let mut disp_scale = cur_scale;
+    let mut last_menu_poll = Instant::now() - Duration::from_secs(1);
     let mut dump_next = Instant::now();
     let mut dump_idx: u32 = 0;
     let mut cat_clip_sent = false;
@@ -1915,7 +1926,8 @@ fn main() {
                     } else if (ns - cur_scale).abs() > 0.0001 {
                         cur_scale = ns;
                     }
-                    let _ = call_fn!(scope, fn_resize, recv_val, v8::Number::new(scope, win_w as f64).into(), v8::Number::new(scope, win_h as f64).into(), v8::Number::new(scope, cur_scale).into());
+                    disp_scale = cur_scale * menu_k;
+                    let _ = call_fn!(scope, fn_resize, recv_val, v8::Number::new(scope, win_w as f64).into(), v8::Number::new(scope, win_h as f64).into(), v8::Number::new(scope, disp_scale).into());
                     {
                         let toy_v: v8::Local<v8::Value> = v8::String::new(scope, &settings.toy).unwrap().into();
                         let _ = call_fn!(scope, fn_settoy, recv_val, toy_v);
@@ -2005,6 +2017,33 @@ fn main() {
         }
         let dt = elapsed.as_secs_f64().clamp(1.0 / 240.0, 1.0 / 20.0);
         last_frame = now;
+        // menu / submenu awareness: while any menu popup is open, smoothly shrink the companion (0.62x) so it
+        // does not cover menu items; restore when the menu closes. Same GUI_INMENUMODE|GUI_POPUPMENUMODE probe
+        // used by brocket-cat-cursor's Windows overlay.
+        if !preview_mode && !sim_mode {
+            if last_menu_poll.elapsed() >= Duration::from_millis(40) {
+                last_menu_poll = Instant::now();
+                let mut gt: GUITHREADINFO = unsafe { std::mem::zeroed() };
+                gt.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+                let mo = unsafe { GetGUIThreadInfo(0, &mut gt) } != 0 && (gt.flags & 0x14) != 0;
+                if mo != menu_open {
+                    menu_open = mo;
+                    log.log(if mo { "menu open -> shrink companion (0.62x)" } else { "menu closed -> restore companion size" });
+                }
+            }
+            let target_k = if menu_open { 0.62 } else { 1.0 };
+            if (menu_k - target_k).abs() > 0.0004 {
+                menu_k += (target_k - menu_k) * (1.0 - (-12.0 * dt).exp());
+                if (menu_k - target_k).abs() < 0.0012 { menu_k = target_k; }
+            }
+            let want_scale = cur_scale * menu_k;
+            if (want_scale - disp_scale).abs() > 0.0006 {
+                disp_scale = want_scale;
+                let _ = call_fn!(scope, fn_resize, recv_val, v8::Number::new(scope, win_w as f64).into(), v8::Number::new(scope, win_h as f64).into(), v8::Number::new(scope, disp_scale).into());
+            }
+        } else {
+            menu_open = false; menu_k = 1.0;
+        }
         // keep the companion, toy and hotspot hint at the very top of the topmost band (above taskbar / tray flyouts / other topmost dialogs)
         if last_top_boost.elapsed() >= Duration::from_millis(180) {
             last_top_boost = Instant::now();
