@@ -421,11 +421,7 @@
     if (auto && swatResolve && swatResolve.toy === target) {
       var sp = swatResolve; swatResolve = null; swatPlan = null;
       if (sp.miss) { lastSwatContact = false; autoSwatAt = -1; if (lifeMode !== 'off' && lifeMode !== 'return') ev('life:miss-dodge:' + target); return; }
-      if (sp.catchIt) {
-        lastSwatContact = true; autoSwatAt = -1;
-        if (target === 'bird') { birdCatch(); return; }
-        if (target === 'butterfly') { flitCatch(); return; }
-      }
+      // Real hit distance / random struggle chance is decided in birdSwipeHit / flitSwipeHit below.
     }
     if (target === 'bird') { birdSwipeHit(e); return; }
     if (target === 'butterfly') { flitSwipeHit(e); return; }
@@ -829,7 +825,14 @@
   function doSwat(){
     swatToy = lifeToy;
     if (swatPlan && swatPlan.toy === lifeToy) {
-      if (!swatPlan.catchIt) { swatPlan.miss = true; swatPlan.dodged = true; ev('life:swat-miss:' + lifeToy); }
+      if (!swatPlan.catchIt) {
+        if (!swatPlan.dodged && (lifeToy === 'bird' || lifeToy === 'butterfly')) {
+          swatPlan.dodged = true;
+          var dodged = lifeToy === 'bird' ? birdPreDodge() : flitPreDodge();
+          ev('life:pre-dodge:' + lifeToy + (dodged ? '' : ':none'));
+        }
+        swatPlan.miss = true; swatPlan.dodged = true; ev('life:swat-miss:' + lifeToy);
+      }
       swatResolve = { toy: lifeToy, catchIt: swatPlan.catchIt, miss: swatPlan.miss, expireAt: simT + 0.6 };
     } else swatResolve = null;
     playLeft = Math.max(playLeft, 0.9);   // finish the 0.17s paw swing even if play time just expired
@@ -847,7 +850,8 @@
     for (var i = 0; i < list.length; i++) { if (r < list[i][1]) return list[i][0]; r -= list[i][1]; }
     return list[list.length - 1][0];
   }
-  function startChase(){ lifeSit(1.0); chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; chaseStyle = null; chaseAggro = lrand(0.90, 1.10); ev('life:chase'); }
+  function startChase(){ lifeSit(1.0); chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; chaseStyle = 'rush'; chaseAggro = lrand(0.95, 1.05); ev('life:chase'); }
+  function swatReachPx(rest){ return Math.max(rest + 12, 60 * speedK()); }
   function startProbe(){ lifeSit(0.36); swatPlan = null; lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); holdTowardToy(lastDt); ev('life:probe'); }
   function startGaze(){ lifeSit(0.36); swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(2.2, 4.6); holdTowardToy(lastDt); ev('life:gaze'); }
   function holdTowardToy(dt){
@@ -1026,14 +1030,14 @@
         break;
       case 'approach':
         lifeSit(1.0);
-        if (bd <= rest + 14) {
-          if (!preyStill()) { startChase(); break; }
-          if (closeCalm(tp.x, tp.y)) { enterWindup(); break; }
+        if (bd <= swatReachPx(rest)) {
+          if ((lifeToy === 'bird' || lifeToy === 'butterfly') && !preyStill()) { startChase(); break; }
+          if (facingDot(tp.x, tp.y) > 0.66) { enterWindup(); doSwat(); break; }
           ringPointer(tp.x, tp.y, dt);
           break;
         }
-        if ((lifeToy === 'bird' || lifeToy === 'butterfly') && bd > 250 * catScale()) { startChase(); break; }
-        steerTo(tp.x, tp.y, LIFE.walkV, dt);
+        if ((lifeToy === 'bird' || lifeToy === 'butterfly') && bd > 220 * catScale()) { startChase(); break; }
+        steerTo(tp.x, tp.y, LIFE.runV * 0.90, dt);
         break;
       case 'windup': {
         var wbx = windX - p.x, wby = windY - p.y, wbd = Math.hypot(wbx, wby) || 1, wux = wbx / wbd, wuy = wby / wbd;
@@ -1074,8 +1078,8 @@
           if (!lastSwatContact && preyMoving && rnd() < 0.86) { startChase(); break; }
           if (preyMoving && rnd() < 0.62) { startChase(); break; }
           if (maybeSwitchToy(0.06)) { startChase(); break; }
-          var w = chooseAfter([['chase', 0.55], ['stalk', 0.14], ['probe', 0.08], ['wander', 0.13], ['pause', 0.10]]);
-          if (w === 'chase') startChase(); else if (w === 'stalk') startStalk(); else if (w === 'probe') startProbe(); else if (w === 'wander') startWander(); else startPause();
+          var w = chooseAfter([['chase', 0.69], ['probe', 0.08], ['wander', 0.13], ['pause', 0.10]]);
+          if (w === 'chase') startChase(); else if (w === 'probe') startProbe(); else if (w === 'wander') startWander(); else startPause();
         }
         break;
       case 'probe':
@@ -1087,30 +1091,19 @@
         if (lifeT >= gazeT) goTired();
         break;
       case 'chase': {
-        var chaseSpd = LIFE.runV * 0.90 * chaseAggro;
-        var stillPrey = preyStill();
-        if (!stillPrey) chaseStyle = null;
-        else if (chaseStyle === null) { chaseStyle = rnd() < 0.62 ? 'stalk' : 'rush'; ev('life:chase-style=' + chaseStyle); }
-        if (stillPrey && bd <= rest + 12) {
-          if (closeCalm(tp.x, tp.y)) { enterWindup(); break; }
-          // stationary target: turn in place instead of dragging the root toward an off-axis hotspot
+        // Full-speed chase. As soon as the toy is in paw reach, swing immediately while still moving: no slow-in,
+        // no calm/facing pause, no windup wait. Prey flees on its own alert timer (never frozen for a catch plan).
+        var chaseSpd = LIFE.runV * 0.94 * chaseAggro;
+        if (bd <= swatReachPx(rest)) {
+          if (facingDot(tp.x, tp.y) > 0.66) { enterWindup(); doSwat(); break; }
           ringPointer(tp.x, tp.y, dt);
           break;
         }
-        // Run when chasing. A moving prey is pursued at run speed and only eased near the catch; a still prey
-        // gets one of two approaches picked per chase: 'rush' (full run in, prey flushes early) or 'stalk'
-        // (ease down early to a slow creep so a careful pounce is possible). Avoids the old fixed slow-in and swat.
-        var cs = catScale();
-        var ease;
-        if (!stillPrey) ease = clampv((bd - rest) / (95 * cs), 0.72, 1);
-        else if (chaseStyle === 'stalk') ease = clampv((bd - rest) / (260 * cs), 0.22, 1);
-        else ease = clampv((bd - rest) / (55 * cs), 0.45, 1);
-        steerTo(tp.x, tp.y, chaseSpd * ease, dt);
+        steerTo(tp.x, tp.y, chaseSpd, dt);
         if (bd > 520 * catScale() && lifeT > 4.0 && enabledToys().length > 1) {
           attnSwitchT -= dt;
           if (attnSwitchT <= 0) { attnSwitchT = 2.2; if (maybeSwitchToy(0.10)) { startChase(); break; } }
         }
-        if (bd > 620 * catScale() && lifeT > 7) startStalk();
         break;
       }
       case 'stalk':
@@ -1161,8 +1154,8 @@
         if (lifeT >= pauseT) {
           if (nearSwats >= 2) { nearSwats = 0; var cp = toyPoint(); swatAnchorX = cp.x; swatAnchorY = cp.y; startWanderFar(); break; }
           if (maybeSwitchToy(0.07)) { startChase(); break; }
-          var w3 = chooseAfter([['chase', 0.56], ['stalk', 0.16], ['probe', 0.06], ['wander', 0.12], ['pause', 0.10]]);
-          if (w3 === 'chase') startChase(); else if (w3 === 'stalk') startStalk(); else if (w3 === 'wander') startWander(); else startPause();
+          var w3 = chooseAfter([['chase', 0.72], ['probe', 0.06], ['wander', 0.12], ['pause', 0.10]]);
+          if (w3 === 'chase') startChase(); else if (w3 === 'wander') startWander(); else if (w3 === 'probe') startProbe(); else startPause();
         }
         break;
       case 'tired':
@@ -1377,13 +1370,13 @@
       if (toyFlags.bird && bird) {
         // Tight sprite+shadow bounds: keeps 2x supersampling cheap even while 4 toys run at 60fps.
         var bsc = birdScreen(), bK = birdScale(), bW = Math.ceil(120 * bK);
-        var bTop = Math.ceil(36 * bK), bBot = Math.ceil(Math.max(36 * bK, bird.h < 90 * bK ? bird.h + 22 * bK : 22 * bK));
+        var bTop = Math.ceil(52 * bK), bBot = Math.ceil(Math.max(34 * bK, bird.h < 90 * bK ? bird.h + 22 * bK : 22 * bK));
         var bH = Math.ceil((bTop + bBot) / 32) * 32;
         items.push({ kind: 'bird', inFront: (bird.h > 6 || bird.y > fr.y), cx: bsc.x, cy: bsc.y, x0: Math.round(bsc.x - bW * 0.5), y0: Math.round(bsc.y - bTop), w: bW, h: bH });
       }
       if (toyFlags.butterfly && flit) {
         var fsc = flitScreen(), fK = flitScale(), fKf = fK * flit.size, fW = Math.ceil(92 * fKf);
-        var fTop = Math.ceil(34 * fKf), fBot = Math.ceil(Math.max(34 * fKf, flit.h + 22 * fKf));
+        var fTop = Math.ceil(42 * fKf), fBot = Math.ceil(Math.max(30 * fKf, flit.h + 20 * fKf));
         var fH = Math.ceil((fTop + fBot) / 32) * 32;
         items.push({ kind: 'butterfly', inFront: (flit.h > 8 || flit.y > fr.y), cx: fsc.x, cy: fsc.y, x0: Math.round(fsc.x - fW * 0.5), y0: Math.round(fsc.y - fTop), w: fW, h: fH });
       }
@@ -1520,14 +1513,14 @@
     var catchR = 106 * K;
     if (bird.state === 'caught') return;
     if (bird.state === 'perch') {
-      if (dd < catchR && rnd() < 0.28) { birdCatch(); lastSwatContact = true; return; }
+      if (dd < catchR && rnd() < 0.34) { birdCatch(); lastSwatContact = true; return; }
       if (dd < catchR + 46 * K) { spawnFeather(1 + Math.floor(rnd() * 2), true); lastSwatContact = true; ev('bird:dodge'); birdScare(false); }
       return;
     }
     if (bird.state === 'takeoff' || bird.state === 'fly') {
       var early = (bird.state === 'takeoff' && bird.t < 0.13) || (bird.state === 'fly' && bird.flyT < 0.20);
-      if (dd < catchR && early && rnd() < 0.28) { birdCatch(); lastSwatContact = true; return; }
-      if (dd < 66 * K && rnd() < 0.12) { birdCatch(); lastSwatContact = true; return; }
+      if (dd < catchR && early && rnd() < 0.32) { birdCatch(); lastSwatContact = true; return; }
+      if (dd < 72 * K && rnd() < 0.20) { birdCatch(); lastSwatContact = true; return; }
       if (dd < catchR + 34 * K) {
         spawnFeather(2 + Math.floor(rnd() * 3), true);
         lastSwatContact = true;
@@ -1571,8 +1564,6 @@
     birdSecondary(dt);
     bird.prevX = bird.x;
     if (bird.state === 'perch') {
-      var keepForSwat = !!(swatPlan && swatPlan.toy === 'bird' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
-      if (keepForSwat) { bird.hopT = 0; bird.hopLeft = 0; bird.hopGapT = 0; bird.hopAntT = 0; bird.antCrouch = 0; bird.h = 0; bird.stepAmt = 0; bird.nextFlyT = Math.max(bird.nextFlyT, 0.9); }
       bird.peckT -= dt; bird.lookT -= dt; bird.nextFlyT -= dt;
       bird.ruffleT -= dt; bird.neckT -= dt; bird.tiltT -= dt; bird.jawT -= dt;
       var hopP = 0, moving = false;
@@ -1639,7 +1630,7 @@
       bird.tilt += (bird.tiltTarget - bird.tilt) * Math.min(1, dt * 5);
       bird.yaw += normAngle(bird.yawT - bird.yaw) * Math.min(1, dt * (moving ? 8.0 : 5.0));
       // Birds hop in short bursts (2-5 quick hops with both feet together), then pause/look/peck; never a walk cycle.
-      if (!keepForSwat && !moving) {
+      if (!moving) {
         if (bird.hopGapT > 0) bird.hopGapT -= dt;
         if (bird.hopGapT <= 0 && bird.hopLeft > 0) {
           var nAng = bird.hopYaw + lrand(-0.16, 0.16);
@@ -1694,11 +1685,11 @@
       bird.y = clampv(bird.y, 110, Math.max(111, WH - 56));
       // A rushing cat scares it from farther away; a slow stalk can get close enough for a pounce.
       var catSpdNow = lifeFrameSpd || 0;
-      var alertR = (catSpdNow > 200 ? 125 : (catSpdNow > 140 ? 88 : 46)) * sc * K;
-      if (!keepForSwat && Math.hypot(frameX - bird.x, frameY - bird.y) < alertR) {
+      var alertR = (catSpdNow > 180 ? 130 : (catSpdNow > 85 ? 100 : 72)) * sc * K;
+      if (Math.hypot(frameX - bird.x, frameY - bird.y) < alertR) {
         birdScare(false); bird.react = Math.min(bird.react, 0.10); ev('bird:alert'); return;
       }
-      if (!keepForSwat && bird.nextFlyT <= 0 && bird.hopT <= 0 && bird.hopLeft <= 0 && bird.hopAntT <= 0) {
+      if (bird.nextFlyT <= 0 && bird.hopT <= 0 && bird.hopLeft <= 0 && bird.hopAntT <= 0) {
         if (bird.chainLeft <= 0 && rnd() < 0.16) bird.chainLeft = 1;
         birdScare(true);
       }
@@ -1923,7 +1914,7 @@
     var dg = Math.hypot(fg.x - e.x, fg.y - e.y);
     if (dvis < 92 * K || dg < 98 * K) {
       lastSwatContact = true;
-      if (rnd() < 0.12) { flitCatch(); return; }
+      if (rnd() < 0.20) { flitCatch(); return; }
       flitStartFlee(); ev('butterfly:dodge');
     }
   }
@@ -1963,10 +1954,9 @@
     flit.gy = flit.y;
     var cd = Math.hypot(frameX - flit.x, frameY - flit.gy);
     var catSpdF = lifeFrameSpd || 0;
-    var scareR = (catSpdF > 200 ? 118 : (catSpdF > 140 ? 85 : 44)) * sc * K;
-    var keepForSwatF0 = !!(swatPlan && swatPlan.toy === 'butterfly' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
-    if (flit.state !== 'flee' && flit.state !== 'caught' && !keepForSwatF0) {
-      if (cd < scareR) flit.alert += dt * (catSpdF > 200 ? 4.6 : (flit.state === 'bask' ? 2.4 : 1.5));
+    var scareR = (catSpdF > 180 ? 122 : (catSpdF > 85 ? 94 : 66)) * sc * K;
+    if (flit.state !== 'flee' && flit.state !== 'caught') {
+      if (cd < scareR) flit.alert += dt * (catSpdF > 180 ? 5.2 : (cd < scareR * 0.62 ? 6.0 : (flit.state === 'bask' ? 3.2 : 2.2)));
       else flit.alert = Math.max(0, flit.alert - dt * 1.8);
       if (flit.alert > flit.alertLim) { flit.alert = 0; flitStartFlee(); ev('butterfly:alert'); }
     } else if (flit.state !== 'caught') flit.alert = Math.max(0, flit.alert - dt * 2.0);
@@ -2000,9 +1990,7 @@
       flit.yaw += normAngle(flit.yawT - flit.yaw) * Math.min(1, dt * 6);
       flit.pitchF += (-0.2 - flit.pitchF) * Math.min(1, dt * 4);
       flit.rollB += (0 - flit.rollB) * Math.min(1, dt * 5);
-      var keepForSwatF = !!(swatPlan && swatPlan.toy === 'butterfly' && swatPlan.catchIt && (lifeMode === 'windup' || lifeMode === 'watch'));
-      if (!keepForSwatF) flit.baskT -= dt;
-      else flit.baskT = Math.max(flit.baskT, 0.8);
+      flit.baskT -= dt;
       if (flit.baskT <= 0) { flit.state = 'flutter'; flit.flapAmp = 1; flit.t = 0; flit.landSquashV -= 1.5; flitPickTarget(); ev('butterfly:takeoff'); }
       return;
     }
@@ -2188,191 +2176,212 @@
     drawFeathers(c, K, bird.feathers);
     c.save(); c.translate(U.x, U.y);
     c.lineCap = c.lineJoin = 'round';
-    var yaw = bird.yaw || 0, pitch = bird.pitch || 0, roll = bird.roll || 0;
-    var P = makeProj(0, 0, K, yaw, pitch, roll);
-    var OW = 1.75 * K;
-    var grounded = (bird.state === 'perch' || (bird.state === 'takeoff' && bird.t < 0.10)) && bird.state !== 'caught';
-    var open = bird.fold < 0.55;
-    var sq = bird.squash || 0, crouch = bird.antCrouch || 0, headLag = bird.headLag || 0;
-    var drop = crouch * 1.45 + Math.max(0, sq) * 0.9 - Math.min(0, sq) * 0.4;
-    var bSX = 1 + sq * 0.14, bSY = 1 - sq * 0.22;
-    function Hq(x, y, z) { var q = birdBoneFn('head', x, y, z); q[1] += headLag * 2.2 - drop; return q; }
-    function Hp(x, y, z) { var q = Hq(x, y, z); return P(q[0], q[1], q[2]); }
-    function Jp(x, y, z) { var q = birdBoneFn('jaw', x, y, z); q[1] += headLag * 1.9 - drop; return P(q[0], q[1], q[2]); }
-    function Tp(i, x, y, z) { var q = birdBoneFn('tail' + i, x, y, z); q[1] -= drop; return P(q[0], q[1], q[2]); }
-    function Cp(x, y, z) { var q = birdBoneFn('crest', x, y, z); q[1] += headLag * 1.5 - drop; return P(q[0], q[1], q[2]); }
-    // ----- geometry -----
-    var hloc = Hq(9.8, 9.8, 0);
-    var headE = projEllParams(P, hloc[0], hloc[1], hloc[2], 7.8 * bSX, 7.8 * bSY, 7.5);
-    var bibL = Hq(12.5, 5.4, 0), bibE = projEllParams(P, bibL[0], bibL[1], bibL[2], 4.5, 4.0, 4.4);
-    var capL = Hq(7.5, 13.7, 0.4), capE = projEllParams(P, capL[0], capL[1], capL[2], 6.2, 3.8, 5.1);
-    var hhiL = Hq(11.4, 13.2, 1.0), hhiE = projEllParams(P, hhiL[0], hhiL[1], hhiL[2], 2.8, 1.8, 2.1);
-    var bodyY = -0.4 - drop;
-    var bodyE = projEllParams(P, -0.8, bodyY, 0, 14.5 * bSX, 10.6 * bSY, 10.2 * bSX);
-    var backE = projEllParams(P, -4.4, bodyY + 5.0, 0.6, 12.2 * bSX, 5.7 * bSY, 8.0 * bSX);
-    var bellyE = projEllParams(P, 2.6, bodyY - 4.8, 1.0, 11.4 * bSX, 6.2 * bSY, 8.8 * bSX);
-    var belly2E = projEllParams(P, 5.2, bodyY - 5.4, 1.4, 6.0 * bSX, 3.7 * bSY, 5.9 * bSX);
-    var bhiE = projEllParams(P, 3.4, bodyY + 5.2, 0.6, 5.2 * bSX, 2.5 * bSY, 4.0 * bSX);
-    var bT = Hp(15.5, 12.1, 0), bB = Hp(15.4, 8.9, 0), bTip = Hp(28.0, 10.2, 0), bMT = Hp(20.4, 11.5, 0), bMB = Hp(20.4, 9.3, 0);
-    var lB = Jp(15.2, 9.2, 0), lTip = Jp(24.4, 6.9, 0), lM = Jp(19.2, 8.0, 0);
-    function beakUpper(){ c.beginPath(); c.moveTo(bT.x, bT.y); c.quadraticCurveTo(bMT.x, bMT.y, bTip.x, bTip.y); c.quadraticCurveTo(bMB.x, bMB.y, bB.x, bB.y); c.closePath(); }
-    function beakLower(){ c.beginPath(); c.moveTo(bB.x, bB.y); c.lineTo(lB.x, lB.y); c.quadraticCurveTo(lM.x, lM.y, lTip.x, lTip.y); c.quadraticCurveTo(lM.x, lM.y + 1.1 * K, lB.x, lB.y); c.closePath(); }
-    var crestList = [];
-    for (var ci = 0; ci < 3; ci++) {
-      crestList.push({ r: Cp(7.8 - ci * 0.8, 16.4, -1.0 + ci * 1.0), t: Cp(3.0 - ci * 1.1, 23.0 - ci * 0.7 + (bird.crest || 0) * 2.0, -1.6 + ci * 1.6), w: 3.3 * K, col: ci === 1 ? '#4E90DA' : '#3E7EC6' });
+    var dir = (bird.dir || 1) >= 0 ? 1 : -1;
+    var open = (bird.fold || 0) < 0.55;
+    var sq = bird.squash || 0, crouch = bird.antCrouch || 0, drop = crouch * 1.5;
+    // cohesive 2D character transform: face left/right, tilt/bank, squash anchored at the feet
+    var rot = -(bird.pitch || 0) * 0.42 - (bird.roll || 0) * 0.10;
+    c.scale(dir * K, K);
+    c.rotate(rot);
+    c.translate(0, 19);
+    c.scale(1 + sq * 0.10 + (open ? 0.04 : 0), 1 - sq * 0.18 - (open ? 0.02 : 0));
+    c.translate(0, -19);
+    var OW = 1.7;
+    var pkS = Math.max(0, Math.min(1, bird.peck || 0)), pk = Math.sin(pkS * Math.PI);
+    var hAng = (bird.tilt || 0) * 0.30 + (bird.neck || 0) * 0.30 - pk * 1.02 + (bird.headLag || 0) * 0.22 + (bird.look || 0) * 0.05;
+    var nx = 1.2, ny = -5.5, ch = Math.cos(hAng), sh = Math.sin(hAng);
+    function hx(x, y) {
+      var dx = x - nx, dy = y - ny;
+      return { x: nx + dx * ch - dy * sh, y: ny + dx * sh + dy * ch + drop };
     }
-    var fan = bird.tailFan || 0.3, liftT = clampv((bird.tail || 0) * 0.45, -0.28, 0.36);
-    var tailList = [];
-    for (var ti = 0; ti < 5; ti++) {
-      var tt = (ti - 2) / 2, angT = tt * (0.16 + fan * 0.46), lenT = 20.5 - Math.abs(tt) * 2.8;
-      var dX = -Math.cos(angT) * Math.cos(liftT), dY = Math.sin(liftT) + 0.04, dZ = Math.sin(angT);
-      var rS = Tp(ti, -11.8, 0.6, 0), tS = Tp(ti, -11.8 + dX * lenT, 0.6 + dY * lenT, dZ * lenT);
-      var mf = (rS.f + tS.f) * 0.5;
-      tailList.push({ r: rS, t: tS, w: 4.3 * K * mf, col: ti % 2 === 0 ? '#356FB6' : '#2D62A6' });
+    function rp(p) {
+      var x = p[0], y = p[1], w = p[2] || 0;
+      if (w > 0) { var q = hx(x, y), qy = q.y - drop; x = x + (q.x - x) * w; y = y + (qy - y) * w; }
+      return { x: x, y: y + drop };
     }
-    var wingA = bird.flapA || 0.12, wingGl = (bird.glide == null ? 1 : bird.glide), fold = bird.fold || 0;
-    var spread = open ? clampv((1 - fold) / 0.80, 0.18, 1) : 0;
-    var birdFlapPhase = bird.flapPhase || 0, wingLag = bird.wingLag || 0;
-    function wp2(s, u, x) {
-      var t = clampv(u / 32, 0, 1);
-      var a = wingA + Math.sin(birdFlapPhase - 1.35 * t) * 0.24 * (0.35 + 0.65 * wingGl) * t + wingLag * 0.3 * t;
-      var uu = u * spread;
-      return P(-1.2 + x, 3.0 + uu * Math.sin(a) - drop, s * (3.2 + uu * Math.cos(a)));
-    }
-    var wingUV = [[0, -3.2], [4.5, -4.6], [11, -5.4], [18, -5.2], [24, -3.8], [29.5, -1.0], [32.5, 1.8], [30.5, 3.4], [25.5, 4.2], [21, 4.8], [16, 4.3], [12, 4.7], [7, 4.2], [2.5, 3.2], [0, 2.4]];
-    var tipUV = [[22, -4.6], [27, -3.2], [31, -0.4], [32.5, 1.8], [30.5, 3.4], [26, 4.1], [23, 4.6], [21, 0.8]];
-    var foldUV = [[3.0, 3.4], [-1.5, 6.8], [-8.5, 6.8], [-15.5, 4.4], [-21.5, 0.2], [-19.0, -2.8], [-11.0, -2.6], [-3.5, -1.4], [0.5, 0.6]];
-    var wingLines = [
-      [[6, -3.8], [12, -1.2], [18, 0.6], [24, 1.6], [29.5, 2.6]],
-      [[4, -1.0], [10, 1.0], [16, 2.0], [22, 3.0], [27, 3.6]],
-      [[20, -3.2], [24, -1.0], [28, 0.8], [31, 2.0]]
+    // one continuous body+head silhouette (rounded songbird, not separate ball/head primitives)
+    var BODY = [
+      [-19, -2, 0], [-16, -10, 0], [-10, -16, 0.05], [-3, -20, 0.25],
+      [0, -25, 0.45], [3, -30, 0.62], [8, -30.5, 0.76], [12, -26.5, 0.86], [17, -25, 0.95], [22, -21, 1.0],
+      [25, -16, 1.0], [25.5, -11, 1.0], [23.5, -6, 0.92], [21, -1, 0.65], [18.5, 5, 0.25], [13, 10, 0.05],
+      [6, 14, 0], [-3, 15, 0], [-12, 13, 0], [-19, 8, 0]
     ];
-    function wingPts(s) {
-      var arr = [];
-      if (open) { for (var i = 0; i < wingUV.length; i++) arr.push(wp2(s, wingUV[i][0], wingUV[i][1])); }
-      else { for (var j = 0; j < foldUV.length; j++) arr.push(P(foldUV[j][0], foldUV[j][1] - drop, s * 5.2)); }
-      return arr;
+    var bodyPts = BODY.map(rp);
+    var BACK = [
+      [-18.5, -1, 0], [-15, -10, 0], [-9, -15, 0.05], [-2, -19, 0.25], [1, -24, 0.45], [4, -29, 0.62], [8, -29.5, 0.76], [12, -25.8, 0.86], [16, -24.3, 0.95], [21, -20.8, 1.0],
+      [18, -18.6, 1.0], [13, -20.2, 0.88], [6, -22.5, 0.68], [0.5, -16.5, 0.25], [-6, -12.5, 0], [-13, -6.5, 0], [-17, 1, 0]
+    ];
+    var BELLY = [
+      [24.6, -14, 1], [24.2, -9, 1], [22, -4, 0.9], [20, 1, 0.65], [17.5, 6, 0.3], [13, 10.2, 0.05], [6, 14.5, 0], [-3, 15.5, 0], [-11, 13.6, 0],
+      [-7, 10.8, 0], [-0.5, 9.6, 0], [5.5, 7.8, 0.05], [10.5, 4, 0.1], [14, -1, 0.4], [17, -6, 0.75], [20, -11, 0.95], [22.2, -16.5, 1]
+    ];
+    var BELLY2 = [
+      [20.5, -5.5, 0.92], [18.5, 1.5, 0.55], [14.5, 7.5, 0.10], [7.5, 12.6, 0], [-1, 12.8, 0], [4, 8.8, 0], [10, 4, 0.12], [14, -1, 0.45], [17.2, -6.3, 0.76]
+    ];
+    var backPts = BACK.map(rp), bellyPts = BELLY.map(rp), belly2Pts = BELLY2.map(rp);
+    // unified tail fan
+    var fan = 0.60 + 0.50 * (bird.tailFan == null ? 0.3 : bird.tailFan);
+    var tailAng = ((bird.tail || 0) * 0.50 + (bird.tailWag || 0) * 0.35 + (bird.tailLag || 0) * 0.25 + (bird.roll || 0) * 0.12) * 0.65;
+    var tc = Math.cos(tailAng), ts = Math.sin(tailAng);
+    function tp(x, y) { var dx = x + 17, dy = y - 1; return { x: -17 + dx * tc - dy * ts, y: 1 + dx * ts + dy * tc + drop }; }
+    var tailPts = [
+      [-16, -3], [-24, -5.5 * fan], [-33, -7.5 * fan], [-39.5, -5.5 * fan], [-41.5, -1.5 * fan], [-39, 2 * fan], [-37, 6 * fan], [-30, 8.5 * fan], [-22, 7 * fan], [-16, 4]
+    ].map(function(p){ return tp(p[0], p[1]); });
+    // folded wing (over body side)
+    var WF = [[4, -8], [-2, -9], [-10, -6.5], [-18, -2.5], [-24, 2], [-20, 4.2], [-18, 2.2], [-15, 5], [-12, 3.2], [-9, 6], [-5, 4.2], [-1, 2.5], [4, -2]];
+    var wfAng = ((bird.ruffle || 0) * 0.16 + Math.sin(bird.t * 1.7) * 0.018);
+    var wfC = Math.cos(wfAng), wfS = Math.sin(wfAng);
+    var foldPts = WF.map(function(p){ var dx = p[0] - 3.5, dy = p[1] + 6.5; return { x: 3.5 + dx * wfC - dy * wfS, y: -6.5 + dx * wfS + dy * wfC + drop }; });
+    // open flight wing (smooth feathered silhouette, rotating at shoulder with flap phase)
+    var WO = [[3, -5], [-1, -13], [-5, -22], [-10, -31], [-15, -38], [-18.5, -39.5], [-17.5, -34], [-20.5, -31.5], [-15.5, -27], [-18, -23], [-12.5, -20], [-14, -16], [-8.5, -14], [-9, -9], [-2, -7]];
+    var wa = -0.55 + (bird.flapA || 0.12) * 0.80 + (bird.wingLag || 0) * 0.15;
+    function openWingPts(extra, ox, oy) {
+      var a = wa + extra, ca = Math.cos(a), sa = Math.sin(a), sx = 3 + ox, sy = -6 + oy;
+      return WO.map(function(p) { var dx = p[0] - 3, dy = p[1] + 6; return { x: sx + dx * ca - dy * sa, y: sy + dx * sa + dy * ca + drop }; });
     }
-    var rootZ1 = P(-1.2, 3.0, 3.2).z, rootZ2 = P(-1.2, 3.0, -3.2).z;
-    var farSide = rootZ1 < rootZ2 ? 1 : -1, nearSide = -farSide;
-    var wptsFar = wingPts(farSide), wptsNear = wingPts(nearSide);
-    // legs geometry
+    var nearWing = open ? openWingPts(0, 0, 0) : foldPts;
+    var farWing = open ? openWingPts(0.14, -1.5, 0.8) : null;
+    // beak
+    function upperBeakPath(c) {
+      var a = hx(22.6, -15.4), b = hx(34.2, -11.2), cc = hx(28.2, -15.8), d = hx(23.8, -8.8), e = hx(29.2, -10.2);
+      c.beginPath(); c.moveTo(a.x, a.y); c.quadraticCurveTo(cc.x, cc.y, b.x, b.y); c.quadraticCurveTo(e.x, e.y, d.x, d.y); c.closePath();
+    }
+    var jawA = (bird.jaw || 0) * 0.62, jc = Math.cos(jawA), js = Math.sin(jawA);
+    function jh(x, y) {
+      var px = x - 23.5, py = y + 9.3;
+      return hx(23.5 + px * jc - py * js, -9.3 + px * js + py * jc);
+    }
+    function lowerBeakPath(c) {
+      var a = jh(23.0, -9.2), b = jh(31.4, -8.2), cc = jh(27.8, -7.2), d = jh(23.5, -6.3);
+      c.beginPath(); c.moveTo(a.x, a.y); c.quadraticCurveTo(cc.x, cc.y, b.x, b.y); c.quadraticCurveTo(cc.x, cc.y + 1.1, d.x, d.y); c.closePath();
+    }
+    // legs (kept short and delicate)
     var hopP = 0;
     if (bird.hopT > 0) hopP = Math.sin(Math.min(1, 1 - Math.max(0, bird.hopT) / Math.max(0.05, bird.hopDur)) * Math.PI);
     var legTuck = bird.tuck == null ? 0.8 : bird.tuck;
-    function legGeom(s) {
-      var hip, knee, foot, toes = [];
-      if (grounded) {
-        var lift = hopP * 2.2;
-        hip = P(0.3, -5.8 - drop, s * 2.6);
-        knee = P(0.9 + crouch * 1.7 + hopP * 0.5, -9.2 - drop * 0.45 - crouch * 0.5 + lift * 0.55, s * 2.8);
-        foot = P(1.9 + hopP * 0.5, -12.7 + lift, s * 2.9);
-        toes.push(P(5.6, -13.1 + lift, s * 2.95), P(0.3, -13.7 + lift, s * 4.7), P(-1.2, -12.9 + lift, s * 2.8));
-        return { hip: hip, knee: knee, foot: foot, toes: toes, grounded: true };
-      }
-      hip = P(0.2, -6.1 - drop, s * 2.2);
-      knee = P(-3.4, -7.1 - drop, s * 2.3);
-      foot = P(-5.5, -8.2 - drop + (1 - legTuck) * 3.0, s * 2.2);
-      return { hip: hip, knee: knee, foot: foot, toes: [], grounded: false };
-    }
-    var legs = [legGeom(-1), legGeom(1)];
-    function legsPath(c, toesOnly) {
-      c.beginPath();
-      for (var li = 0; li < 2; li++) {
-        var lg = legs[li];
-        if (!toesOnly) { c.moveTo(lg.hip.x, lg.hip.y); c.lineTo(lg.knee.x, lg.knee.y); c.lineTo(lg.foot.x, lg.foot.y); }
-        if (lg.grounded) for (var tj = 0; tj < lg.toes.length; tj++) { c.moveTo(lg.foot.x, lg.foot.y); c.lineTo(lg.toes[tj].x, lg.toes[tj].y); }
-      }
-    }
-    // ===== white sticker underlay =====
-    for (var wi = 0; wi < tailList.length; wi++) { var wf = tailList[wi]; pBlade(c, wf.r, wf.t, wf.w + OW * 2.2); c.fillStyle = '#FFFFFF'; c.fill(); }
-    whiteShapePts(c, wptsFar, OW);
-    whiteShapePts(c, wptsNear, OW);
-    whiteEll(c, bodyE, OW);
-    whiteEll(c, headE, OW);
-    beakLower(); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = OW * 1.8; c.fill(); c.stroke();
-    beakUpper(); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = OW * 1.8; c.fill(); c.stroke();
-    for (var cl = 0; cl < crestList.length; cl++) { pBlade(c, crestList[cl].r, crestList[cl].t, crestList[cl].w + OW * 2.0); c.fillStyle = '#FFFFFF'; c.fill(); }
-    legsPath(c, false); c.strokeStyle = '#FFFFFF'; c.lineWidth = 4.4 * K + OW * 1.8; c.stroke();
-    legsPath(c, true); c.strokeStyle = '#FFFFFF'; c.lineWidth = 3.4 * K + OW * 1.8; c.stroke();
-    // ===== colored pass =====
-    for (var tj2 = 0; tj2 < tailList.length; tj2++) {
-      var tf = tailList[tj2]; drawBladeCol(c, tf.r, tf.t, tf.w, tf.col, '#1F437A');
-      c.strokeStyle = 'rgba(210,230,255,.42)'; c.lineWidth = 0.8 * K;
-      c.beginPath(); c.moveTo(tf.r.x, tf.r.y); c.lineTo(tf.t.x, tf.t.y); c.stroke();
-    }
-    function drawWingVector(s, pts) {
-      smoothClosedPts(c, pts); c.fillStyle = s === nearSide ? '#4E93DB' : '#3E7EC6'; c.fill();
+    var legPaths = [];
+    for (var ls = -1; ls <= 1; ls += 2) {
+      var x0 = ls < 0 ? 1.4 : 7.2;
+      var hip = { x: x0 - 0.6, y: 12.6 + drop };
+      var knee, foot;
       if (open) {
-        var tp = []; for (var k = 0; k < tipUV.length; k++) tp.push(wp2(s, tipUV[k][0], tipUV[k][1]));
-        smoothClosedPts(c, tp); c.fillStyle = 'rgba(34,88,160,.55)'; c.fill();
-        var hi = [wp2(s, 1.5, -3.0), wp2(s, 8, -4.4), wp2(s, 15, -4.7)];
-        c.strokeStyle = 'rgba(190,225,255,.55)'; c.lineWidth = 1.7 * K; c.beginPath(); c.moveTo(hi[0].x, hi[0].y); c.quadraticCurveTo(hi[1].x, hi[1].y, hi[2].x, hi[2].y); c.stroke();
-        c.strokeStyle = 'rgba(38,84,146,.42)'; c.lineWidth = 0.9 * K;
-        for (var li2 = 0; li2 < wingLines.length; li2++) {
-          c.beginPath();
-          for (var pi2 = 0; pi2 < wingLines[li2].length; pi2++) { var lp = wp2(s, wingLines[li2][pi2][0], wingLines[li2][pi2][1]); if (pi2 === 0) c.moveTo(lp.x, lp.y); else c.lineTo(lp.x, lp.y); }
-          c.stroke();
-        }
+        knee = { x: x0 - 5.2, y: 13.2 + drop * 0.45 };
+        foot = { x: x0 - 10.5, y: 15.8 + drop * 0.45 };
       } else {
-        var ftip = [P(-14.5, 4.6 - drop, s * 5.2), P(-21.5, 0.2 - drop, s * 5.2), P(-19.0, -2.8 - drop, s * 5.2), P(-11.5, -2.5 - drop, s * 5.2), P(-10.5, 1.0 - drop, s * 5.2)];
-        smoothClosedPts(c, ftip); c.fillStyle = 'rgba(34,84,150,.50)'; c.fill();
-        c.strokeStyle = 'rgba(190,225,255,.50)'; c.lineWidth = 1.5 * K;
-        var f0 = P(-1.5, 5.4 - drop, s * 5.2), f1 = P(-9.0, 4.6 - drop, s * 5.2), f2 = P(-16.5, 1.6 - drop, s * 5.2);
+        var lift = hopP * 2.5;
+        knee = { x: x0 + 1.9 + crouch * 1.1 + hopP * 0.5, y: 16.0 - crouch * 0.8 + lift * 0.55 };
+        foot = { x: x0 + 1.1 + hopP * 0.7, y: 19.3 + lift };
+      }
+      legPaths.push({ hip: hip, knee: knee, foot: foot, side: ls, open: open });
+    }
+    function legsStroke(c, toes) {
+      c.beginPath();
+      for (var i = 0; i < legPaths.length; i++) {
+        var lg = legPaths[i];
+        if (!toes) { c.moveTo(lg.hip.x, lg.hip.y); c.lineTo(lg.knee.x, lg.knee.y); c.lineTo(lg.foot.x, lg.foot.y); }
+        if (!lg.open) {
+          if (toes) {
+            c.moveTo(lg.foot.x, lg.foot.y); c.lineTo(lg.foot.x + 4.2, lg.foot.y + 0.7);
+            c.moveTo(lg.foot.x, lg.foot.y); c.lineTo(lg.foot.x + 1.2, lg.foot.y + 1.6);
+            c.moveTo(lg.foot.x, lg.foot.y); c.lineTo(lg.foot.x - 2.6, lg.foot.y + 0.5);
+          }
+        }
+      }
+    }
+    // ===== white sticker underlay (union of all pieces) =====
+    var WSTROKE = OW * 2.0;
+    smoothClosedPts(c, tailPts); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = WSTROKE * 0.8; c.fill(); c.stroke();
+    if (farWing) { smoothClosedPts(c, farWing); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = WSTROKE; c.fill(); c.stroke(); }
+    smoothClosedPts(c, bodyPts); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = WSTROKE; c.fill(); c.stroke();
+    smoothClosedPts(c, nearWing); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = WSTROKE * 0.9; c.fill(); c.stroke();
+    upperBeakPath(c); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = WSTROKE * 0.8; c.fill(); c.stroke();
+    lowerBeakPath(c); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = WSTROKE * 0.8; c.fill(); c.stroke();
+    legsStroke(c, false); c.strokeStyle = '#FFFFFF'; c.lineWidth = 3.2 + OW * 1.6; c.stroke();
+    legsStroke(c, true); c.strokeStyle = '#FFFFFF'; c.lineWidth = 2.6 + OW * 1.6; c.stroke();
+    // ===== colored pass =====
+    // tail
+    smoothClosedPts(c, tailPts); c.fillStyle = '#3876C2'; c.fill();
+    c.save(); smoothClosedPts(c, tailPts); c.clip();
+    var ttip = [tp(-30, -3), tp(-41, -2.5), tp(-37, 6.5), tp(-28, 8.5), tp(-32, 2)];
+    smoothClosedPts(c, ttip); c.fillStyle = 'rgba(28,70,132,.55)'; c.fill();
+    c.strokeStyle = 'rgba(20,58,112,.42)'; c.lineWidth = 0.9;
+    for (var tfl = 0; tfl < 3; tfl++) {
+      var ta0 = tp(-18, 3.0 - tfl * 2.0), ta1 = tp(-29, 4.0 - tfl * 2.8), ta2 = tp(-38, 3.0 - tfl * 3.2);
+      c.beginPath(); c.moveTo(ta0.x, ta0.y); c.quadraticCurveTo(ta1.x, ta1.y, ta2.x, ta2.y); c.stroke();
+    }
+    c.restore();
+    // far wing
+    if (farWing) {
+      smoothClosedPts(c, farWing); c.fillStyle = '#336EB8'; c.fill();
+      c.save(); smoothClosedPts(c, farWing); c.clip();
+      var fhi = openWingPts(0.05, -1.5, 0.8);
+      c.strokeStyle = 'rgba(190,224,255,.35)'; c.lineWidth = 1.4;
+      c.beginPath(); c.moveTo(fhi[1].x, fhi[1].y); c.quadraticCurveTo(fhi[4].x, fhi[4].y, fhi[5].x, fhi[5].y); c.stroke();
+      c.restore();
+    }
+    // legs
+    legsStroke(c, false); c.strokeStyle = '#EF9C3C'; c.lineWidth = 1.5; c.stroke();
+    legsStroke(c, true); c.strokeStyle = '#F4A748'; c.lineWidth = 1.15; c.stroke();
+    // body + seamless clipped markings
+    smoothClosedPts(c, bodyPts); c.fillStyle = '#4E93DB'; c.fill();
+    c.save(); smoothClosedPts(c, bodyPts); c.clip();
+    smoothClosedPts(c, backPts); c.fillStyle = '#3B7AC6'; c.fill();
+    smoothClosedPts(c, bellyPts); c.fillStyle = '#EAF3FF'; c.fill();
+    smoothClosedPts(c, belly2Pts); c.fillStyle = '#FCFDFF'; c.fill();
+    // soft head highlight + subtle cheek & throat warmth
+    var hi1 = hx(7, -25), hi2 = hx(16, -22.5), hi3 = hx(21, -18);
+    c.strokeStyle = 'rgba(255,255,255,.26)'; c.lineWidth = 2.4;
+    c.beginPath(); c.moveTo(hi1.x, hi1.y); c.quadraticCurveTo(hi2.x, hi2.y, hi3.x, hi3.y); c.stroke();
+    var ck = hx(17.6, -9.8);
+    c.beginPath(); c.ellipse(ck.x, ck.y, 2.9, 2.1, -0.35, 0, TAU); c.fillStyle = 'rgba(255,166,180,.28)'; c.fill();
+    c.restore();
+    // near wing
+    smoothClosedPts(c, nearWing); c.fillStyle = open ? '#4384CF' : '#3E7DC9'; c.fill();
+    c.save(); smoothClosedPts(c, nearWing); c.clip();
+    if (open) {
+      var wl0 = openWingPts(0, 0, 0);
+      smoothClosedPts(c, [wl0[2], wl0[3], wl0[4], wl0[5], wl0[6], wl0[7], wl0[8], wl0[9], wl0[10], wl0[11], wl0[12], wl0[1]]);
+      c.fillStyle = 'rgba(31,78,144,.42)'; c.fill();
+      c.strokeStyle = 'rgba(198,230,255,.55)'; c.lineWidth = 1.6;
+      c.beginPath(); c.moveTo(wl0[0].x, wl0[0].y); c.quadraticCurveTo(wl0[2].x, wl0[2].y, wl0[5].x, wl0[5].y); c.stroke();
+      c.strokeStyle = 'rgba(22,62,120,.40)'; c.lineWidth = 0.95;
+      var fe = [[1, 6, 13], [2, 7, 14], [1, 9, 11]];
+      for (var fi = 0; fi < fe.length; fi++) {
+        var fa = wl0[fe[fi][0]], fb = wl0[fe[fi][1]], fc = wl0[fe[fi][2]];
+        c.beginPath(); c.moveTo(fa.x, fa.y); c.quadraticCurveTo(fb.x, fb.y, fc.x, fc.y); c.stroke();
+      }
+    } else {
+      var shp = foldPts[0], s1 = foldPts[1], s2 = foldPts[2];
+      c.strokeStyle = 'rgba(198,230,255,.50)'; c.lineWidth = 1.5;
+      c.beginPath(); c.moveTo(shp.x, shp.y); c.quadraticCurveTo(s1.x, s1.y, s2.x, s2.y); c.stroke();
+      c.strokeStyle = 'rgba(24,64,122,.40)'; c.lineWidth = 0.9;
+      for (var ff = 0; ff < 2; ff++) {
+        var f0 = foldPts[2 + ff], f1 = foldPts[7 + ff * 2], f2 = foldPts[4 + ff * 2];
         c.beginPath(); c.moveTo(f0.x, f0.y); c.quadraticCurveTo(f1.x, f1.y, f2.x, f2.y); c.stroke();
-        c.strokeStyle = 'rgba(38,84,146,.40)'; c.lineWidth = 0.85 * K;
-        for (var fl2 = 0; fl2 < 2; fl2++) {
-          var q0 = P(-2 - fl2 * 1.2, 4.2 - fl2 * 2.4 - drop, s * 5.2), q1 = P(-11, 1.2 - fl2 * 2.0 - drop, s * 5.2), q2 = P(-19.2, -1.2 - fl2 * 1.2 - drop, s * 5.2);
-          c.beginPath(); c.moveTo(q0.x, q0.y); c.quadraticCurveTo(q1.x, q1.y, q2.x, q2.y); c.stroke();
-        }
       }
     }
-    drawWingVector(farSide, wptsFar);
-    // legs colored
-    legsPath(c, false); c.strokeStyle = '#EF9C3C'; c.lineWidth = 1.8 * K; c.stroke();
-    legsPath(c, true); c.strokeStyle = '#F2A445'; c.lineWidth = 1.25 * K; c.stroke();
-    // body
-    ellPath(c, bodyE); c.fillStyle = '#4C90D8'; c.fill();
-    c.save(); ellPath(c, bodyE); c.clip();
-    ellPath(c, backE); c.fillStyle = '#3974BD'; c.fill();
-    ellPath(c, bellyE); c.fillStyle = '#E9F2FF'; c.fill();
-    ellPath(c, belly2E); c.fillStyle = '#FAFCFF'; c.fill();
-    ellPath(c, bhiE); c.fillStyle = 'rgba(255,255,255,.22)'; c.fill();
     c.restore();
-    drawWingVector(nearSide, wptsNear);
-    // crest
-    for (var cl2 = 0; cl2 < crestList.length; cl2++) {
-      var cf = crestList[cl2]; pBlade(c, cf.r, cf.t, cf.w); c.fillStyle = cf.col; c.fill();
-    }
-    // head
-    ellPath(c, headE); c.fillStyle = '#58A0E8'; c.fill();
-    c.save(); ellPath(c, headE); c.clip();
-    ellPath(c, capE); c.fillStyle = '#4486D2'; c.fill();
-    ellPath(c, bibE); c.fillStyle = '#F3F9FF'; c.fill();
-    ellPath(c, hhiE); c.fillStyle = 'rgba(255,255,255,.28)'; c.fill();
-    c.restore();
-    // beak
-    beakLower(); c.fillStyle = '#DD8B32'; c.fill();
-    beakUpper(); c.fillStyle = '#F6A83E'; c.fill();
-    c.beginPath(); c.moveTo(bT.x, bT.y); c.quadraticCurveTo(bMT.x, bMT.y, bTip.x, bTip.y); c.quadraticCurveTo(bMT.x, (bMT.y + bTip.y) * 0.5, bT.x, bT.y); c.closePath();
-    c.fillStyle = 'rgba(255,236,178,.62)'; c.fill();
-    // eyes
-    for (var s2 = -1; s2 <= 1; s2 += 2) {
-      var en0 = [6.0, 1.0, s2 * 4.2];
-      var rn = v3rot(en0[0], en0[1], en0[2], yaw, pitch, roll);
-      if (rn[2] > -0.12) {
-        var ep = Hp(9.8 + en0[0], 9.8 + en0[1], s2 * 4.2);
-        var er = 2.75 * K * ep.f * (0.60 + 0.40 * Math.max(0, Math.min(1, rn[2] + 0.12)));
-        c.beginPath(); c.arc(ep.x, ep.y, er + 0.95 * K, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
-        c.beginPath(); c.arc(ep.x, ep.y, er, 0, TAU); c.fillStyle = '#12203A'; c.fill();
-        c.beginPath(); c.arc(ep.x, ep.y, er * 0.72, 0, TAU); c.fillStyle = '#4E3B2A'; c.fill();
-        c.beginPath(); c.arc(ep.x + er * 0.06, ep.y, er * 0.54, 0, TAU); c.fillStyle = '#0E182E'; c.fill();
-        c.beginPath(); c.arc(ep.x + er * 0.28, ep.y - er * 0.28, er * 0.32, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
-        if ((bird.blink || 0) > 0.12) {
-          c.save(); c.beginPath(); c.arc(ep.x, ep.y, er + 0.3 * K, 0, TAU); c.clip();
-          c.beginPath(); c.moveTo(ep.x - er * 1.4, ep.y - er * 1.4); c.lineTo(ep.x + er * 1.4, ep.y - er * 1.4); c.lineTo(ep.x + er * 1.4, ep.y - er + Math.min(1, bird.blink * 1.4) * 2.9 * K); c.lineTo(ep.x - er * 1.4, ep.y - er + Math.min(1, bird.blink * 1.4) * 2.9 * K); c.closePath(); c.fillStyle = '#4E93DA'; c.fill(); c.restore();
-        }
-      }
+    // beak (drawn over face, base curve blends into head)
+    lowerBeakPath(c); c.fillStyle = '#D77E28'; c.fill();
+    upperBeakPath(c); c.fillStyle = '#F5A63B'; c.fill();
+    var bu0 = hx(23.6, -14.4), bu1 = hx(27.8, -14.0), bu2 = hx(31.8, -11.8);
+    c.beginPath(); c.moveTo(bu0.x, bu0.y); c.quadraticCurveTo(bu1.x, bu1.y, bu2.x, bu2.y); c.quadraticCurveTo(bu1.x, bu1.y + 1.2, bu0.x, bu0.y + 1.5); c.closePath();
+    c.fillStyle = 'rgba(255,235,178,.62)'; c.fill();
+    // eye (glossy; no pasted white sticker ring)
+    var ep = hx(15.3, -16.3);
+    var er = 4.0;
+    c.beginPath(); c.arc(ep.x, ep.y, er, 0, TAU); c.fillStyle = '#0E1A30'; c.fill();
+    c.beginPath(); c.arc(ep.x, ep.y + 0.25, er * 0.82, 0, TAU); c.fillStyle = '#5E4029'; c.fill();
+    c.beginPath(); c.arc(ep.x + 0.1, ep.y + 0.35, er * 0.62, 0, TAU); c.fillStyle = '#10192C'; c.fill();
+    c.beginPath(); c.arc(ep.x + er * 0.30, ep.y - er * 0.34, er * 0.34, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
+    c.beginPath(); c.arc(ep.x - er * 0.30, ep.y + er * 0.28, er * 0.16, 0, TAU); c.fillStyle = 'rgba(255,255,255,.75)'; c.fill();
+    if ((bird.blink || 0) > 0.12) {
+      c.save(); c.beginPath(); c.arc(ep.x, ep.y, er + 0.5, 0, TAU); c.clip();
+      var lid = Math.min(1, bird.blink * 1.4) * (er * 2.2);
+      c.beginPath(); c.rect(ep.x - er * 2, ep.y - er * 2, er * 4, lid + 0.6); c.fillStyle = '#4E93DB'; c.fill();
+      c.strokeStyle = '#2D64A8'; c.lineWidth = 0.9;
+      c.beginPath(); c.moveTo(ep.x - er, ep.y - er + lid); c.lineTo(ep.x + er, ep.y - er + lid); c.stroke();
+      c.restore();
     }
     c.restore();
   }
@@ -2386,177 +2395,162 @@
     for (var di = 0; di < flit.dust.length; di++) { var d = flit.dust[di], al = Math.max(0, 1 - d.life / d.max); c.fillStyle = 'rgba(255,246,214,' + (0.75 * al).toFixed(3) + ')'; c.beginPath(); c.arc(d.x, d.y, d.r * K * (0.6 + 0.4 * al), 0, TAU); c.fill(); }
     c.save(); c.translate(U.x, U.y);
     c.lineCap = c.lineJoin = 'round';
-    var yaw = flit.yaw || 0, pitch = flit.pitchF || 0, roll = flit.rollB || 0;
-    var P = makeProj(0, 0, Kf, yaw, pitch, roll, 130);
-    var OW = 1.35 * Kf;
-    var A = flit.state === 'bask' ? 1.02 + 0.22 * Math.sin(flit.flapPhase * 0.9)
-      : flit.state === 'caught' ? 0.25 + (0.5 + 0.5 * Math.sin(flit.flapPhase)) * 1.0
-      : 0.12 + (0.5 + 0.5 * Math.sin(flit.flapPhase)) * 1.05 * (0.5 + 0.5 * flit.flapAmp);
-    A += (flit.wingSway || 0);
-    var landSq = flit.landSquash || 0;
-    var bob = (flit.bodyBob || 0) * Kf + landSq * 1.6 * Kf;
-    var antLag = flit.antLag || 0, abdLag = flit.abdLag || 0;
-    function PA(x, y, z){ return P(x, y + bob, z); }
-    var phase = flit.flapPhase || 0, amp = flit.flapAmp == null ? 1 : flit.flapAmp;
-    function wp(s, u, v){
-      var t = clampv(u / 27, 0, 1.4);
-      var lag = Math.sin(phase - t * 1.05) * 0.10 * (0.35 + 0.65 * amp) * t;
-      var As = A + lag + s * roll * 0.16;
-      return P(v, 1.2 + bob + u * Math.sin(As), s * u * Math.cos(As));
+    c.scale(Kf, Kf);
+    var sq = flit.landSquash || 0;
+    var bob = (flit.bodyBob || 0) + sq * 1.5;
+    c.translate(0, bob);
+    var bank = clampv((flit.rollB || 0) * 0.55 + (flit.tilt || 0) * 0.28, -0.62, 0.62);
+    c.rotate(bank);
+    c.translate(0, 12);
+    c.scale(1 + sq * 0.10, 1 - sq * 0.16);
+    c.translate(0, -12);
+    var OW = 1.15;
+    var ph = flit.flapPhase || 0, amp = flit.flapAmp == null ? 1 : flit.flapAmp;
+    var flapOsc = Math.sin(ph);
+    var basking = flit.state === 'bask';
+    var wingTilt, span;
+    if (basking) {
+      wingTilt = -0.18 + 0.07 * Math.sin(ph * 0.9) + (flit.wingSway || 0) * 0.45;
+      span = 0.74 + 0.04 * Math.sin(ph * 0.9);
+    } else if (flit.state === 'caught') {
+      wingTilt = -0.06 + flapOsc * 0.34 * (0.5 + 0.5 * amp);
+      span = 0.76 + 0.20 * (0.5 + 0.5 * Math.cos(ph - 0.45));
+    } else {
+      wingTilt = -0.10 + flapOsc * 0.36 * (0.38 + 0.62 * amp);
+      span = 0.76 + 0.22 * (0.5 + 0.5 * Math.cos(ph - 0.45));
     }
-    var foreUV = [[1.4, 2.0], [5.0, 4.8], [10.5, 6.4], [16.5, 7.0], [22.0, 6.2], [25.8, 4.4], [27.0, 1.8], [24.8, -0.4], [20.0, -1.2], [14.0, -1.8], [8.0, -1.8], [3.6, -1.1]];
-    var hindUV = [[1.4, -0.6], [6.0, -1.2], [11.0, -1.9], [16.0, -2.7], [19.6, -4.6], [20.4, -7.8], [18.4, -10.5], [14.4, -11.8], [9.6, -11.2], [5.8, -9.4], [3.2, -6.6], [1.8, -3.4]];
-    var spotsFore = [[16.5, 3.2, 2.9, 1], [10.0, 4.4, 2.2, 1], [21.5, 2.4, 1.5, 0], [6.2, -0.2, 1.4, 0]];
-    var spotsHind = [[10.0, -5.2, 2.5, 1], [15.2, -7.4, 1.7, 1], [6.8, -8.4, 1.2, 0]];
-    var veinsFore = [[[4.0, 2.0], [12.0, 5.4], [21.0, 4.8], [25.2, 1.8]], [[5.0, 0.8], [15.5, 2.6], [22.0, 1.6]], [[5.0, 3.2], [11.0, 5.8], [16.5, 6.3]]];
-    var veinsHind = [[[4.0, -1.2], [10.0, -4.2], [16.8, -5.2]], [[7.0, -2.4], [13.0, -7.0], [17.8, -8.8]]];
-    function centroid(uv){ var sx = 0, sy = 0; for (var i = 0; i < uv.length; i++) { sx += uv[i][0]; sy += uv[i][1]; } return [sx / uv.length, sy / uv.length]; }
-    var cF = centroid(foreUV), cH = centroid(hindUV);
-    function mapWing(uv, s, fr, cen){
-      var r = [], cx = cen ? cen[0] : 0, cy = cen ? cen[1] : 0;
-      for (var i = 0; i < uv.length; i++) {
-        var u = cen ? cx + (uv[i][0] - cx) * fr : uv[i][0], v = cen ? cy + (uv[i][1] - cy) * fr : uv[i][1];
-        r.push(wp(s, u, v));
-      }
-      return r;
-    }
-    var wd = {};
-    var sides = [-1, 1];
-    for (var sk = 0; sk < 2; sk++) {
-      var s = sides[sk];
-      wd[s] = {
-        fore: { outer: mapWing(foreUV, s, 1, null), inner: mapWing(foreUV, s, 0.72, cF), glow: mapWing(foreUV, s, 0.42, cF), fore: true },
-        hind: { outer: mapWing(hindUV, s, 1, null), inner: mapWing(hindUV, s, 0.72, cH), glow: mapWing(hindUV, s, 0.42, cH), fore: false }
-      };
-    }
-    function sideZ(s){ return wp(s, 12, 2).z; }
-    sides.sort(function(a, b){ return sideZ(a) - sideZ(b); });
-    var bz = P(0, 1.2 + bob, 0).z;
-    // body outline
-    var bodyPts = (function(){
-      var ys = [10.6, 9.5, 8.0, 5.8, 3.0, 0.0, -3.2, -6.4, -9.4, -11.6, -12.5];
-      var rs = [0.8, 2.7, 3.7, 4.4, 4.6, 4.0, 3.5, 2.9, 2.3, 1.4, 0.4];
-      var a0 = PA(0, -12.5, 0), a1 = PA(0, 10.6, 0);
-      var ax = a1.x - a0.x, ay = a1.y - a0.y, al = Math.sqrt(ax * ax + ay * ay) || 1;
-      var px = -ay / al, py = ax / al;
-      var left = [], right = [];
-      for (var i = 0; i < ys.length; i++) {
-        var cp = PA(0, ys[i], 0);
-        var w = rs[i] * Kf * 0.92 * (cp.f || 1) * (1 + landSq * 0.16);
-        var bend = ys[i] < 0 ? abdLag * Math.min(1, -ys[i] / 12) * 2.6 * Kf : 0;
-        left.push({ x: cp.x + px * (w + bend), y: cp.y + py * (w + bend) });
-        right.push({ x: cp.x + px * (-w + bend), y: cp.y + py * (-w + bend) });
-      }
-      return left.concat(right.reverse());
-    })();
-    var antPts = [];
-    for (var aside = -1; aside <= 1; aside += 2) {
-      var sway = Math.sin((flit.t || 0) * 2.3) * 0.6 + antLag * 1.5;
-      var ap = [[0.2, 10.2, aside * 1.2], [0.9, 13.8, aside * 3.4 + sway * 0.3], [1.8, 17.0, aside * 6.0 + sway * 0.6], [2.6, 19.2, aside * 8.4 + sway]];
-      var arr = [];
-      for (var ai = 0; ai < 4; ai++) arr.push(PA(ap[ai][0], ap[ai][1], ap[ai][2]));
-      antPts.push(arr);
-    }
-    function antPath(c){
-      c.beginPath();
-      for (var k = 0; k < 2; k++) {
-        var arr = antPts[k];
-        c.moveTo(arr[0].x, arr[0].y);
-        for (var j = 1; j < arr.length; j++) c.lineTo(arr[j].x, arr[j].y);
-      }
-    }
-    var showLegs = flit.state === 'bask' || flit.state === 'caught';
-    var legPts = [];
-    if (showLegs) {
-      for (var lside = -1; lside <= 1; lside += 2) for (var li = 0; li < 3; li++) {
-        var ry2 = -0.2 - li * 1.7;
-        legPts.push([PA(0.2, ry2, lside * 2.5), PA(1.4, ry2 - 1.4, lside * 4.8), PA(2.4, ry2 - 3.4, lside * 5.8)]);
-      }
-    }
-    function legsPath(c){
-      c.beginPath();
-      for (var i = 0; i < legPts.length; i++) { var a = legPts[i][0], b = legPts[i][1], d3 = legPts[i][2]; c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.lineTo(d3.x, d3.y); }
-    }
-    // ===== white sticker underlay =====
-    for (var sk2 = 0; sk2 < 2; sk2++) {
-      var sd = sides[sk2], wgd = wd[sd];
-      for (var kk = 0; kk < 2; kk++) {
-        smoothClosedPts(c, kk ? wgd.fore.outer : wgd.hind.outer);
-        c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = OW * 2.5; c.fill(); c.stroke();
-      }
-    }
-    smoothClosedPts(c, bodyPts); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = OW * 1.9; c.fill(); c.stroke();
-    antPath(c); c.strokeStyle = '#FFFFFF'; c.lineWidth = 2.4 * Kf + OW * 1.8; c.stroke();
-    if (showLegs) { legsPath(c); c.strokeStyle = '#FFFFFF'; c.lineWidth = 2.4 * Kf + OW * 1.8; c.stroke(); }
-    // ===== colored wings =====
-    function drawWingCol(w, s, fore){
-      smoothClosedPts(c, w.outer);
-      c.strokeStyle = pal.edge; c.lineWidth = 1.9 * Kf; c.stroke();
-      c.fillStyle = fore ? pal.top : pal.topD; c.fill();
-      smoothClosedPts(c, w.inner); c.globalAlpha = fore ? 0.90 : 0.72; c.fillStyle = pal.mid; c.fill(); c.globalAlpha = 1;
-      smoothClosedPts(c, w.glow); c.fillStyle = 'rgba(255,255,255,.18)'; c.fill();
-      var sps = fore ? spotsFore : spotsHind;
-      for (var i = 0; i < sps.length; i++) {
-        var pp = wp(s, sps[i][0], sps[i][1]), rr = sps[i][2] * Kf * pp.f;
-        c.beginPath(); c.arc(pp.x, pp.y, rr, 0, TAU); c.fillStyle = pal.spot; c.fill();
-        if (sps[i][3]) { c.beginPath(); c.arc(pp.x, pp.y, rr * 0.45, 0, TAU); c.fillStyle = pal.acc; c.fill(); }
-      }
-      var vns = fore ? veinsFore : veinsHind;
-      c.strokeStyle = 'rgba(34,44,88,.30)'; c.lineWidth = Math.max(0.5, 0.48 * Kf);
-      c.beginPath();
-      for (var vi = 0; vi < vns.length; vi++) {
-        for (var pi = 0; pi < vns[vi].length; pi++) {
-          var vp = wp(s, vns[vi][pi][0], vns[vi][pi][1]);
-          if (pi === 0) c.moveTo(vp.x, vp.y); else c.lineTo(vp.x, vp.y);
-        }
-      }
-      c.stroke();
-    }
-    var bodyDrawn = false;
-    function drawBodyGroup(){
-      if (bodyDrawn) return;
-      bodyDrawn = true;
-      if (showLegs) { legsPath(c); c.strokeStyle = pal.bodyD; c.lineWidth = 1.3 * Kf; c.stroke(); }
-      smoothClosedPts(c, bodyPts); c.fillStyle = pal.body; c.fill();
-      c.save(); smoothClosedPts(c, bodyPts); c.clip();
-      var th = PA(0, 2.2, 0);
-      c.beginPath(); c.ellipse(th.x - 1.1 * Kf, th.y - 0.6 * Kf, 1.8 * Kf, 3.8 * Kf, 0, 0, TAU); c.fillStyle = 'rgba(255,255,255,.12)'; c.fill();
-      var a0 = PA(0, -12.5, 0), a1 = PA(0, 10.6, 0);
-      var ax = a1.x - a0.x, ay = a1.y - a0.y, al = Math.sqrt(ax * ax + ay * ay) || 1, px = -ay / al, py = ax / al;
-      c.strokeStyle = 'rgba(8,12,24,.24)'; c.lineWidth = 1.1 * Kf; c.beginPath();
-      var segs = [-2.6, -5.2, -7.8];
-      for (var i = 0; i < segs.length; i++) {
-        var cp = PA(0, segs[i], 0), ww = (3.1 - i * 0.4) * Kf * (cp.f || 1);
-        c.moveTo(cp.x - px * ww, cp.y - py * ww); c.lineTo(cp.x + px * ww, cp.y + py * ww);
-      }
-      c.stroke();
+    var HX = 1.5, HY = -2.0;
+    var WING = [
+      [2, -4], [5, -11], [10, -17], [16, -21], [22, -21.5], [25.5, -18], [26, -13], [23.5, -9], [20, -7.6],
+      [22.5, -3], [22.5, 2], [19.5, 7], [14.5, 10], [9.2, 10.6], [5, 8.2], [2, 4]
+    ];
+    var WINNER = WING.map(function(p){ return { x: 8 + (p[0] - 8) * 0.64, y: -5 + (p[1] + 5) * 0.62 }; });
+    var WHIND = [[2, 1], [6, -0.5], [20, -4.5], [22.5, -2.5], [22.5, 2], [19.5, 7], [14.5, 10], [9.2, 10.6], [5, 8.2], [2, 4]].map(function(p){ return { x: p[0], y: p[1] }; });
+    var spotsFore = [[18.2, -15.2, 2.05, 1], [14.0, -12.6, 1.35, 0], [21.0, -10.2, 1.45, 1]];
+    var spotsHind = [[16.0, 1.2, 1.55, 1], [10.8, 4.2, 1.15, 0], [18.0, 5.4, 1.0, 0]];
+    var veins = [[[3, -2.5], [12, -9.5], [22, -15]], [[3, -1], [13, -4], [23, -7.5]], [[3, 1], [11, 4], [18, 8]]];
+    function smoothLoopPath(c, pts){ smoothClosedPts(c, pts); }
+    function withWing(side, fn) {
+      c.save();
+      c.translate(side * HX, HY);
+      c.rotate(side * wingTilt);
+      c.scale(side * span, 1);
+      c.translate(-HX, -HY);
+      fn();
       c.restore();
     }
-    for (var sk3 = 0; sk3 < 2; sk3++) {
-      var sd2 = sides[sk3];
-      if (!bodyDrawn && sideZ(sd2) > bz + 0.2) drawBodyGroup();
-      drawWingCol(wd[sd2].hind, sd2, false);
-      drawWingCol(wd[sd2].fore, sd2, true);
-    }
-    if (!bodyDrawn) drawBodyGroup();
-    // antennae colored + tips
-    antPath(c); c.strokeStyle = pal.bodyD; c.lineWidth = 1.35 * Kf; c.stroke();
-    for (var tk = 0; tk < 2; tk++) {
-      var tip = antPts[tk][3];
-      c.beginPath(); c.arc(tip.x, tip.y, 1.05 * Kf * tip.f + 0.55 * Kf, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
-      c.beginPath(); c.arc(tip.x, tip.y, 1.05 * Kf * tip.f, 0, TAU); c.fillStyle = pal.bodyD; c.fill();
-    }
-    // eyes
-    for (var side2 = -1; side2 <= 1; side2 += 2) {
-      var en = v3rot(2.4, 0.3, side2 * 2.3, yaw, pitch, roll);
-      if (en[2] > -0.15) {
-        var ep = PA(2.5, 8.4, side2 * 2.25);
-        var er = 2.15 * Kf * ep.f * (0.6 + 0.4 * Math.max(0, Math.min(1, en[2] + 0.15)));
-        c.beginPath(); c.arc(ep.x, ep.y, er + 0.9 * Kf, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
-        c.beginPath(); c.arc(ep.x, ep.y, er, 0, TAU); c.fillStyle = '#101728'; c.fill();
-        c.beginPath(); c.arc(ep.x + er * 0.28, ep.y - er * 0.3, er * 0.32, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
+    // body contour
+    var BODYP = [
+      [0, -10.6], [2.2, -9.5], [2.9, -6.6], [3.3, -2.2], [2.9, 2.4], [2.1, 7.0], [1.25, 11.2], [0, 13.0],
+      [-1.25, 11.2], [-2.1, 7.0], [-2.9, 2.4], [-3.3, -2.2], [-2.9, -6.6], [-2.2, -9.5]
+    ];
+    var showLegs = flit.state === 'bask' || flit.state === 'caught';
+    var legPaths = [];
+    if (showLegs) {
+      for (var lsd = -1; lsd <= 1; lsd += 2) for (var li = 0; li < 3; li++) {
+        var ry = 0.2 + li * 1.7;
+        legPaths.push([{ x: lsd * 1.7, y: ry }, { x: lsd * 4.0, y: ry + 2.3 }, { x: lsd * 5.4, y: ry + 4.9 }]);
       }
     }
+    function legsStroke(c) {
+      c.beginPath();
+      for (var i = 0; i < legPaths.length; i++) {
+        var a = legPaths[i][0], b = legPaths[i][1], d3 = legPaths[i][2];
+        c.moveTo(a.x, a.y); c.quadraticCurveTo(b.x, b.y, d3.x, d3.y);
+      }
+    }
+    // antennae
+    var sway = Math.sin((flit.t || 0) * 2.3) * 0.55 + (flit.antLag || 0) * 1.35;
+    var antPts = [];
+    for (var as = -1; as <= 1; as += 2) {
+      antPts.push([
+        { x: as * 1.0, y: -9.2 },
+        { x: as * (2.9 + sway * 0.25), y: -14.4 },
+        { x: as * (5.8 + sway * 1.25), y: -18.8 }
+      ]);
+    }
+    function antStroke(c) {
+      c.beginPath();
+      for (var k = 0; k < 2; k++) {
+        var a = antPts[k][0], b = antPts[k][1], d3 = antPts[k][2];
+        c.moveTo(a.x, a.y); c.quadraticCurveTo(b.x, b.y, d3.x, d3.y);
+      }
+    }
+    // ===== white sticker underlay =====
+    for (var s1 = -1; s1 <= 1; s1 += 2) {
+      withWing(s1, function() {
+        smoothLoopPath(c, WING); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = OW * 2.4; c.fill(); c.stroke();
+      });
+    }
+    smoothClosedPts(c, BODYP); c.fillStyle = '#FFFFFF'; c.strokeStyle = '#FFFFFF'; c.lineWidth = OW * 2.2; c.fill(); c.stroke();
+    antStroke(c); c.strokeStyle = '#FFFFFF'; c.lineWidth = 0.85 + OW * 2; c.stroke();
+    for (var k2 = 0; k2 < 2; k2++) {
+      var tp2 = antPts[k2][2];
+      c.beginPath(); c.arc(tp2.x, tp2.y, 0.95 + OW, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
+    }
+    if (showLegs) { legsStroke(c); c.strokeStyle = '#FFFFFF'; c.lineWidth = 0.8 + OW * 2; c.stroke(); }
+    // ===== colored pass =====
+    if (showLegs) { legsStroke(c); c.strokeStyle = pal.bodyD; c.lineWidth = 0.78; c.stroke(); }
+    // wings
+    for (var s2 = -1; s2 <= 1; s2 += 2) {
+      withWing(s2, function() {
+        smoothClosedPts(c, WING); c.fillStyle = pal.top; c.fill();
+        c.save(); smoothClosedPts(c, WING); c.clip();
+        smoothClosedPts(c, WINNER); c.globalAlpha = 0.88; c.fillStyle = pal.mid; c.fill(); c.globalAlpha = 1;
+        smoothClosedPts(c, WHIND); c.globalAlpha = 0.55; c.fillStyle = pal.topD; c.fill(); c.globalAlpha = 1;
+        smoothClosedPts(c, WING); c.strokeStyle = pal.edge; c.globalAlpha = 0.42; c.lineWidth = 3.0; c.stroke(); c.globalAlpha = 1;
+        for (var vi = 0; vi < veins.length; vi++) {
+          var v0 = veins[vi][0], v1 = veins[vi][1], v2 = veins[vi][2];
+          c.strokeStyle = pal.edge; c.globalAlpha = 0.34; c.lineWidth = 0.48;
+          c.beginPath(); c.moveTo(v0.x, v0.y); c.quadraticCurveTo(v1.x, v1.y, v2.x, v2.y); c.stroke();
+        }
+        c.globalAlpha = 1;
+        for (var si2 = 0; si2 < spotsFore.length; si2++) {
+          var sp = spotsFore[si2];
+          c.beginPath(); c.arc(sp[0], sp[1], sp[2], 0, TAU); c.globalAlpha = 0.78; c.fillStyle = pal.spot; c.fill();
+          if (sp[3]) { c.beginPath(); c.arc(sp[0], sp[1], sp[2] * 0.40, 0, TAU); c.globalAlpha = 0.50; c.fillStyle = pal.acc; c.fill(); }
+        }
+        for (var si3 = 0; si3 < spotsHind.length; si3++) {
+          var sh2 = spotsHind[si3];
+          c.beginPath(); c.arc(sh2[0], sh2[1], sh2[2], 0, TAU); c.globalAlpha = 0.68; c.fillStyle = pal.spot; c.fill();
+          if (sh2[3]) { c.beginPath(); c.arc(sh2[0], sh2[1], sh2[2] * 0.40, 0, TAU); c.globalAlpha = 0.42; c.fillStyle = pal.acc; c.fill(); }
+        }
+        c.globalAlpha = 1;
+        var hl0 = { x: 5, y: -11 }, hl1 = { x: 13, y: -18 }, hl2 = { x: 22, y: -20 };
+        c.strokeStyle = 'rgba(255,255,255,.30)'; c.lineWidth = 1.1;
+        c.beginPath(); c.moveTo(hl0.x, hl0.y); c.quadraticCurveTo(hl1.x, hl1.y, hl2.x, hl2.y); c.stroke();
+        c.restore();
+      });
+    }
+    // body
+    smoothClosedPts(c, BODYP); c.fillStyle = pal.body; c.fill();
+    c.save(); smoothClosedPts(c, BODYP); c.clip();
+    c.beginPath(); c.ellipse(-0.9, -2.6, 1.7, 3.6, -0.15, 0, TAU); c.fillStyle = 'rgba(255,255,255,.14)'; c.fill();
+    c.strokeStyle = 'rgba(8,12,24,.26)'; c.lineWidth = 0.8; c.beginPath();
+    var segs = [2.6, 5.4, 8.0];
+    for (var sgi = 0; sgi < segs.length; sgi++) { var ww = 3.0 - sgi * 0.45; c.moveTo(-ww, segs[sgi]); c.quadraticCurveTo(0, segs[sgi] + 0.8, ww, segs[sgi]); }
+    c.stroke();
+    c.restore();
+    // antennae colored + tips
+    antStroke(c); c.strokeStyle = pal.bodyD; c.lineWidth = 0.85; c.stroke();
+    for (var k3 = 0; k3 < 2; k3++) {
+      var tp3 = antPts[k3][2];
+      c.beginPath(); c.arc(tp3.x, tp3.y, 0.95, 0, TAU); c.fillStyle = pal.bodyD; c.fill();
+    }
+    // eyes: glossy with warm iris & clean catchlights
+    for (var es = -1; es <= 1; es += 2) {
+      var ep = { x: es * 2.05, y: -7.0 };
+      var er = 2.05;
+      c.beginPath(); c.arc(ep.x, ep.y, er + 0.48, 0, TAU); c.fillStyle = pal.spot; c.fill();
+      c.beginPath(); c.arc(ep.x, ep.y, er, 0, TAU); c.fillStyle = '#101728'; c.fill();
+      c.beginPath(); c.arc(ep.x, ep.y + 0.15, er * 0.74, 0, TAU); c.fillStyle = '#6B4A2E'; c.fill();
+      c.beginPath(); c.arc(ep.x, ep.y + 0.18, er * 0.55, 0, TAU); c.fillStyle = '#0E1628'; c.fill();
+      c.beginPath(); c.arc(ep.x + er * 0.30, ep.y - er * 0.34, er * 0.34, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
+      c.beginPath(); c.arc(ep.x - er * 0.26, ep.y + er * 0.28, er * 0.14, 0, TAU); c.fillStyle = 'rgba(255,255,255,.72)'; c.fill();
+    }
+    // tiny head fluff highlight
+    c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 0.7;
+    c.beginPath(); c.moveTo(-1.5, -9.1); c.quadraticCurveTo(0, -10.4, 1.5, -9.1); c.stroke();
     c.restore();
   }
 
@@ -2564,18 +2558,11 @@
   var PAPER = null;
   function smooth01(x){ x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
   function paperShape(ang){
+    // Keep the outer silhouette rotationally near-symmetric: the crumple texture (facets/creases/fibres) is rolled by
+    // the real 3D ball matrix A.m exactly like the yarn strands, so a rotating notched outline would visibly drift
+    // against the texture. A round sticker rim plus A.m-rolled creases reads as one rigid crumpled ball.
     var a = ((ang % TAU) + TAU) % TAU;
-    var flat = 1.0 + 0.018 * Math.sin(a * 3.0 + 0.4) + 0.009 * Math.sin(a * 5.0 + 2.1) + 0.005 * Math.sin(a * 7.0 + 0.8);
-    if (a > 4.15 && a < 6.283) {
-      var w = smooth01((a - 4.15) / 0.42) * smooth01((6.283 - a) / 0.36);
-      if (w > 0.001) {
-        var u = (a - 4.15) / 2.133;
-        // compressed fold side: still visibly uneven rolling (about 15% smaller radius), but reads as a flattened crumple rather than a bite
-        var steep = 1.0 - 0.13 * Math.sin(u * Math.PI) + 0.040 * Math.sin(u * Math.PI * 5.0 + 0.4) + 0.018 * Math.sin(u * Math.PI * 11.0);
-        return flat * (1 - w) + steep * w;
-      }
-    }
-    return flat;
+    return 1.0 + 0.010 * Math.sin(a * 3.0 + 0.4) + 0.005 * Math.sin(a * 5.0 + 2.1) + 0.003 * Math.sin(a * 7.0 + 0.8);
   }
   function paperUpdate(dt, ball){
     var A = ball.b;
@@ -2597,8 +2584,7 @@
     }
     paperSim.roll += paperSim.rollV * dt;
     var rNow = paperShape(paperSim.roll);
-    var targetBob = (rNow - 0.93) * A.r * 0.95;
-    paperSim.bob += (targetBob - paperSim.bob) * Math.min(1, dt * 15);
+    paperSim.bob += (0 - paperSim.bob) * Math.min(1, dt * 15);
     var targetSq = rolling ? Math.min(0.09, spd / 2400) + Math.min(0.10, Math.abs(paperSim.rollV) / 26) : 0;
     paperSim.sq += (targetSq - paperSim.sq) * Math.min(1, dt * 11);
     var vy = A.vy || 0;
@@ -2677,7 +2663,7 @@
       c.beginPath();
       for (var i = 0; i <= N; i++) {
         var a = i / N * TAU;
-        var rr = r * paperShape(a - roll) * scale;
+        var rr = r * paperShape(a) * scale;
         var px = Math.cos(a) * rr * sxS, py = Math.sin(a) * rr * syS;
         if (i === 0) c.moveTo(cx + px, cy + py); else c.lineTo(cx + px, cy + py);
       }
