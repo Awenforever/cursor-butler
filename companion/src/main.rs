@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
 // ================= Win32 FFI =================
@@ -108,6 +108,8 @@ extern "system" {
     fn IsWindowVisible(hWnd: HWND) -> BOOL;
     fn IsWindow(hWnd: HWND) -> BOOL;
     fn SetWindowPos(hWnd: HWND, hWndInsertAfter: isize, X: i32, Y: i32, cx: i32, cy: i32, uFlags: u32) -> BOOL;
+    fn EnumWindows(lpEnumFunc: Option<unsafe extern "system" fn(HWND, LPARAM) -> BOOL>, lParam: LPARAM) -> BOOL;
+    fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut u32) -> u32;
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -123,6 +125,7 @@ extern "system" {
     fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> HANDLE;
     fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: u32) -> u32;
     fn CloseHandle(hObject: HANDLE) -> BOOL;
+    fn QueryFullProcessImageNameW(hProcess: HANDLE, dwFlags: u32, lpExeName: *mut u16, lpdwSize: *mut u32) -> BOOL;
     fn GetCurrentThreadId() -> u32;
     fn GetCurrentProcessId() -> u32;
     fn GetTickCount64() -> u64;
@@ -346,6 +349,46 @@ fn is_fullscreen_foreground() -> bool {
         if GetMonitorInfoW(mon, &mut mi) == 0 { return false; }
         let m = mi.rcMonitor;
         (wr.l <= m.l + 2) && (wr.t <= m.t + 2) && (wr.r >= m.r - 2) && (wr.b >= m.b - 2)
+    }
+}
+
+// ================= Menu / shell overlay detection =================
+static MENU_POPUP_HWND: AtomicIsize = AtomicIsize::new(0);
+unsafe extern "system" fn enum_popup_menu_cb(hwnd: HWND, _lparam: LPARAM) -> BOOL {
+    if IsWindowVisible(hwnd) == 0 { return 1; }
+    let mut cls = [0u16; 64];
+    let n = GetClassNameW(hwnd, cls.as_mut_ptr(), 64);
+    if n == 6 && cls[..6] == [35u16, 51, 50, 55, 54, 56] {
+        MENU_POPUP_HWND.store(hwnd as isize, Ordering::Relaxed);
+        return 0;
+    }
+    1
+}
+fn find_visible_popup_menu() -> Option<HWND> {
+    MENU_POPUP_HWND.store(0, Ordering::Relaxed);
+    unsafe { EnumWindows(Some(enum_popup_menu_cb), 0); }
+    let v = MENU_POPUP_HWND.load(Ordering::Relaxed);
+    if v != 0 { Some(v as HWND) } else { None }
+}
+fn shell_overlay_foreground() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() || IsWindowVisible(fg) == 0 { return false; }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        if pid == 0 { return false; }
+        let h = OpenProcess(0x1000, 0, pid);
+        if h.is_null() { return false; }
+        let mut buf = [0u16; 520];
+        let mut sz = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut sz);
+        CloseHandle(h);
+        if ok == 0 || sz == 0 { return false; }
+        let path = String::from_utf16_lossy(&buf[..sz as usize]);
+        let base = path.rsplit(|c| c == '\\' || c == '/').next().unwrap_or("").to_ascii_lowercase();
+        matches!(base.as_str(),
+            "startmenuexperiencehost.exe" | "shellexperiencehost.exe" | "searchhost.exe" |
+            "shellhost.exe" | "textinputhost.exe" | "lockapp.exe" | "searchapp.exe" | "cortana.exe")
     }
 }
 
@@ -1848,9 +1891,12 @@ fn main() {
     let t_start = Instant::now();
     let mut reg_fail_logged = false;
     let mut sleep_skip = false;
+    let mut toys_busy = false;
     let mut autocast_done = false;
     let mut miss_up_frames: u8 = 0;
     let mut menu_open = false;
+    let mut menu_insert: HWND = ptr::null_mut();
+    let mut toys_hidden_menu = false;
     let mut menu_k: f64 = 1.0;
     let mut disp_scale = cur_scale;
     let mut last_menu_poll = Instant::now() - Duration::from_secs(1);
@@ -2032,10 +2078,16 @@ fn main() {
                 last_menu_poll = Instant::now();
                 let mut gt: GUITHREADINFO = unsafe { std::mem::zeroed() };
                 gt.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-                let mo = unsafe { GetGUIThreadInfo(0, &mut gt) } != 0 && (gt.flags & 0x14) != 0;
+                let flags_mo = unsafe { GetGUIThreadInfo(0, &mut gt) } != 0 && (gt.flags & 0x14) != 0;
+                let popup = find_visible_popup_menu();
+                let shell_mo = if !flags_mo && popup.is_none() { shell_overlay_foreground() } else { false };
+                let mo = flags_mo || popup.is_some() || shell_mo;
+                let new_insert = if let Some(ph) = popup { ph } else if shell_mo { unsafe { GetForegroundWindow() } } else { ptr::null_mut() };
+                menu_insert = if mo { new_insert } else { ptr::null_mut() };
                 if mo != menu_open {
                     menu_open = mo;
                     log.log(if mo { "menu open -> shrink companion (0.62x)" } else { "menu closed -> restore companion size" });
+                    if !mo { last_top_boost = Instant::now() - Duration::from_secs(1); }
                 }
             }
             let target_k = if menu_open { 0.62 } else { 1.0 };
@@ -2052,14 +2104,21 @@ fn main() {
             menu_open = false; menu_k = 1.0;
         }
         // keep the companion, toy and hotspot hint at the very top of the topmost band (above taskbar / tray flyouts / other topmost dialogs)
+        // while a menu/system overlay is open, tuck the companion just below it so menu items stay readable; the pointer hint stays on top.
         if last_top_boost.elapsed() >= Duration::from_millis(180) {
             last_top_boost = Instant::now();
             unsafe {
-                SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
-                for ts in toy_slots.iter() {
-                    if ts.shown && !ts.hwnd.is_null() {
-                        if ts.front { SetWindowPos(ts.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
-                        else { SetWindowPos(ts.hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                if menu_open {
+                    if !menu_insert.is_null() {
+                        SetWindowPos(hwnd, menu_insert as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    }
+                } else {
+                    SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    for ts in toy_slots.iter() {
+                        if ts.shown && !ts.hwnd.is_null() {
+                            if ts.front { SetWindowPos(ts.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                            else { SetWindowPos(ts.hwnd, hwnd as isize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+                        }
                     }
                 }
                 if hint_shown && !hint_hwnd.is_null() && !hint_hidden_js {
@@ -2228,8 +2287,9 @@ fn main() {
             }
         }
 
-        // JS frame (when sleeping, update at 60Hz but only rasterize/present every other frame to cut idle CPU)
-        let draw_now = if state == "sleep" { sleep_skip = !sleep_skip; sleep_skip } else { sleep_skip = false; true };
+        // JS frame (when sleeping and every toy is at rest, update at 60Hz but only rasterize/present every other frame to cut idle CPU;
+        // while any toy is moving/flying/preening keep full 60fps so bird/butterfly motion stays smooth)
+        let draw_now = if state == "sleep" && !toys_busy { sleep_skip = !sleep_skip; sleep_skip } else { sleep_skip = false; true };
         let out_val = call_fn!(scope, fn_next, recv_val, v8::Number::new(scope, dt).into(), v8::Boolean::new(scope, draw_now).into());
         let header = match out_val { Some(v) => v.to_rust_string_lossy(scope), None => String::new() };
         if !header.is_empty() && header != "skip" {
@@ -2242,6 +2302,7 @@ fn main() {
                 let rw: i32 = parts[8].parse().unwrap_or(win_w);
                 let rh: i32 = parts[9].parse().unwrap_or(win_h);
                 n_ops = parts[10].parse().unwrap_or(0);
+                if parts.len() >= 14 { toys_busy = parts[13] == "1"; }
                 let nh = parts.len() >= 13 && parts[12] == "nh";
                 if nh != hint_hidden_js {
                     hint_hidden_js = nh;
@@ -2278,10 +2339,19 @@ fn main() {
                     _ => if eff_shape == "star" { ([205, 228, 255], [255, 255, 255]) } else { ([255, 59, 48], [255, 255, 255]) },
                 };
                 let hs = hint_side;
+                let dpi_h = if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
+                let pad_h = ((if eff_shape == "star" { 18.0 } else { 10.0 }) * dpi_h).ceil() as i32;
+                let hint_vx = ptr_x.clamp(pad_h, (screen_w - pad_h).max(pad_h));
+                let hint_vy = ptr_y.clamp(pad_h, (screen_h - pad_h).max(pad_h));
+                // keep the layered window fully on-screen (negative UpdateLayeredWindow origins drop the overlay at screen corners)
+                // and draw the shape at the shifted local center so it sits pad_h pixels from the edge.
+                let hint_wx = (hint_vx - hs / 2).clamp(0, (screen_w - hs).max(0));
+                let hint_wy = (hint_vy - hs / 2).clamp(0, (screen_h - hs).max(0));
+                let hint_cx = (hint_vx - hint_wx) as f32;
+                let hint_cy = (hint_vy - hint_wy) as f32;
                 if hint_pm.is_none() { hint_pm = Some(tiny_skia::Pixmap::new(hs as u32, hs as u32).unwrap()); }
                 let pm = hint_pm.as_mut().unwrap();
                 pm.fill(tiny_skia::Color::TRANSPARENT);
-                let c = hs as f32 * 0.5;
                 if eff_shape == "star" {
                     let now = Instant::now();
                     let sdt = now.duration_since(star_last).as_secs_f32().clamp(0.0, 0.05);
@@ -2302,10 +2372,10 @@ fn main() {
                         if star_pulse < 1.0 { star_pulse = (star_pulse + sdt / 0.34).min(1.0); }
                     }
                     let dpi_f = if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
-                    draw_hint_star_sk(pm, c, c, h_out, h_fill, star_charge, star_pulse, dpi_f);
+                    draw_hint_star_sk(pm, hint_cx, hint_cy, h_out, h_fill, star_charge, star_pulse, dpi_f);
                 } else {
                     let dpi_f = if dpi_scale < 1.0 { 1.0 } else { dpi_scale as f32 };
-                    draw_hint_ring_sk(pm, c, c, h_out, dpi_f);
+                    draw_hint_ring_sk(pm, hint_cx, hint_cy, h_out, dpi_f);
                 }
                 let data = pm.data();
                 hint_bgra.clear();
@@ -2317,7 +2387,7 @@ fn main() {
                     if !hint_dib.bits.is_null() && hint_bgra.len() == (hs as usize) * (hs as usize) * 4 {
                         ptr::copy_nonoverlapping(hint_bgra.as_ptr(), hint_dib.bits, hint_bgra.len());
                     }
-                    let dst = POINT { x: ptr_x - hs / 2, y: ptr_y - hs / 2 };
+                    let dst = POINT { x: hint_wx, y: hint_wy };
                     let size = SIZE { cx: hs, cy: hs };
                     let srcp = POINT { x: 0, y: 0 };
                     let bf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
@@ -2360,6 +2430,22 @@ fn main() {
 
             // toy overlays (up to 4 layered windows: yarn / paper / bird / butterfly)
             if parts.len() >= 12 {
+                if menu_open {
+                    if !toys_hidden_menu {
+                        toys_hidden_menu = true;
+                        log.log("menu open -> hide toy overlays");
+                    }
+                    for ts in toy_slots.iter_mut() {
+                        if !ts.hwnd.is_null() && ts.shown {
+                            ts.shown = false; ts.front = false;
+                            unsafe { ShowWindow(ts.hwnd, 0); }
+                        }
+                    }
+                } else {
+                if toys_hidden_menu {
+                    toys_hidden_menu = false;
+                    log.log("menu closed -> show toy overlays");
+                }
                 let mut used = [false; 4];
                 let mut gi = 0usize;
                 for grp in parts[11].split(';') {
@@ -2420,6 +2506,7 @@ fn main() {
                         ts.front = false;
                         unsafe { ShowWindow(ts.hwnd, 0); }
                     }
+                }
                 }
             }
         }
