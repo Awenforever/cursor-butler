@@ -16,6 +16,19 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加 18（2026-12-29 · 小鸟/蝴蝶复刻真实习性：梳理/展翼/挠头/抖羽/鸣叫/单脚休息 + 蝴蝶晒翅/吸蜜探须/合翅停歇 + 取消原地平转）
+- **参考依据**：先检索现成行为谱与实拍素材——鸟类（犀鸟行为谱：梳理前胸羽/后背羽/飞羽/尾羽、抖羽、甩头、磨喙；鸣禽从翼后抬爪挠头；玄凤等「一侧展翼+同侧伸腿+尾扇」伸懒腰；花鸟实拍中的单脚休息、展翼梳理）；蝴蝶（《蝴蝶的行为》：体温调节晒翅、访花吸蜜（双翅合拢竖起、触角前探、卷须口器左右刺探）、趋泥、停歇；AMNH/园图实拍：晒翅开合、栖息合翅、缓慢扇翅）。按这些模式在现有 3D 投影骨架上复刻，不新增贴图/网格。
+- **小鸟新增栖息行为系统（runtime.js · birdStep/drawBirdToy）**：新增 `act` 活动状态与平滑姿态目标（`sPreYaw/Pitch/Roll/OX/OY/OZ` 头部后转/俯身/位移、`sWingL/R`+`sWingAL/R` 左右翼独立半张/抬起角、`sScratch/scratchPh` 抬腿挠头、`sRest/restSide` 单脚收腿、`sStretch/sStretchLeg/stretchSide` 伸懒腰、`sPuff/sFluff/sShake` 鼓胸/蓬羽/抖动），每项 0.17s 渐入 / 0.22s 渐出，移动/受惊/起飞时平滑收束；空闲随机权重播放：
+  - `preenFlank` 侧翼梳理（27%）：一侧翅半张抬起、头颈后转 137° 把喙伸到抬起翼的羽面啄理（可见翼羽线）；`preenBreast` 胸前梳理（15%）：低头把喙插进胸羽小幅滑动/啄咬；`preenTail` 尾羽梳理（10%）：尾扇展开翘起、头后弯到 172° 沿尾基啄理；`preenBack` 背羽梳理（8%）：回头过肩啄背羽、背羽微蓬。
+  - `stretch` 伸懒腰（13%）：两种变体——双翼高举+挺胸+哈欠+尾扇轻展；或单侧展翼+同侧腿向后伸展+尾扇（翼腿同伸）。
+  - `scratch` 挠头（8%）：鸣禽式从翼后抬脚——同侧翅微抬、膝/踝弯折、脚抬到眼侧脸颊按 27rad/s 快速抓挠、头向脚侧倾转；抬起的腿按近/远侧深度决定画在身体前或后（不再出现背后一根竖杆）。
+  - `shake` 抖羽（5%）：全身快速微抖+羽毛蓬起+双翼微张；`sing` 鸣叫（6%）：张喙节拍+鼓胸+冠羽+尾颤+抬头；`rest` 单脚休息（8%）：一腿收进腹羽（身体遮挡）、另一脚独立、身体轻倾，持续 4.5–8s。
+  - 嘴部啄理/鸣叫共用 `jaw` 目标（15–16rad/s 细啄），其余 idle 张望/啄地/啾鸣在活动期间自动暂停避免打架。事件：`bird:preenFlank/preenBreast/preenTail/preenBack/stretch/scratch/shake/sing/rest/turn`。
+- **修复原地平转（小鸟）**：删除 `lookT` 里直接改 `yawT` 让身体原地旋转的逻辑（张望改为只转头部，范围放宽到约 ±38°）；身体朝向只在**腾空跳跃**时按 `hopP` 平滑插值（`hopYaw0→hopYaw1`，起跳前蹲/落地停顿脚与朝向均不动），多跳连跳逐跳连续转向；新增 22% 概率的原地小跳转身（腾空旋转 37–143°，位移 0–4px）。VM 240s：非腾空帧朝向变化 **0 次 / maxΔ0.000**，跳跃 156 次；bird_hop_diag hops 29( bouts 18, min dist 0.0 即原地跳转, max 19.6)。
+- **蝴蝶地面习性（runtime.js · flitStep/flitSecondary/drawFlitToy）**：`bask` 状态细分为三种地面活动（进入时及切换时随机、事件 `butterfly:sun/feed/roost`）：
+  - `sun` 晒翅（42%）：双翅展开约 0.46rad 做 0.55× 慢频呼吸开合 + 尾翅微错相；`feed` 吸蜜/趋泥（34%）：双翅上举成 V（0.88rad）缓慢扇动、身体前倾低头、触角前探点地（tap）、**卷须口器**按 0.45–2.85s / 3.4s 周期伸出（白描边+深色曲线，从头部下方垂到地面左右小幅探吸）再收回；`roost` 停歇（24%）：双翅合拢竖立（1.40rad）近乎静止、腿淡出、持续 5–10s；起飞前 0.8s 翅膀高频轻颤（预热）。腿改为 `legVis` 平滑；**删除 bask 状态内的原地 yaw 旋转**（落地保持飞行朝向，重新定向只在飞行/起飞时发生）。VM 200s：地面朝向变化 **0 次**，bask 15 次（sun 8 / feed 5 / roost 5，单次持续 1.65–10.5s），卷须高伸帧 1268。`toyInfo` 增加 `bact/fgact/byaw/fyaw/fprob` 便于自动化验证（向后兼容）。
+- **验证**：VM `comfort_diag` 200s 两种玩具 0 报错；小鸟 28 次梳理类活动（preenBreast6/stretch6/preenTail6/preenFlank5/scratch2/preenBack1/rest1/sing1，单次均长 1.62s）；pose/prey_alert/catch/bird_hop/chase_event/idle/swat_aim + 全玩具绘制 smoke 全部通过（鸟警觉 10 次、拍中 10、抓 1 放 1；蝶警觉 3、拍中 8、抓 1 放 1）。本地真机截图：`out_bird_comfort5/6/7`、`out_bird_force`（强制刷出挠头/单脚休息）、`out_flit_comfort3`（晒翅/吸蜜探须/合翅停歇）。valentines v54 真机：小鸟 60.8–64.0fps、蝴蝶 60.9–63.4、羽毛球 59.4–63.9、四玩具 62.1–63.8（首帧 57.5 启动）；恢复 canonical 63.6fps（Active=cat-cursor / Prop_toy=yarn / HintShape=star / HotspotHint=on，helper+tray 运行）；截图 `out_v54_*`（evidence-local/r10-20261227/comp-test/）。绘制规模：鸟均 4539 ops、蝶 3280、羽毛球 2474、毛线球 1254。
+
 ## v5.2.0 追加 17（2026-12-29 · 鸟/蝶动作细化补间与透视修正 + 纸团替换为带羽毛弹力球）
 - **小鸟动画粒度与补间（runtime.js · drawBirdToy/birdStep）**：
   - 新增平滑骨骼字段 `sPitch/sRoll/sLook/sNeck/sTilt/sPeck/sJaw/sFold/sFlapA/sTailFan/sTail/sTailWag/sCrouch/sCrest/sTuck/sSweep/sWingLag/sBlink/sGlide`（`birdSecondary` 用 8–24/s 一阶平滑）；呼吸起伏；颈中段新增过渡椭球 `neckMid` 使转头/啄地时头-颈轮廓连续；翅膀由 3 段增为 **4 段** 3D 链（肩/腕/中/尖，逐段相位滞后 `A0..A3`）且翼尖副羽椭球改为随 `of` 连续混合（取消 `of>0.25` 硬切）；尾羽每片独立 flutter 微抖；脚趾随展翼比例淡出；喙取消可见性硬切、始终加入深度排序；眼睛改为 3D 切平面圆盘投影（`rigEll`）按朝向产生正确透视压扁、带眼白圈/双眼皮眨眼。
