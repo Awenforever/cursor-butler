@@ -41,8 +41,7 @@
   var catCoat = 'black', calmMode = false;
   // passive environmental awareness, settled front-facing & comfort moments
   var noticeCD = 0, catGlance = null, lifeNotice = null;
-  var idleFaceYaw = 0, idleFaceSet = false, pauseYaw = 0, frontYaw = 0, restYaw = 0;
-  var restT = 0, restSwitch = false, restFx = false;
+  var sitHomeYaw = -0.9, glanceReturn = false, prevFrameState = 'idle';
   var offPurrT = 12, offMeowT = 40, offStretchT = 60;
   var lifePurrCD = 0, lifeMeowCD = 0, lifeStretchCD = 0;
   var pickPrevToy = '', pickStreak = 0;
@@ -76,8 +75,10 @@
   function ev(n){ if (typeof events !== 'undefined' && events) { events.push(n); if (events.length > 80) events.shift(); } }
   function applyTune(){
     if (!TUNE || !TUNE0) return;
-    if (hasToy()) { TUNE.sitAfter = 1.0; TUNE.sleepAfter = 1e9; }
-    else { TUNE.sitAfter = TUNE0.sitAfter; TUNE.sleepAfter = TUNE0.sleepAfter; TUNE.faceAfter = TUNE0.faceAfter; if (TUNE0.back != null) TUNE.back = TUNE0.back; if (TUNE0.lead) TUNE.lead = TUNE0.lead; }
+    // keep the CatController's original tuning untouched (faceAfter / sitAfter / sleepAfter / back / lead)
+    TUNE.sitAfter = TUNE0.sitAfter; TUNE.sleepAfter = TUNE0.sleepAfter; TUNE.faceAfter = TUNE0.faceAfter;
+    if (TUNE0.back != null) TUNE.back = TUNE0.back;
+    if (TUNE0.lead) TUNE.lead = TUNE0.lead;
   }
 
   // ---------------- Canvas2D shim factory (per-sink numeric command stream) ----------------
@@ -541,8 +542,6 @@
       var sp = Math.hypot(a.vx, a.vz);
       var h = sp < 60 ? 0 : Math.min(1, 1100 / sp);
       a.vx *= h; a.vz *= h;
-    } else {
-      ctrl.press('left', x, y, t);
     }
     return 'toy';
   }
@@ -559,7 +558,7 @@
   function resetLife(){
     lifeMode = 'off'; hideHint = false; lifeT = 0; autoSwatAt = -9; vpInit = false;
     observeDur = lrand(LIFE.observeMin, LIFE.observeMax);
-    idleT = 0; idleFaceSet = false; catGlance = null; lifeNotice = null; noticeCD = 0; wakeStretch = 0;
+    idleT = 0; catGlance = null; lifeNotice = null; glanceReturn = false; noticeCD = 0; wakeStretch = 0;
     offPurrT = lrand(10, 18); offMeowT = lrand(30, 55); offStretchT = lrand(45, 80);
     applyTune();
   }
@@ -567,9 +566,10 @@
     x = clampv(x, 6, WW - 6); y = clampv(y, 6, WH - 6);
     vpX = x; vpY = y; vpInit = true;
     ctrl.pointerMove(x, y, synT());
+    // automated life steering must not be mistaken for the user's petting strokes (hard strokes trigger spinFall)
+    if (lifeMode !== 'off' && typeof ctrl.pointerLeave === 'function') ctrl.pointerLeave();
   }
   function dirF(ux, uy){ return Math.sqrt(ux * ux + (uy / GROUND_DV) * (uy / GROUND_DV)); }
-  function lifeSit(v){ if (TUNE) TUNE.sitAfter = v; }
   function catPos(){ return { x: frameX, y: frameY }; }
   // glide the virtual hotspot toward (tx,ty) at screen speed px/s; returns true when it has arrived
   function glideTo(tx, ty, speed, dt){
@@ -804,8 +804,7 @@
   function exitLife(){
     if (lifeMode === 'off' || lifeMode === 'return') return;
     lifeMode = 'return'; hideHint = false; autoSwatAt = -9; returnNudged = false; swatPlan = null; swatResolve = null;
-    lifeNotice = null; catGlance = null;
-    if (TUNE && hasToy()) TUNE.sleepAfter = 1e9;
+    lifeNotice = null; catGlance = null; glanceReturn = false;
     ev('life:return');
   }
   function finishReturn(){
@@ -813,25 +812,27 @@
     vpInit = true; vpX = realX == null ? vpX : realX; vpY = realY == null ? vpY : realY;
     if (realX != null) rawMove(vpX, vpY);
     observeDur = lrand(LIFE.observeMin, LIFE.observeMax);
-    idleT = 0; idleFaceSet = false; catGlance = null; lifeNotice = null;
+    idleT = 0; catGlance = null; lifeNotice = null; glanceReturn = false;
     offPurrT = lrand(4, 10); offMeowT = lrand(22, 40); offStretchT = lrand(30, 60);
     ev('life:arrived');
   }
   function enterLife(forceToy){
     if (!hasToy() || (YA && YA.on)) return;
     if (realX != null) { vpX = realX; vpY = realY; vpInit = true; }
-    swatPlan = null; swatResolve = null; catGlance = null; lifeNotice = null; wakeStretch = 0;
+    swatPlan = null; swatResolve = null; catGlance = null; lifeNotice = null; glanceReturn = false; wakeStretch = 0;
     var p0 = catPos();
     lifeHomeX = p0.x; lifeHomeY = p0.y; lifeStuckT = 0; nearSwats = 0;
     if (forceToy && enabledToys().indexOf(forceToy) >= 0) { setLifeToy(forceToy, true); attnDecay[forceToy] = Math.min(attnDecay[forceToy], 0.75); }
     else pickLifeToy(false);
     var c0 = ballCen();
     swatAnchorX = c0.x; swatAnchorY = c0.y;
-    lifeSit(1.0); steerPivot = false; steerRingAng = null;
-    lifeMode = 'find'; hideHint = true; lifeT = 0; findDur = lrand(0.9, 1.8); frontYaw = lrand(-0.3, 0.3);
+    steerPivot = false; steerRingAng = null;
+    lifeMode = 'find'; hideHint = true; lifeT = 0; findDur = lrand(0.9, 1.8);
     playLeft = LS(lrand(LIFE.playMin, LIFE.playMax));
     swatSide = rnd() < 0.5 ? 0 : 1;
     ev('life:start');
+    // if the cat fell asleep during the idle observation (native sleepAfter), wake it naturally first
+    if (frameState === 'sleep' || frameState === 'lieDown') wakeForPlay();
   }
   function birdPreDodge(){
     if (!bird || bird.state !== 'perch') return false;
@@ -858,7 +859,7 @@
     // previously dragged the cat sideways while its body was still turning (drift/sideways walk).
     var tp = toyPoint();
     windX = clampv(tp.x, 6, WW - 6); windY = clampv(tp.y, 6, WH - 6);
-    windDrift = 0; swatToy = lifeToy; lifeSit(1.0);
+    windDrift = 0; swatToy = lifeToy;
     lifeMode = 'windup'; lifeT = 0; windT = lrand(0.22, 0.36);
     if (lifeToy === 'bird' || lifeToy === 'butterfly') {
       // Base catch chance + pity: after consecutive dodges the next pounce is increasingly likely to connect, so
@@ -895,7 +896,6 @@
     var d = Math.hypot(px - p.x, py - p.y) || 1;
     autoSwatAt = simT; lastSwatContact = false; vpInit = true; vpX = px; vpY = py;
     ctrl.press(side, px, py, synT());
-    lifeSit(0.36);
     lifeMode = 'watch'; lifeT = 0; watchT = lrand(0.22, 0.55);
     ev('life:swat:' + side + ' bd=' + Math.round(d) + ' st=' + frameState);
   }
@@ -904,40 +904,33 @@
     for (var i = 0; i < list.length; i++) { if (r < list[i][1]) return list[i][0]; r -= list[i][1]; }
     return list[list.length - 1][0];
   }
-  function startChase(){ lifeSit(1.0); chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; chaseStyle = 'rush'; chaseAggro = lrand(0.95, 1.05); ev('life:chase'); }
+  function startChase(){ chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; chaseStyle = 'rush'; chaseAggro = lrand(0.95, 1.05); ev('life:chase'); }
   function swatReachPx(rest){ return Math.max(rest + 12, 60 * speedK()); }
-  function startProbe(){ lifeSit(0.36); swatPlan = null; lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); holdTowardToy(lastDt); ev('life:probe'); }
-  function startGaze(){ lifeSit(0.36); swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(1.1, 2.0); holdTowardToy(lastDt); ev('life:gaze'); }
+  function startProbe(){ swatPlan = null; lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); ev('life:probe'); }
+  function startGaze(){ swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(1.1, 1.9); ev('life:gaze'); }
   function holdTowardToy(dt){
     dt = dt || lastDt || 0.016;
     var tp = toyPoint();
     ringPointer(tp.x, tp.y, dt, 5.2, false);
   }
   function startStalk(){
-    lifeSit(0.6); swatPlan = null;
+    swatPlan = null;
     lifeMode = 'stalk'; lifeT = 0; stalkDur = lrand(1.1, 2.9);
     holdTowardToy(lastDt);
     ev('life:stalk');
   }
   function startPause(){
-    lifeSit(0.32); swatPlan = null; pauseYaw = lrand(-0.35, 0.35);
+    swatPlan = null;
     lifeMode = 'pause'; lifeT = 0; pauseT = lrand(0.9, 1.8);
-    // settle facing the viewer (sitting is fine to stay; standing is kept short)
     ev('life:pause');
   }
-  function startRest(){
-    lifeSit(0.30); swatPlan = null; nearSwats = 0;
-    lifeMode = 'rest'; lifeT = 0; restT = lrand(3.8, 7.5); restYaw = lrand(-0.35, 0.35); restFx = false;
-    restSwitch = enabledToys().length > 1 && rnd() < 0.62;
-    ev('life:rest');
-  }
   function startWander(){
-    lifeSit(1.0); swatPlan = null;
+    swatPlan = null;
     lifeMode = 'wander'; lifeT = 0; wanderLegs = 1 + (rnd() < 0.4 ? 1 : 0);
     pickWanderPoint(); ev('life:wander');
   }
   function startWanderFar(){
-    lifeSit(1.0); swatPlan = null;
+    swatPlan = null;
     lifeMode = 'wander'; lifeT = 0; wanderLegs = 2;
     var p = catPos(), m = 110;
     for (var k = 0; k < 16; k++) {
@@ -958,7 +951,6 @@
     }
   }
   function goTired(){
-    lifeSit(1.0);
     lifeMode = 'tired'; lifeT = 0; lifeNotice = null;
     var p = catPos(), m = 120, bestX = 0, bestY = 0, bestD = -1;
     for (var k = 0; k < 18; k++) {
@@ -994,15 +986,12 @@
     pickStrollPoint(); ev('life:stroll');
   }
   function startSleepRoutine(){
-    lifeSit(0.32);
-    lifeMode = 'tosleep'; lifeT = 0; frontYaw = lrand(-0.3, 0.3);
-    // the hotspot stays at the chosen spot; the settled cat sits, then lies down & sleeps natively
-    if (TUNE && hasToy()) TUNE.sleepAfter = 1.5;
+    lifeMode = 'tosleep'; lifeT = 0;
+    // the hotspot stays at the chosen spot; the original controller settles, sits, lies down & sleeps on its own
     ev('life:tosleep');
   }
   function enterSleep(){
     lifeMode = 'sleep'; lifeT = 0;
-    if (TUNE && hasToy()) TUNE.sleepAfter = 1e9;
     wakeAt = simT + LS(lrand(LIFE.sleepQuietMin, LIFE.sleepQuietMax));
     ev('life:sleep');
   }
@@ -1010,13 +999,12 @@
     // Nudge the hotspot ~28px outward along the current cat->hotspot line (i.e. the cat's facing direction):
     // that crosses the controller's fast-wake threshold while keeping the brief wake-up lurch aligned with the
     // cat's body instead of dragging a sleeping pose sideways.
-    lifeSit(1.0);
     var p = catPos(), dx = vpX - p.x, dy = vpY - p.y, dl = Math.hypot(dx, dy);
     var ux, uy;
     if (dl > 6) { ux = dx / dl; uy = dy / dl; }
     else { ux = Math.sin(frameYaw); uy = Math.cos(frameYaw) * GROUND_DV; var ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul; }
     rawMove(clampv(vpX + ux * 28, 8, WW - 8), clampv(vpY + uy * 28, 8, WH - 8));
-    lifeMode = 'waking'; lifeT = 0; wakeStretch = 0; frontYaw = lrand(-0.3, 0.3);
+    lifeMode = 'waking'; lifeT = 0; wakeStretch = 0;
     ev('life:wake');
   }
   function beginWakePlay(){
@@ -1111,11 +1099,12 @@
     attnDecay[cand.toy] = Math.min(1, (attnDecay[cand.toy] || 1) + 0.06);
     ev('notice:' + cand.toy);
     if (lifeMode === 'off') {
-      if (idleT > 0.8 && (frameState === 'sit' || frameState === 'idle' || frameState === 'lieDown')) {
+      if (idleT > 0.8 && (frameState === 'sit' || frameState === 'idle')) {
         catGlance = { toy: cand.toy, until: simT + lrand(1.2, 2.2), yaw: null };
+        glanceReturn = false;
       }
-    } else if (lifeMode === 'pause' || lifeMode === 'rest' || lifeMode === 'gaze' || lifeMode === 'strollpause' || lifeMode === 'find') {
-      var swP = clampv(0.28 + 0.45 * cand.strength * (attnDecay[cand.toy] || 0.5) + (lifeMode === 'rest' ? 0.12 : 0), 0.15, 0.85);
+    } else if (lifeMode === 'pause' || lifeMode === 'gaze' || lifeMode === 'strollpause' || lifeMode === 'find') {
+      var swP = clampv(0.28 + 0.45 * cand.strength * (attnDecay[cand.toy] || 0.5), 0.15, 0.85);
       lifeNotice = { toy: cand.toy, until: simT + lrand(1.1, 1.9), switchP: swP };
       ev('life:glance=' + cand.toy);
     } else if (lifeToy !== cand.toy && lifeMode !== 'windup' && lifeMode !== 'watch' && lifeMode !== 'probe' && (attnDecay[cand.toy] || 0) > 0.55 && rnd() < 0.30) {
@@ -1123,26 +1112,31 @@
     }
   }
   function offIdleSocial(dt){
-    if (YA && YA.on) { catGlance = null; return; }
-    if (idleT < 0.4) { idleFaceSet = false; catGlance = null; }
+    if (YA && YA.on) { catGlance = null; glanceReturn = false; return; }
+    if (idleT < 0.4) { catGlance = null; glanceReturn = false; }
     if (idleT <= 0.85) return;
-    if (!idleFaceSet) { idleFaceSet = true; idleFaceYaw = lrand(-0.35, 0.35); }
     if (catGlance) {
       var gs = flyingToyScreen(catGlance.toy);
-      if (simT >= catGlance.until || !gs || !isToyFlying(catGlance.toy) || !toyPresent(catGlance.toy)) catGlance = null;
-      else catGlance.yaw = yawToScreen(gs.x, gs.y);
+      if (simT >= catGlance.until || !gs || !isToyFlying(catGlance.toy) || !toyPresent(catGlance.toy)) { catGlance = null; glanceReturn = true; }
+      else {
+        catGlance.yaw = yawToScreen(gs.x, gs.y);
+        if (frameState === 'sit' || frameState === 'idle') faceYawToward(catGlance.yaw, dt, 3.2);
+        return;
+      }
     }
-    if (frameState === 'sit' || frameState === 'lieDown' || (frameState === 'idle' && idleT > 1.15)) {
-      var yawT = (catGlance && catGlance.yaw != null) ? catGlance.yaw : idleFaceYaw;
-      faceYawToward(yawT, dt, 2.8);
+    if (glanceReturn) {
+      if (frameState === 'sit' || frameState === 'idle') {
+        faceYawToward(sitHomeYaw, dt, 2.8);
+        if (Math.abs(normAngle(sitHomeYaw - frameYaw)) < 0.04) glanceReturn = false;
+      } else glanceReturn = false;
+      return;
     }
-    if (!catGlance && frameState === 'sit') {
-      offPurrT -= dt;
-      if (offPurrT <= 0) { offPurrT = lrand(16, 32); ev('cat:purr'); ctrl.trigger('purr360'); return; }
-      offMeowT -= dt;
-      if (offMeowT <= 0) { offMeowT = lrand(36, 72); if (rnd() < 0.5) { ev('cat:meow'); ctrl.meow(1); return; } }
-      offStretchT -= dt;
-      if (offStretchT <= 0) { offStretchT = lrand(45, 90); if (rnd() < 0.4) { ev('cat:stretch'); ctrl.trigger('stretch'); return; } }
+    // occasional original content clips while sitting calmly (hearts / meow / stretch)
+    offPurrT -= dt; offMeowT -= dt; offStretchT -= dt;
+    if (frameState === 'sit' || frameState === 'idle') {
+      if (offPurrT <= 0) { offPurrT = lrand(16, 32); ev('cat:purr'); ctrl.trigger('purr360'); }
+      else if (offMeowT <= 0) { offMeowT = lrand(36, 72); if (rnd() < 0.5) { ev('cat:meow'); ctrl.meow(1); } }
+      else if (offStretchT <= 0) { offStretchT = lrand(45, 90); if (rnd() < 0.4) { ev('cat:stretch'); ctrl.trigger('stretch'); } }
     }
   }
   function lifeTick(dt){
@@ -1157,16 +1151,15 @@
     if (lifeMeowCD > 0) lifeMeowCD -= dt;
     if (lifeStretchCD > 0) lifeStretchCD -= dt;
     if (TUNE && TUNE0) {
-      // The controller's native 0.5s idle look-around walks the cat off at odd angles; the runtime owns
-      // settled facing instead (front view toward the viewer, or a brief glance at a passing flyer).
-      TUNE.faceAfter = 1e9;
-      // Scripted steering keeps the hotspot collinear with the heading itself; the controller's stand-off
-      // "back" correction and pointer-velocity lead would otherwise skid the root sideways when turning.
-      var scriptedLife = lifeMode !== 'off';
-      if (TUNE0.back != null) TUNE.back = scriptedLife ? 0 : TUNE0.back;
-      if (TUNE0.lead) TUNE.lead = scriptedLife ? [0, 0] : TUNE0.lead;
-      TUNE.sitAfter = scriptedLife ? 1e9 : (hasToy() ? 1.0 : TUNE0.sitAfter);
-      TUNE.sleepAfter = scriptedLife ? 1e9 : (hasToy() ? 1e9 : TUNE0.sleepAfter);
+      // Preserve the original CatController tuning (faceAfter front-3/4 idle turn, sitAfter, sleepAfter, back, lead).
+      // Only suppress the native idle face-turn while the passive glance layer is temporarily steering the cat.
+      TUNE.faceAfter = (lifeNotice || catGlance || glanceReturn) ? 1e9 : TUNE0.faceAfter;
+      TUNE.sitAfter = TUNE0.sitAfter;
+      // a passive glance turns in place without moving the pointer; let it finish and turn back to the
+      // sit-home heading before the original sleepAfter nap timer fires, otherwise the cat can doze off facing away
+      TUNE.sleepAfter = (catGlance || glanceReturn) ? 1e9 : TUNE0.sleepAfter;
+      if (TUNE0.back != null) TUNE.back = TUNE0.back;
+      if (TUNE0.lead) TUNE.lead = TUNE0.lead;
     }
     if (swatResolve && simT > swatResolve.expireAt + 0.6) { swatResolve = null; }
     if (lifeMode === 'off') {
@@ -1187,41 +1180,46 @@
     }
     if ((lifeToy === 'bird' && bird && bird.state === 'caught') || (lifeToy === 'butterfly' && flit && flit.state === 'caught')) return;
     // prey escaped off-screen: stop chasing empty air, rest / switch to another toy
-    if (lifeMode !== 'return' && lifeMode !== 'rest' && lifeMode !== 'tired' && lifeMode !== 'tosleep' && lifeMode !== 'sleep' && lifeMode !== 'waking' && isPreyGone(lifeToy)) {
+    if (lifeMode !== 'return' && lifeMode !== 'tired' && lifeMode !== 'tosleep' && lifeMode !== 'sleep' && lifeMode !== 'waking' && isPreyGone(lifeToy)) {
       ev('life:prey-gone:' + lifeToy);
       lifeNotice = null;
       if (maybeSwitchToy(0.9)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.5, 1.0); }
-      else startRest();
+      else goTired();
       return;
     }
     lifeT += dt;
+    // occasional original content clip while sitting during life pauses (natively driven sit)
+    if (frameState === 'sit' && !lifeNotice && !catGlance && !glanceReturn) {
+      if (lifePurrCD <= 0 && rnd() < dt * 0.30) { lifePurrCD = 24; ev('cat:purr'); ctrl.trigger('purr360'); }
+      else if (lifeMeowCD <= 0 && rnd() < dt * 0.20) { lifeMeowCD = 34; ev('cat:meow'); ctrl.meow(1); }
+    }
     var p = catPos(), tp = toyPoint();
-    var inPlay = (lifeMode === 'find' || lifeMode === 'approach' || lifeMode === 'windup' || lifeMode === 'watch' || lifeMode === 'chase' || lifeMode === 'stalk' || lifeMode === 'wander' || lifeMode === 'pause' || lifeMode === 'probe' || lifeMode === 'gaze' || lifeMode === 'rest');
+    var inPlay = (lifeMode === 'find' || lifeMode === 'approach' || lifeMode === 'windup' || lifeMode === 'watch' || lifeMode === 'chase' || lifeMode === 'stalk' || lifeMode === 'wander' || lifeMode === 'pause' || lifeMode === 'probe' || lifeMode === 'gaze');
     if (inPlay) {
-      if (lifeMode !== 'gaze' && lifeMode !== 'rest' && lifeMode !== 'pause') playLeft -= dt;
+      if (lifeMode !== 'gaze') playLeft -= dt;
       // Only give up when an approach/chase is genuinely stuck near home — not while the cat is actively
       // playing with a toy that happens to sit close to its starting spot.
       if (lifeMode !== 'find' && (lifeMode === 'approach' || lifeMode === 'chase') && lifeFrameSpd < 6 && Math.hypot(p.x - lifeHomeX, p.y - lifeHomeY) < 190) {
         lifeStuckT += dt;
         if (lifeStuckT > LS(30)) { ev('life:leave'); goTired(); return; }
       } else lifeStuckT = 0;
-      if (playLeft <= 0 && !(autoSwatAt >= 0 && simT - autoSwatAt < 0.9) && lifeMode !== 'windup' && lifeMode !== 'gaze' && lifeMode !== 'probe' && lifeMode !== 'rest' && lifeMode !== 'pause') {
+      if (playLeft <= 0 && !(autoSwatAt >= 0 && simT - autoSwatAt < 0.9) && lifeMode !== 'windup' && lifeMode !== 'gaze' && lifeMode !== 'probe') {
         if ((lifeToy === 'bird' || lifeToy === 'butterfly') && toyPresent(lifeToy) && bdToToy() < 760 * catScale()) { startGaze(); return; }
-        startRest(); return;
+        if (maybeSwitchToy(0.55)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.7, 1.3); playLeft = LS(lrand(90, 180)); ev('life:resume'); return; }
+        goTired(); return;
       }
     }
     var bx = tp.x - p.x, by = tp.y - p.y, bd = Math.hypot(bx, by) || 1, bux = bx / bd, buy = by / bd;
     var rest = nativeRest(bux, buy);
     switch (lifeMode) {
       case 'find':
-        // notice a passing flyer first, otherwise settle facing the viewer while spotting the toy
+        // let the native idle faceAfter/sitAfter/sleepAfter behave; only our passive glance may briefly steer
         if (lifeNotice) {
           if (updateLifeNoticeFacing(dt)) break;
-        } else { holdFacing(frontYaw, dt); lifeSit(0.42); }
+        }
         if (lifeT >= findDur) { lifeNotice = null; lifeMode = 'approach'; lifeT = 0; }
         break;
       case 'approach':
-        lifeSit(1.0);
         if (bd <= swatReachPx(rest)) {
           if ((lifeToy === 'bird' || lifeToy === 'butterfly') && !preyStill()) { startChase(); break; }
           if (facingDot(tp.x, tp.y) > 0.66) { enterWindup(); doSwat(); break; }
@@ -1275,32 +1273,13 @@
         }
         break;
       case 'probe':
-        holdTowardToy(dt);
         if (lifeT >= probeT) startChase();
         break;
       case 'gaze':
         if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
-        else if (toyPresent(lifeToy)) holdTowardToy(dt);
-        else { startRest(); break; }
-        if (lifeT >= gazeT && !lifeNotice) startRest();
-        break;
-      case 'rest':
-        if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
-        else holdFacing(restYaw, dt);
-        lifeSit(0.26);
-        if (!lifeNotice && !restFx && lifeT > 1.0) {
-          restFx = true;
-          if (lifePurrCD <= 0 && rnd() < 0.42) { lifePurrCD = 22; ev('cat:purr'); ctrl.trigger('purr360'); }
-          else if (lifeMeowCD <= 0 && rnd() < 0.30) { lifeMeowCD = 34; ev('cat:meow'); ctrl.meow(1); }
-        }
-        if (lifeT >= restT && !lifeNotice) {
-          if (restSwitch) {
-            pickLifeToy(true); ev('life:toy=' + lifeToy);
-            lifeMode = 'find'; lifeT = 0; findDur = lrand(0.6, 1.2);
-            playLeft = Math.max(playLeft, LS(lrand(70, 150)));
-            frontYaw = lrand(-0.3, 0.3);
-            ev('life:resume');
-          } else goTired();
+        if (lifeT >= gazeT && !lifeNotice) {
+          if (maybeSwitchToy(0.55)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.7, 1.3); playLeft = Math.max(playLeft, LS(lrand(90, 180))); ev('life:resume'); }
+          else goTired();
         }
         break;
       case 'chase': {
@@ -1342,14 +1321,12 @@
           var sArr = steerTo(destX, destY, LIFE.slowV, dt);
           if (sArr) {
             if (wanderLegs > 1) { wanderLegs--; pickStrollPoint(); lifeT = 0; break; }
-            lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(1.0, 2.2); pauseYaw = lrand(-0.35, 0.35);
-          } else if (lifeT > 12) { lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(1.0, 2.2); pauseYaw = lrand(-0.35, 0.35); }
+            lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(0.9, 1.8);
+          } else if (lifeT > 12) { lifeMode = 'strollpause'; lifeT = 0; pauseT = lrand(0.9, 1.8); }
         }
         break;
       case 'strollpause':
         if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
-        else holdFacing(pauseYaw, dt);
-        lifeSit(0.34);
         if (lifeT >= pauseT && !lifeNotice) {
           if (hasToy()) enterLife(); else beginStroll();
         }
@@ -1368,8 +1345,6 @@
         break;
       case 'pause':
         if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
-        else holdFacing(pauseYaw, dt);
-        lifeSit(0.30);
         if (lifeT >= pauseT && !lifeNotice) {
           if (nearSwats >= 2) { nearSwats = 0; var cp = toyPoint(); swatAnchorX = cp.x; swatAnchorY = cp.y; startWanderFar(); break; }
           if (maybeSwitchToy(0.24)) { startChase(); break; }
@@ -1386,8 +1361,6 @@
         }
         break;
       case 'tosleep':
-        if (TUNE && hasToy()) TUNE.sleepAfter = 1.5;
-        if (frameState !== 'lieDown' && frameState !== 'sleep' && frameState !== 'wake') { holdFacing(frontYaw, dt); lifeSit(0.30); }
         if (frameState === 'sleep') { enterSleep(); break; }
         if (frameState === 'lieDown') { break; }
         if (lifeT > 11) { enterSleep(); ev('life:sleep-fb'); }
@@ -1407,12 +1380,10 @@
           if (frameState === 'idle' || frameState === 'walk' || frameState === 'sit') {
             if (rnd() < 0.6 && enabledToys().length && lifeStretchCD <= 0) {
               wakeStretch = 1; wakeStretchT = simT + 3.0; lifeStretchCD = 25;
-              holdFacing(frontYaw, dt); lifeSit(0.30);
               ctrl.trigger('stretch'); ev('cat:stretch');
             } else beginWakePlay();
           } else if (lifeT > 6) beginWakePlay();
         } else {
-          holdFacing(frontYaw, dt); lifeSit(0.30);
           if (simT >= wakeStretchT || (simT > wakeStretchT - 1.8 && (frameState === 'idle' || frameState === 'sit'))) { wakeStretch = 0; beginWakePlay(); }
         }
         break;
@@ -1474,9 +1445,9 @@
     events = [];
     prevCat = null; YA = null;
     lifeMode = 'off'; hideHint = false; lifeT = 0; autoSwatAt = -9; swatSide = 0;
-    idleT = 0; idleFaceSet = false; catGlance = null; lifeNotice = null; noticeCD = 0; wakeStretch = 0;
+    idleT = 0; catGlance = null; lifeNotice = null; glanceReturn = false; noticeCD = 0; wakeStretch = 0; sitHomeYaw = -0.9; prevFrameState = 'idle';
     offPurrT = lrand(10, 18); offMeowT = lrand(30, 55); offStretchT = lrand(45, 80);
-    lifePurrCD = 0; lifeMeowCD = 0; lifeStretchCD = 0; restFx = false;
+    lifePurrCD = 0; lifeMeowCD = 0; lifeStretchCD = 0;
     vpX = opt.x != null ? opt.x : WW * 0.5; vpY = opt.y != null ? opt.y : WH * 0.62; vpInit = false;
     lifeRngState = ((Date.now() & 0x7fffffff) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
     observeDur = lrand(LIFE.observeMin, LIFE.observeMax);
@@ -1542,6 +1513,11 @@
     lifeTick(dt);
     var fr = ctrl.update(dt);
     frameScale = fr.scale; frameYaw = fr.pose.root.yaw; frameX = fr.x; frameY = fr.y; frameState = fr.state;
+    if (frameState === 'sit' && prevFrameState !== 'sit' && !catGlance && !glanceReturn) {
+      var syN = normAngle(frameYaw);
+      sitHomeYaw = (syN >= -1.4 && syN <= -0.45) ? syN : -0.9;
+    }
+    prevFrameState = frameState;
     var catGroundZ = frameY / VA;
     var cvx = prevCat ? (frameX - prevCat.x) / Math.max(dt, 0.002) : 0, cvz = prevCat ? (catGroundZ - prevCat.z) / Math.max(dt, 0.002) : 0;
     if (draw === false) {

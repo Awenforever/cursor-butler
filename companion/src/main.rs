@@ -356,6 +356,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
             0x0201 => Some(1u32), // LBUTTONDOWN
             0x0202 => Some(2u32), // LBUTTONUP
             0x0204 => Some(3u32), // RBUTTONDOWN
+            0x0207 => Some(6u32), // MBUTTONDOWN
             0x020A => Some(4u32), // MOUSEWHEEL
             0x020E => Some(5u32), // MOUSEHWHEEL
             _ => None,
@@ -1671,6 +1672,7 @@ fn main() {
     let fn_setopt = get_fn!(scope, rt_obj, "setSetting");
     let s_left: v8::Local<v8::Value> = v8::String::new(scope, "left").unwrap().into();
     let s_right: v8::Local<v8::Value> = v8::String::new(scope, "right").unwrap().into();
+    let s_both: v8::Local<v8::Value> = v8::String::new(scope, "both").unwrap().into();
 
     let init_x = start_x.unwrap_or(if preview_mode { stage_w / 2 } else { screen_w / 2 });
     let init_y = start_y.unwrap_or(if preview_mode { (stage_h as f64 * 0.55) as i32 } else { (screen_h as f64 * 0.55) as i32 });
@@ -2093,30 +2095,30 @@ fn main() {
                     e.x = ex; e.y = ey;
                 }
                 match e.kind {
-                    1 => { // LBUTTONDOWN
+                    1 => { // LBUTTONDOWN (original fires the left swat on press, drag still grabs toys/stretches after)
                         left_down = true; dragging = false; down_x = e.x; down_y = e.y;
                         let rv = call_fn!(scope, fn_pdown, recv_val, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
                         left_is_toy = match rv { Some(v) => v.to_rust_string_lossy(scope) == "toy", None => false };
+                        let _ = call_fn!(scope, fn_press, recv_val, s_left, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
                     }
                     2 => { // LBUTTONUP
                         if left_is_toy {
                             let _ = call_fn!(scope, fn_pup, recv_val, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
                             left_is_toy = false;
-                        } else if left_down {
-                            if dragging {
-                                let _ = call_fn!(scope, fn_drop, recv_val,);
-                                dragging = false;
-                            } else {
-                                let _ = call_fn!(scope, fn_press, recv_val, s_left, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
-                            }
+                        } else if left_down && dragging {
+                            let _ = call_fn!(scope, fn_drop, recv_val,);
+                            dragging = false;
                         }
                         left_down = false; dragging = false;
                     }
                     3 => { // RBUTTONDOWN
                         let _ = call_fn!(scope, fn_press, recv_val, s_right, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
                     }
-                    4 => { // wheel vertical
-                        let _ = call_fn!(scope, fn_scroll, recv_val, v8::Number::new(scope, 0.0).into(), v8::Number::new(scope, e.data as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                    6 => { // MBUTTONDOWN
+                        let _ = call_fn!(scope, fn_press, recv_val, s_both, v8::Number::new(scope, e.x as f64).into(), v8::Number::new(scope, e.y as f64).into(), v8::Number::new(scope, e.t as f64).into());
+                    }
+                    4 => { // wheel vertical (original desktop forwards -delta so wheel-down rolls like browser wheel-down)
+                        let _ = call_fn!(scope, fn_scroll, recv_val, v8::Number::new(scope, 0.0).into(), v8::Number::new(scope, -(e.data as f64)).into(), v8::Number::new(scope, e.t as f64).into());
                     }
                     5 => { // wheel horizontal
                         let _ = call_fn!(scope, fn_scroll, recv_val, v8::Number::new(scope, e.data as f64).into(), v8::Number::new(scope, 0.0).into(), v8::Number::new(scope, e.t as f64).into());

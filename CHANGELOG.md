@@ -16,6 +16,24 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加 20（2026-12-29 · 恢复原版 CatController 行为：撤销运行时 TUNE 覆盖与强制朝前/rest + 补回原版交互入口 + 原版功能盘点）
+- **根因**：猫背对/久站不是原版问题，是我们在 377d7cc/12911aa/de20910/2163ed7 中逐步覆盖了 `TUNE`：`faceAfter=1e9` 禁用了原版 0.5s idle 转向/移位（`engine.js` 原生 `c()` 偏好 −1.35..−0.5 rad 的 3/4 正面朝向并带屏幕边缘惩罚，`Z={to:c(),w:95/oA}` 原生移位）；同时用 `lifeSit`/`life:rest`/`holdFacing`/`idleFaceYaw≈0` 强行把猫掰向镜头/坐姿，并改写了 `sitAfter`/`sleepAfter`（以及 2163ed7 的 11s `sleep-fb` 兜底），导致站姿/坐姿/入睡节奏偏离原版。
+- **恢复原版行为（runtime.js）**：
+  - `applyTune()`/`lifeTick` 恢复 `TUNE0` 原值：`sitAfter=1`、`sleepAfter=2.2`、`faceAfter=.5`、`back=200`、`lead=[.045,.115]`；仅在被动瞟视（`lifeNotice`/`catGlance`/`glanceReturn`）期间临时阻止 `faceAfter` 抢方向；`catGlance`/`glanceReturn` 期间暂缓 `sleepAfter`，看鸟/蝶并回正到坐姿朝向后才按原版节律趴下入睡（避免转头途中背对睡着）。
+  - 删除运行时自造的 `lifeSit()`、`startRest()`/`life:rest`、强制正面 `idleFaceYaw/frontYaw/pauseYaw/restYaw`，以及 `find/pause/probe/strollpause/tosleep/waking` 的强制 `holdFacing`/`lifeSit`；`startGaze`/`startPause` 不再改朝向；`enterLife` 遇到原版睡/趴先 `wakeForPlay` 自然醒来；进入 sit 时记录原版正面坐姿 yaw 作为 `sitHomeYaw`，仅用于瞟完回正。
+  - `rawMove` 在 life 模式每次 `pointerMove` 后调用 `ctrl.pointerLeave()`，防止自动化虚拟指针被原版硬抚摸检测误判为 `spinFall`。
+- **原版交互入口核对与补回（main.rs / runtime.js）**：对照原版 `CatCursor/Windows/Program.cs` 与 `engine.js` attach：
+  - 中键 `WM_MBUTTONDOWN(0x0207)` → `press("both")` 双爪拍（`pawBoth`，此前丢失）；
+  - 左键恢复原版 **mousedown 立即抬爪**（此前延迟到 mouseup），拖拽玩具/猫拉伸仍在按住移动后生效；runtime `pointerUp` 不再重复触发左爪；
+  - 垂直滚轮恢复原版桌面端方向 `scroll(0,-delta)`（此前方向相反），水平滚轮保持 `+delta`；
+  - 其余原版输入仍在：移动跟随、右键 `pawRight`、左键拖毛线球/纸球（grab/drop/阻尼）、软/硬抚摸（purr360/spinFall 真实用户甩动仍触发）。原版桌面封装没有全局音量键喵叫（仅浏览器 attach 有），未加全局键盘钩子；`loading` 绘图态不适用于内置资源 helper。
+- **原版内容/形态盘点（其余）**：16 个 CatClips 全部可用；purr360 爱心/呼噜、stretch、meow、roll、spinFall、zzz、爪击冲击线、橙虎斑 `coat=orange` 均保留；原版 `CatCursor-Lite` 通过 `coats.js` 另有 6 种毛色（三花/布偶/狸花/暹罗/阿比西尼亚/小蓝咪），内嵌 `engine.js` 只带黑/橙两色，暂未引入（见盲区）；`sleep_skip` 睡眠期隔帧栅格化（约 30fps 呈现、60Hz 逻辑）是既有省 CPU 优化，非原版满帧（见盲区）。
+- **验证**：
+  - VM fast12 300s 四玩具：0 报错、`state:spinFall=0`、`life:sleep-fb=0`；时长 walk 82.9/run 120.4/idle 21.9/sit 12.1/lieDown 4.7/sleep 20.3/stretch 4.8/purr360 2.2/meow 1.1s；sit/lieDown/sleep 朝向 100% 原版正面 3/4，最长连续 idle 1.55s；600s `toyTime` yarn 135.2 / paper 79.9 / bird 192.0 / butterfly 192.9，cat:purr 5/meow 2/stretch 4。16s 实时 off→life：0.87 walk→1.33 idle→1.35 sit→2.57 lieDown→4.10 sleep→9.82 life:start/wake→11.27 chase→15.33 caught。
+  - VM 回归：chase_angle 平均夹角 2.2°/1.7°（bad35 2/1215、0/505）；prey_alert 鸟警觉 8/拍中 9、蝶 4/3；catch、swat_aim、bird_hop（96 跳/32 bout）、chase_event、idle（最长静止仅睡眠 70.6s）、comfort（鸟 20 次行为、非腾空转 0）、stress（鸟/蝶各 3 段离屏返回）通过；pose_diag 中 gaze/pause 的 bad35 对照 `engine.js` 确认为原版 faceAfter 原地转向/移位（即需保留的灵动行为，非脚本漂移）。
+  - 本地预览（重建 45,800,448 B）：`sheet_restore_idle` 0.9s 走动→1.4s 正面坐→2.4s 坐→3.6s zzz 趴→5.6s 睡（正面 3/4）；`sheet_restore_purr` 爱心+眯眼+转体；`sheet_restore_orange` 橙虎斑+伸懒腰。真实 hook 鼠标测试：左/右/中键日志 `state:pawLeft,hit:left`、`state:pawRight,hit:right`、`state:pawBoth,hit:both`；滚轮 `state:roll`。VM 瞟视：yaw −0.79→−1.17 追蝶→4.5s 回 −0.79→趴下/睡正面（nap 2.58s→4.38s）。
+  - valentines v56（helper sha256 `e67264ec…`）：native 60.7–63.7fps（walk 1.07s→sit 2.08s→lieDown 3.09s→sleep 5.10s 正面+zzz；睡眠期既有隔帧栅格化 31.6fps）；bird 63.3–63.7；all4 57.4 首帧→63.9；calm 橙虎斑+purr360 3.09s 爱心 63.7；恢复 canonical（Active=cat-cursor / Prop_toy=yarn / HintShape=star / HotspotHint=on，helper+tray 运行，63.5fps）；真机截图 `out_v56_*`。
+
 ## v5.2.0 追加 19（2026-12-29 · 修小鸟眼睛错位 + 猫原版状态/特效/形态接通 + 静止朝前/不长期站立 + 被动环境感知 + 玩具注意力平衡 + 鸟蝶远飞与骚扰逃离）
 - **小鸟眼睛错位修复（runtime.js）**：上一轮眼睛改 3D 圆盘投影贴花时 `headLocal(9.8 + enL[0]*6.6, …)` 把头部中心 X 多加了一次 9.8，眼睛整体偏向一侧；改为 `headLocal(enL[0]*6.6, 9.8 + enL[1]*6.6, 9.8 + enL[2]*6.6)`。逐项排查蝴蝶复眼、喙/下颚、冠羽、尾羽、腿趾与着色贴花坐标无同类偏移；本地放大截图 `bird_eye_views.png` 正/侧/飞各角度眼睛归位。
 - **猫原版状态/特效/形态盘点与接通**：原版 CatClips 共 16 个片段：idle/walk/run/sit/lieDown/sleep/wake/pawLeft/pawRight/pawBoth 由控制器原生驱动（含 zzz、挥爪冲击线、眯眼/眩晕眼）；此前我们**未触发**的是 purr360（Purr and turn：冒爱心+呼噜+开心眯眼+转体）、stretch（伸懒腰）、meow（喵叫+口型）、roll（滚动/随滚轮翻滚）、spinFall（转晕跌倒+冒星星/蚊香眼）、loading spinner（绘图加载态，不适用原生 helper）以及引擎内置的**第二种毛色橙虎斑**。现接通：
