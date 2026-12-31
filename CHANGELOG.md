@@ -27,7 +27,7 @@
   - 抚摸：光标在坐姿猫上 8Hz±45px 摆动 → 原生 `spinFall` 触发（215 帧）。
   - 真机 ustc-wmw（新 helper 45,843,456 B sha256 `4ea1e6df6c952ec6c034e514df8a57105746833604700db1c0f7e9d83c3cedaf`，engineJs=380136B）：
     - `realfix1`（指针多段平移/快速折返/停顿 12.5s，114 帧 + 4 张全屏截图）：折返帧朝向随运动方向；停稳后猫停在光标上方右前 3/4 正面（截图 `crop_shot_c_730.png`：红圈在猫前爪左前、露脸）；fps 63.x；证据 `evidence-local/eval_v8/action72/cat_probe/realfix1/`。
-    - `reallife2`（四玩具自主生活 58s，457 帧）：逐帧眼像素统计中坐/卧/睡背对段 0（v8.7 构建 `reallife1` 曾出现整段背坐）；`fps=63.3`、`wsMB=84.0`、`--restore exit 0`；证据 `.../cat_probe/reallife2/`。
+    - `reallife2`（四玩具自主生活 58s，457 帧）：逐帧眼像素统计中坐/卧/睡背对段 0（旧构建 753ceead `reallife1` 曾出现整段背坐）；`fps=63.3`、`wsMB=84.0`、`--restore exit 0`；证据 `.../cat_probe/reallife2/`。
     - `multimon`（双 1920×1080 虚拟屏 3840×1080）：指针 1600→2400→2700，`ox=2500` 猫窗口进入副屏、指针红圈在副屏可见，状态 walk/run→sit→lieDown，`fps=63.6`；证据 `.../cat_probe/multimon/`。
     - `simfix`（`--sim cat` 四玩具 14s）：pawLeft/pawRight/roll/caught/stretch 事件正常，63.1fps，`restore=0`。
   - 清理：ustc-wmw `cc-ui\cattest` 及全部 Cat* 计划任务已删；`--restore` 已恢复光标。**未发布**：cursor-butler 本地提交，未 push/Release（latest.json 仍 5.1.0）；未改小精灵/主题资产。
