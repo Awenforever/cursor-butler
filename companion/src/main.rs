@@ -1636,8 +1636,19 @@ fn main() {
     let (stage_x, stage_y, stage_w, stage_h) = preview_rect.unwrap_or((0, 0, 1, 1));
     if preview_mode { settings.mode = "follow".to_string(); }
 
-    let screen_w = unsafe { GetSystemMetrics(0) }.max(640);
-    let screen_h = unsafe { GetSystemMetrics(1) }.max(480);
+    // Multi-monitor: the companion world spans the entire virtual screen (all monitors), not just the primary
+    // one. Windows (system DPI aware) presents consistent virtualized coordinates across monitors of mixed DPI.
+    let (vs_x, vs_y, screen_w, screen_h) = if preview_mode {
+        (0, 0, unsafe { GetSystemMetrics(0) }.max(640), unsafe { GetSystemMetrics(1) }.max(480))
+    } else {
+        let vx = unsafe { GetSystemMetrics(76) };
+        let vy = unsafe { GetSystemMetrics(77) };
+        let vw = unsafe { GetSystemMetrics(78) }.max(640);
+        let vh = unsafe { GetSystemMetrics(79) }.max(480);
+        if vw < unsafe { GetSystemMetrics(0) }.max(640) || vh < unsafe { GetSystemMetrics(1) }.max(480) {
+            (0, 0, unsafe { GetSystemMetrics(0) }.max(640), unsafe { GetSystemMetrics(1) }.max(480))
+        } else { (vx, vy, vw, vh) }
+    };
     let dpi = unsafe { GetDpiForSystem() } as f64;
     let dpi_scale = dpi / 96.0;
 
@@ -1736,8 +1747,8 @@ fn main() {
     let s_right: v8::Local<v8::Value> = v8::String::new(scope, "right").unwrap().into();
     let s_both: v8::Local<v8::Value> = v8::String::new(scope, "both").unwrap().into();
 
-    let init_x = start_x.unwrap_or(if preview_mode { stage_w / 2 } else { screen_w / 2 });
-    let init_y = start_y.unwrap_or(if preview_mode { (stage_h as f64 * 0.55) as i32 } else { (screen_h as f64 * 0.55) as i32 });
+    let init_x = start_x.unwrap_or(if preview_mode { stage_w / 2 } else { (unsafe { GetSystemMetrics(0) } / 2 - vs_x).clamp(0, screen_w - 1) });
+    let init_y = start_y.unwrap_or(if preview_mode { (stage_h as f64 * 0.55) as i32 } else { ((unsafe { GetSystemMetrics(1) } as f64 * 0.55) as i32 - vs_y).clamp(0, screen_h - 1) });
     let init_code = format!(
         "globalThis.__rt.init({{x:{},y:{},scale:{},bw:{},bh:{},w:{},h:{},preview:{}}}); 'ok'",
         init_x, init_y,
@@ -2182,9 +2193,9 @@ fn main() {
         if !sim_mode {
         if preview_mode { has_cursor = false; }
         if unsafe { GetCursorPos(&mut p) } != 0 {
-            ptr_x = p.x; ptr_y = p.y;
+            ptr_x = p.x - vs_x; ptr_y = p.y - vs_y;
             ptr_seen = true;
-            let (mx, my) = if preview_mode { (p.x - stage_x, p.y - stage_y) } else { (p.x, p.y) };
+            let (mx, my) = if preview_mode { (p.x - stage_x, p.y - stage_y) } else { (p.x - vs_x, p.y - vs_y) };
             let inside = !preview_mode || (mx >= 0 && mx < stage_w && my >= 0 && my < stage_h);
             if inside {
                 if preview_mode { has_cursor = true; }
@@ -2216,6 +2227,8 @@ fn main() {
                     let ex = e.x - stage_x; let ey = e.y - stage_y;
                     if ex < 0 || ey < 0 || ex >= stage_w || ey >= stage_h { continue; }
                     e.x = ex; e.y = ey;
+                } else {
+                    e.x -= vs_x; e.y -= vs_y;
                 }
                 match e.kind {
                     1 => { // LBUTTONDOWN (original fires the left swat on press, drag still grabs toys/stretches after)
@@ -2331,7 +2344,7 @@ fn main() {
                         let moved = (ptr_x - hint_bg_pos.0).abs() > 3 || (ptr_y - hint_bg_pos.1).abs() > 3;
                         if moved || hint_bg_at.elapsed() >= Duration::from_millis(150) {
                             hint_bg_at = Instant::now(); hint_bg_pos = (ptr_x, ptr_y);
-                            let bg = sample_bg(ptr_x, ptr_y).unwrap_or((0, 0, 0));
+                            let bg = sample_bg(vs_x + ptr_x, vs_y + ptr_y).unwrap_or((0, 0, 0));
                             hint_out_cache = contrast_pair(bg);
                         }
                         hint_out_cache
@@ -2387,7 +2400,7 @@ fn main() {
                     if !hint_dib.bits.is_null() && hint_bgra.len() == (hs as usize) * (hs as usize) * 4 {
                         ptr::copy_nonoverlapping(hint_bgra.as_ptr(), hint_dib.bits, hint_bgra.len());
                     }
-                    let dst = POINT { x: hint_wx, y: hint_wy };
+                    let dst = POINT { x: hint_wx + vs_x, y: hint_wy + vs_y };
                     let size = SIZE { cx: hs, cy: hs };
                     let srcp = POINT { x: 0, y: 0 };
                     let bf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
@@ -2403,7 +2416,7 @@ fn main() {
                 if !dib.bits.is_null() && bgra.len() == (tick_w as usize) * (tick_h as usize) * 4 {
                     ptr::copy_nonoverlapping(bgra.as_ptr(), dib.bits, bgra.len());
                 }
-                let dst = POINT { x: if preview_mode { stage_x + ox } else { ox }, y: if preview_mode { stage_y + oy } else { oy } };
+                let dst = POINT { x: if preview_mode { stage_x + ox } else { vs_x + ox }, y: if preview_mode { stage_y + oy } else { vs_y + oy } };
                 let size = SIZE { cx: tick_w, cy: tick_h };
                 let srcp = POINT { x: 0, y: 0 };
                 let bf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };
@@ -2482,7 +2495,7 @@ fn main() {
                                 if !ts.dib.bits.is_null() && bbgra.len() == (ts.w as usize) * (ts.h as usize) * 4 {
                                     ptr::copy_nonoverlapping(bbgra.as_ptr(), ts.dib.bits, bbgra.len());
                                 }
-                                let bdst = POINT { x: if preview_mode { stage_x + tbx } else { tbx }, y: if preview_mode { stage_y + tby } else { tby } };
+                                let bdst = POINT { x: if preview_mode { stage_x + tbx } else { vs_x + tbx }, y: if preview_mode { stage_y + tby } else { vs_y + tby } };
                                 let bsize = SIZE { cx: ts.w, cy: ts.h };
                                 let bsrc = POINT { x: 0, y: 0 };
                                 let bbf = BLENDFUNCTION { blend_op: 0, blend_flags: 0, source_constant_alpha: 255, alpha_format: 1 };

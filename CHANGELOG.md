@@ -16,6 +16,23 @@
   - PawCursor 3D 猫（`Desktop.cs`）：真实输入静止 4.2s 且非睡/趴/滚状态 → 8.5s 玩耍会话（虚拟 pointer 绕玩具 + 近距离 `input.press` 挥爪，`pose.hit` 给玩具冲量），结束 45s 冷却后自然趴下入睡；`--companion` 下同样生效，预览模式不干扰真实输入。
 - **路径 B（N2 真 3D 重做 v2 · 修长成年比例）**：Gemini 原会话按「8.5 头身高挑成年女性、长腿细腰、非 Q 版、保持 N2 设定（银蓝长发+星夜高-low 长裙+蝶翼）」重做 2×2 三视图（`n2_tpose_turnaround_v2_slender.jpg`，2048×2048，无杖 A-pose），`prep_input.py` 抠图（正面 678×942 RGBA 干净无洞），Hunyuan3D-2mini turbo（8 steps / octree 320）出 `n2_shape_v2.glb`（374,878 verts / 750,152 faces，13.5 MB，infer 48.6s），`render_preview.py` 五视角预览：轮廓明显较 v1 修长（长腿/细腰/高-low 裙），翼/发/裙可辨；下一步才做贴图/骨架与接入。
 
+## v5.2.0 追加 25（2027-01-01 · 修猫追逐/停稳/坐姿的朝向面向 + 多显示器虚拟屏支持）
+- **猫追鼠标指针：朝向锁定脚本化跟随（runtime.js `offFollowTick`）**：根因是原版 CatController 的指针牵引与身体 yaw 解耦——转向弹簧滞后时身体已朝新方向移动、脸还停在旧方向（横滑/倒退），停指针后原生 `faceAfter` 还会绕指针走弧移位（侧滑/原地绕圈）。现在 `lifeMode='off'` 改为 `scriptedDrive` 驱动：身体始终朝向实际运动方向/指针（12 rad/s 快速转向、弯道二次方减速），转向期间不再横滑；`TUNE.faceAfter=1e9` 禁用原生绕指针移位；停指针后（0.16s 稳定）先走到「3/4 正面停靠位」（`pickIdleFaceYaw` 在 ±1.45 rad 前半球择优并避屏边），再原地转向到 3/4 正面（`offFaceTurn` 保持热点在朝向射线，根位移 <8px），终点光标正好位于猫正面，不再绕圈/侧滑/长时间背对。
+- **抚摸/甩动交互保留**：光标在猫附近快速往返划动（1.2s 内 3 次反向、划动≥28px、猫慢速）自动切回原生指针输入（`offPetting`），引擎自带 purr360/spinFall 仍触发；抓猫拖拽/拖玩具/点击挥爪/滚轮翻滚仍走原生输入（`catGrabbed`/`YA`）。脚本化阶段 `TUNE.lead=[0,0]`、`TUNE.back=0` 避免指针速度前瞻把根甩向侧面（原生输入时恢复）。
+- **追玩具（自主生活）朝向/面向**：`scriptedDrive` 默认转向 6.5→8.2 rad/s、转向减速改为二次方（急转先转体再加速）；`orientLifeFace` 对齐后仍持续保持热点在朝向射线（3.6 rad/s，坐姿原地转向零漂移）；`find`/`gaze` 也先落到正面 3/4。**坐姿/停驻不再整身背对**：`cool` 观看阶段由「身体对玩具」改为身体固定正面 3/4 + 仅头部（`headLookCur`，±0.85 rad 平滑）看玩具/路过的鸟蝶；`pause/gaze/strollpause/find/cool` 的被动注意 `lifeNotice` 同样改为仅头部转向；`off` 闲坐瞟视（`catGlance`）也改为仅头部，不再整身转背再回正。
+- **多显示器/虚拟屏（main.rs）**：非预览模式改用虚拟屏（`GetSystemMetrics(64+12..15)` 即 76–79：x/y/宽/高），指针与鼠标钩子坐标减去虚拟原点进入猫世界，猫窗口/玩具叠加/提示浮层位置加回虚拟原点；启动位置改为主屏中心（世界坐标）。system-DPI-aware 进程下 Windows 对混合 DPI 副屏坐标做一致虚拟化，坐标换算保持同源；单屏（vs_x=vs_y=0）行为不变。
+- **验证**：
+  - Node 真实随机指针路径 40s（1920×1080 scale1.15）：朝向-运动夹角均值 16.1°→**2.7°**，>60° 帧 7.9%→**0%**，>90° 3.9%→**0%**，max 177°→**38°**；停顿场景（右/上/左上）停稳过程移动帧 >45° 仅 2/1/1 帧（且为起步瞬间），终点 yaw 58°/-65°/-58° 光标位于正前方。
+  - 生活模式 150s 四玩具（2560×1440 scale1.4375）：移动帧 >45° 1/4892 帧（0.02%），0 帧 >90°；420s 坐姿背对率 cool/sit **45.7%→0%**、pause/sit 0%、cool/idle 1.8%；180s 事件流 chase/watch/cool/wander/pause 正常。
+  - 抚摸：光标在坐姿猫上 8Hz±45px 摆动 → 原生 `spinFall` 触发（215 帧）。
+  - 真机 ustc-wmw（新 helper 45,843,456 B sha256 `4ea1e6df6c952ec6c034e514df8a57105746833604700db1c0f7e9d83c3cedaf`，engineJs=380136B）：
+    - `realfix1`（指针多段平移/快速折返/停顿 12.5s，114 帧 + 4 张全屏截图）：折返帧朝向随运动方向；停稳后猫停在光标上方右前 3/4 正面（截图 `crop_shot_c_730.png`：红圈在猫前爪左前、露脸）；fps 63.x；证据 `evidence-local/eval_v8/action72/cat_probe/realfix1/`。
+    - `reallife2`（四玩具自主生活 58s，457 帧）：逐帧眼像素统计中坐/卧/睡背对段 0（v8.7 构建 `reallife1` 曾出现整段背坐）；`fps=63.3`、`wsMB=84.0`、`--restore exit 0`；证据 `.../cat_probe/reallife2/`。
+    - `multimon`（双 1920×1080 虚拟屏 3840×1080）：指针 1600→2400→2700，`ox=2500` 猫窗口进入副屏、指针红圈在副屏可见，状态 walk/run→sit→lieDown，`fps=63.6`；证据 `.../cat_probe/multimon/`。
+    - `simfix`（`--sim cat` 四玩具 14s）：pawLeft/pawRight/roll/caught/stretch 事件正常，63.1fps，`restore=0`。
+  - 清理：ustc-wmw `cc-ui\cattest` 及全部 Cat* 计划任务已删；`--restore` 已恢复光标。**未发布**：cursor-butler 本地提交，未 push/Release（latest.json 仍 5.1.0）；未改小精灵/主题资产。
+  - 已知边界：多屏混合 DPI 仅按 system-aware 虚拟化坐标实现，未在真实异 DPI 双屏物理环境验证；负原点（左/上副屏）布局未实测；极快甩动（>1200px/s 单帧折返）仍可能有 ~0.1s 起转过渡。
+
 ## v5.2.0 追加 24（2026-12-30 · 修捕获鸟/蝴蝶后强制坐一下又起身 + 边缘裁切（提示/猫/羽毛球）+ 慢速鼠标不退出生活/不重置 idle + 睡眠期玩具 60fps + 菜单/系统浮层避让 + 鸟蝶窗口固定尺寸）
 - **逮到鸟/蝴蝶后不再“坐一下又立马起来”**：根因是原版 idle 的 `sitAfter=1s` 在捕获挣扎期间（1.15–1.8s，lifeTick 为保持挣扎提前 return）持续累计，爪子收完后就会入坐；挣脱后 life 的 watch 0.22–0.55s 才起追，屏幕上就是刚坐下又猛地站起。现在 `preyCatchHold` 在 `bird/flit.state==='caught'` 期间把 `TUNE.sitAfter` 置为 1e9，挣脱后仅在猫真正开始移动（lifeFrameSpd>14，原版同时会重置 idle 计时）才释放；life 活跃时一直保持到追击起步，off/return 则 0.8s 宽限（最长 2.4s）。A/B 强制 life watch+catch：旧版 1.0s 后 `idle→sit`、破持时再起身追；新版全程 idle→watch→chase（无 sit）；单次点击捕获（鸟/蝶）也不再在破持瞬间落座。
 - **边缘裁切修复（提示点/猫/羽毛球）**：

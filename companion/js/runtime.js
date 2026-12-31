@@ -16,7 +16,7 @@
   var attn = { yarn: 0, paper: 0, bird: 0, butterfly: 0 }, attnBase = null, attnDecay = { yarn: 1, paper: 1, bird: 1, butterfly: 1 };
   var attnFocus = '', attnJitT = 0, disturbCD = 0, disturbToy = null, attnSwitchT = 0;
   var lastSwatContact = false, probeT = 0, gazeT = 0, chaseOver = 0, chaseOverSign = 1;
-  var windX = 0, windY = 0, windDrift = 0, lastLifeFX = null, lastLifeFY = null, lifeFrameSpd = 0, returnNudged = false;
+  var windX = 0, windY = 0, windDrift = 0, lastLifeFX = null, lastLifeFY = null, lifeFrameSpd = 0, lifeFrameVX = 0, lifeFrameVY = 0, returnNudged = false;
   var swatPlan = null; // { toy, catchIt, dodged, miss, dodgeAt } resolved before the paw lands
   var swatResolve = null, chaseOverCD = 0;
   var chaseStyle = null, chaseAggro = 1;
@@ -51,8 +51,17 @@
   var lifePurrCD = 0, lifeMeowCD = 0, lifeStretchCD = 0;
   var pickPrevToy = '', pickStreak = 0;
   var wakeStretch = 0, wakeStretchT = 0;
+  // pointer-follow (lifeMode 'off'): facing-locked native follow + in-place settle at a 3/4-front resting slot
+  var offSettling = false, offSettleX = 0, offSettleY = 0, offSettleYaw = -0.9;
+  var offPtrMoveT = -9, offPtrVX = 0, offPtrVY = 0, offPtrLastT = null, offPtrLastX = 0, offPtrLastY = 0, offNativeT = -9;
+  var offPetting = false, offPettingT = -9, offRevT = -9, offRevN = 0, offPrevMoveX = 0, offPrevMoveY = 0, offStrokeLen = 0;
+  var catGrabbed = false;
+  // head-only look (toward nearby flyers / watched toy) so the body keeps facing the viewer
+  var headLookCur = 0, headLookTarget = 0;
   var TUNE = (typeof CatController !== 'undefined' && CatController.TUNE) ? CatController.TUNE : null;
-  var TUNE0 = TUNE ? { sitAfter: TUNE.sitAfter, sleepAfter: TUNE.sleepAfter, faceAfter: TUNE.faceAfter, back: TUNE.back, lead: TUNE.lead ? TUNE.lead.slice() : null } : null;
+  // Native idle faceAfter walks the root around a stationary pointer to reach its 3/4 pose (sideways orbit).
+  // runtime owns idle facing now (in-place turn), so keep the native idle face turn disabled.
+  var TUNE0 = TUNE ? { sitAfter: TUNE.sitAfter, sleepAfter: TUNE.sleepAfter, faceAfter: 1e9, back: TUNE.back, lead: TUNE.lead ? TUNE.lead.slice() : null } : null;
   var LIFE = {
     observeMin: 6, observeMax: 12,
     playMin: 150, playMax: 300,
@@ -580,6 +589,9 @@
     sessionDone = false; coolT = 0; coolPhase = 'follow'; coolReengaged = false; coolLookCur = 0; coolLookTarget = 0; coolLookT = 0; coolAlignT = 0;
     offPurrT = lrand(10, 18); offMeowT = lrand(30, 55); offStretchT = lrand(45, 80);
     lifePurrCD = lrand(4, 8); lifeMeowCD = lrand(22, 44); lifeStretchCD = 30;
+    offSettling = false; offPtrMoveT = -9; offPtrVX = 0; offPtrVY = 0; offPtrLastT = null;
+    offPetting = false; offPettingT = -9; offRevT = -9; offRevN = 0; offPrevMoveX = 0; offPrevMoveY = 0; offStrokeLen = 0;
+    catGrabbed = false; headLookCur = 0; headLookTarget = 0;
     applyTune();
   }
   function rawMove(x, y){
@@ -588,6 +600,13 @@
     ctrl.pointerMove(x, y, synT());
     // automated life steering must not be mistaken for the user's petting strokes (hard strokes trigger spinFall)
     if (lifeMode !== 'off' && typeof ctrl.pointerLeave === 'function') ctrl.pointerLeave();
+  }
+  // synthetic pointer move while the real cursor is stationary (idle settle / in-place turn): never feeds stroke detection
+  function rawAutoMove(x, y){
+    x = clampv(x, 6, WW - 6); y = clampv(y, 6, WH - 6);
+    vpX = x; vpY = y; vpInit = true;
+    ctrl.pointerMove(x, y, synT());
+    if (typeof ctrl.pointerLeave === 'function') ctrl.pointerLeave();
   }
   function dirF(ux, uy){ return Math.sqrt(ux * ux + (uy / GROUND_DV) * (uy / GROUND_DV)); }
   function catPos(){ return { x: frameX, y: frameY }; }
@@ -618,21 +637,23 @@
       frameYaw = y;
     }
   }
-  function scriptedDrive(tx, ty, speed, dt, stopDist){
+  function scriptedDrive(tx, ty, speed, dt, stopDist, turnRate, minAlign){
     tx = clampv(tx, 6, WW - 6); ty = clampv(ty, 6, WH - 6);
     dt = Math.max(dt || lastDt || 0.016, 0.001);
     var p = catPos(), dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy) || 1;
     var tYaw = Math.atan2(dx, dy / GROUND_DV);
     var err = normAngle(tYaw - frameYaw), absErr = Math.abs(err);
-    var maxTurn = 6.5;
+    var maxTurn = turnRate || 8.2;
     var ny = frameYaw + clampv(err, -maxTurn * dt, maxTurn * dt);
     setCtrlYaw(ny);
     var arrived = stopDist != null && d <= stopDist;
     var spd = 0;
     if (!arrived && speed > 0) {
-      // slow naturally in sharp turns so the body never skids sideways
-      var align = 0.25 + 0.75 * (0.5 + 0.5 * Math.cos(err));
-      spd = speed * clampv(align, 0.25, 1);
+      // slow down in sharp turns so the body pivots toward the target before sprinting off
+      var a0 = minAlign == null ? 0.16 : minAlign;
+      var align = 0.5 + 0.5 * Math.cos(err);
+      align = a0 + (1 - a0) * align * align;
+      spd = speed * clampv(align, a0, 1);
     }
     var sc = catScale(), ex = 0;
     if (spd > 1) {
@@ -642,8 +663,77 @@
     var D = 41.8 + ex;
     var px = frameX + Math.sin(ny) * D * sc;
     var py = frameY + Math.cos(ny) * D * sc * GROUND_DV;
-    rawMove(px, py);
+    rawAutoMove(px, py);
     return arrived;
+  }
+  // ---- pointer-follow (lifeMode 'off') facing control ----
+  // Native pointer tow pulls the root straight at the cursor regardless of body yaw, so fast direction changes
+  // made the cat slide sideways/backwards for the whole native turn. runtime locks body yaw onto the cursor
+  // direction at a high turn rate while the native controller still owns gait/speed/petting.
+  function pickIdleFaceYaw(){
+    var sc = catScale(), R = 41.8 * sc;
+    var px = realX == null ? frameX : realX, py = realY == null ? frameY : realY;
+    var best = -0.9, bestScore = 1e9;
+    for (var i = 0; i <= 20; i++) {
+      var yw = -1.45 + i * 0.145;
+      var rx = px - Math.sin(yw) * R, ry = py - Math.cos(yw) * R * GROUND_DV;
+      var edge = 0;
+      if (rx < 34 || rx > WW - 34) edge += Math.min(3.0, (Math.max(34 - rx, rx - (WW - 34)) / 36 + 0.7));
+      if (ry < 34 || ry > WH - 34) edge += Math.min(3.0, (Math.max(34 - ry, ry - (WH - 34)) / 36 + 0.7));
+      var turn = Math.abs(normAngle(yw - frameYaw));
+      // prefer a clear 3/4-front view (face visible) over a profile/straight-on pose
+      var absY = Math.abs(yw);
+      var pose = absY < 0.35 ? 0.25 : (absY > 1.12 ? 1.0 + (absY - 1.12) * 4 : 0);
+      var score = turn * 0.35 + edge + pose;
+      if (score < bestScore) { bestScore = score; best = yw; }
+    }
+    return best;
+  }
+  function offFaceTurn(dt, yawT, rate){
+    var err = normAngle(yawT - frameYaw), ae = Math.abs(err);
+    if (ae > 0.02) setCtrlYaw(frameYaw + clampv(err, -rate * dt, rate * dt));
+    var sc = catScale(), D = 41.8 * sc;
+    rawAutoMove(frameX + Math.sin(frameYaw) * D, frameY + Math.cos(frameYaw) * D * GROUND_DV);
+    return ae <= 0.025;
+  }
+  function offFollowTick(dt){
+    if (realX == null) return;
+    if (catGrabbed || (YA && YA.on)) { offSettling = false; return; }
+    // near the cat the real pointer is fed natively so petting strokes (purr360/spinFall) still work
+    if (offPetting && simT - offPtrMoveT > 0.3) offPetting = false;
+    if (offPetting || simT - offNativeT < 0.18) { offSettling = false; return; }
+    var dx = realX - frameX, dy = realY - frameY, d = Math.hypot(dx, dy) || 1;
+    var rest = nativeRest(dx / d, dy / d);
+    var idleAge = simT - offPtrMoveT;
+    if (idleAge > 0.12) { offPtrVX = 0; offPtrVY = 0; }
+    var pspd = Math.hypot(offPtrVX, offPtrVY);
+    var special = frameState === 'purr360' || frameState === 'stretch' || frameState === 'meow' || frameState === 'roll' || frameState === 'spinFall' || frameState === 'pawLeft' || frameState === 'pawRight' || frameState === 'pawBoth';
+    var settled = !special && d <= rest + 10 && idleAge > 0.16 && pspd < 90 && frameState !== 'run' && frameState !== 'wake' && frameState !== 'lieDown' && frameState !== 'sleep';
+    if (!settled) {
+      offSettling = false;
+      if (special) return;
+      // scripted, facing-locked follow: body always faces where it moves (native pointer tow/hold is bypassed here)
+      var far = d - rest, speed = 0;
+      if (d > rest + 6) {
+        if (pspd > 220 || far > 120) speed = LIFE.runV * 1.30;
+        else if (pspd > 80 || far > 45) speed = LIFE.walkV * 1.9;
+        else speed = LIFE.slowV * 1.6;
+        speed = Math.max(speed, Math.min(620, pspd * 1.25 + 40));
+        speed = Math.min(speed, 620);
+      }
+      scriptedDrive(realX, realY, speed, dt, rest + 6, 12.0, 0.10);
+      return;
+    }
+    if (!offSettling) {
+      offSettling = true;
+      offSettleYaw = pickIdleFaceYaw();
+      var sc0 = catScale(), R0 = 41.8 * sc0;
+      offSettleX = clampv(realX - Math.sin(offSettleYaw) * R0, 6, WW - 6);
+      offSettleY = clampv(realY - Math.cos(offSettleYaw) * R0 * GROUND_DV, 6, WH - 6);
+    }
+    var sd = Math.hypot(offSettleX - frameX, offSettleY - frameY);
+    if (sd > 8) { scriptedDrive(offSettleX, offSettleY, LIFE.slowV * 2.2, dt, 5, 9.5, 0.10); return; }
+    offFaceTurn(dt, offSettleYaw, 4.4);
   }
   function ringPointer(tx, ty, dt, omega, jitter){
     scriptedDrive(tx, ty, 0, dt || lastDt, null);
@@ -825,6 +915,7 @@
     if (lifeMode === 'off' || lifeMode === 'return') return;
     lifeMode = 'return'; hideHint = false; autoSwatAt = -9; returnNudged = false; swatPlan = null; swatResolve = null;
     lifeNotice = null; catGlance = null; glanceReturn = false; coolLookCur = 0; coolLookTarget = 0;
+    offSettling = false; headLookCur = 0; headLookTarget = 0;
     ev('life:return');
   }
   function finishReturn(){
@@ -834,6 +925,7 @@
     if (realX != null) rawMove(vpX, vpY);
     observeDur = lrand(LIFE.observeMin, LIFE.observeMax);
     idleT = 0; catGlance = null; lifeNotice = null; glanceReturn = false;
+    offSettling = false; offPtrMoveT = simT - 0.5; headLookCur = 0; headLookTarget = 0;
     offPurrT = lrand(4, 10); offMeowT = lrand(22, 40); offStretchT = lrand(30, 60);
     ev('life:arrived');
   }
@@ -841,6 +933,7 @@
     if (!hasToy() || (YA && YA.on)) return;
     if (realX != null) { vpX = realX; vpY = realY; vpInit = true; }
     swatPlan = null; swatResolve = null; catGlance = null; lifeNotice = null; glanceReturn = false; wakeStretch = 0;
+    offSettling = false; headLookCur = 0; headLookTarget = 0; lifeFaceYaw = pickLifeFaceYaw();
     var p0 = catPos();
     lifeHomeX = p0.x; lifeHomeY = p0.y; lifeStuckT = 0; nearSwats = 0;
     if (forceToy && enabledToys().indexOf(forceToy) >= 0) { setLifeToy(forceToy, true); attnDecay[forceToy] = Math.min(attnDecay[forceToy], 0.75); }
@@ -930,7 +1023,7 @@
   function startChase(){ chaseOver = 0; chaseOverCD = 0; lifeMode = 'chase'; lifeT = 0; swatPlan = null; chaseStyle = 'rush'; chaseAggro = lrand(0.95, 1.05); ev('life:chase'); }
   function swatReachPx(rest){ return Math.max(rest + 12, 60 * speedK()); }
   function startProbe(){ swatPlan = null; lifeMode = 'probe'; lifeT = 0; probeT = lrand(0.35, 0.95); ev('life:probe'); }
-  function startGaze(){ swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(2.4, 4.0); ev('life:gaze'); }
+  function startGaze(){ swatPlan = null; lifeMode = 'gaze'; lifeT = 0; gazeT = lrand(2.4, 4.0); lifeFaceYaw = pickLifeFaceYaw(); ev('life:gaze'); }
   function holdTowardToy(dt){
     dt = dt || lastDt || 0.016;
     var tp = toyPoint();
@@ -952,6 +1045,7 @@
   function startCool(nextMode, endsSession){
     swatPlan = null;
     lifeMode = 'cool'; lifeT = 0; coolT = 0; coolPhase = 'follow';
+    lifeFaceYaw = pickLifeFaceYaw();
     coolEndNext = nextMode === 'wander' ? 'wander' : 'tired';
     coolFollowDur = (lifeToy === 'bird' || lifeToy === 'butterfly') ? lrand(0.8, 1.5) : lrand(1.3, 2.4);
     coolWatchDur = lrand(4.0, 5.8);
@@ -1106,12 +1200,11 @@
   function orientLifeFace(dt, yawT){
     if (!ctrl) return true;
     if (frameState === 'purr360' || frameState === 'stretch' || frameState === 'meow' || frameState === 'roll' || frameState === 'spinFall' || frameState === 'pawLeft' || frameState === 'pawRight' || frameState === 'pawBoth' || frameState === 'wake') return false;
-    var err = normAngle(yawT - frameYaw), rate = 3.1, ae = Math.abs(err);
-    if (ae < 0.035) return true;
-    setCtrlYaw(frameYaw + clampv(err, -rate * dt, rate * dt));
+    var err = normAngle(yawT - frameYaw), rate = 3.6, ae = Math.abs(err);
+    if (ae >= 0.035) setCtrlYaw(frameYaw + clampv(err, -rate * dt, rate * dt));
     var sc = catScale(), D = 41.8 * sc;
     rawMove(frameX + Math.sin(frameYaw) * D, frameY + Math.cos(frameYaw) * D * GROUND_DV);
-    return false;
+    return ae < 0.035;
   }
   function finishLifeNotice(){
     var n = lifeNotice; lifeNotice = null;
@@ -1129,7 +1222,8 @@
     if (!lifeNotice) return false;
     var n = lifeNotice, s = flyingToyScreen(n.toy);
     if (simT >= n.until || !toyPresent(n.toy) || !isToyFlying(n.toy)) return finishLifeNotice();
-    if (s) holdFacing(yawToScreen(s.x, s.y), dt);
+    // only the head tracks a passing flyer; the body keeps its viewer-facing pose (never spins its back to the user)
+    if (s) headLookTarget = clampv(normAngle(yawToScreen(s.x, s.y) - frameYaw), -0.8, 0.8);
     return false;
   }
   function envNoticeTick(dt){
@@ -1175,17 +1269,12 @@
       if (simT >= catGlance.until || !gs || !isToyFlying(catGlance.toy) || !toyPresent(catGlance.toy)) { catGlance = null; glanceReturn = true; }
       else {
         catGlance.yaw = yawToScreen(gs.x, gs.y);
-        if (frameState === 'sit' || frameState === 'idle') faceYawToward(catGlance.yaw, dt, 3.2);
+        // head-only glance: the seated body keeps facing the cursor/viewer
+        headLookTarget = clampv(normAngle(catGlance.yaw - frameYaw), -0.8, 0.8);
         return;
       }
     }
-    if (glanceReturn) {
-      if (frameState === 'sit' || frameState === 'idle') {
-        faceYawToward(sitHomeYaw, dt, 2.8);
-        if (Math.abs(normAngle(sitHomeYaw - frameYaw)) < 0.04) glanceReturn = false;
-      } else glanceReturn = false;
-      return;
-    }
+    if (glanceReturn) { glanceReturn = false; }
     // occasional original content clips while sitting calmly (hearts / meow / stretch).
     // timers only advance while settled in sit/idle (not while asleep or walking): otherwise they went negative
     // during every nap and fired the moment the cat next sat down, making it look like hearts cause sleep.
@@ -1198,8 +1287,13 @@
   }
   function lifeTick(dt){
     lastDt = dt;
-    if (lastLifeFX == null) lifeFrameSpd = 0;
-    else lifeFrameSpd = Math.hypot(frameX - lastLifeFX, frameY - lastLifeFY) / Math.max(dt, 0.001);
+    headLookTarget = 0;
+    if (lastLifeFX == null) { lifeFrameSpd = 0; lifeFrameVX = 0; lifeFrameVY = 0; }
+    else {
+      lifeFrameVX = (frameX - lastLifeFX) / Math.max(dt, 0.001);
+      lifeFrameVY = (frameY - lastLifeFY) / Math.max(dt, 0.001);
+      lifeFrameSpd = Math.hypot(lifeFrameVX, lifeFrameVY);
+    }
     lastLifeFX = frameX; lastLifeFY = frameY;
     if (disturbCD > 0) disturbCD -= dt;
     attnTick(dt);
@@ -1211,10 +1305,9 @@
       if (lifeStretchCD > 0) lifeStretchCD -= dt;
     }
     if (TUNE && TUNE0) {
-      // Preserve the original CatController tuning (faceAfter front-3/4 idle turn, sitAfter, sleepAfter, back, lead).
-      // Only suppress the native idle face-turn while the passive glance layer is temporarily steering the cat.
-      // life mode drives a hidden virtual hotspot: suppress the native idle orbit around that invisible point
-      TUNE.faceAfter = (lifeMode !== 'off' || lifeNotice || catGlance || glanceReturn) ? 1e9 : TUNE0.faceAfter;
+      // Keep original CatController tuning (sitAfter, sleepAfter, back, lead). The native idle faceAfter orbit is
+      // disabled globally: runtime handles idle facing with in-place turns (see offFollowTick / orientLifeFace).
+      TUNE.faceAfter = 1e9;
       // after catching bird/butterfly, keep the native 1s idle-sit from firing during the struggle or in the brief
       // watch beat before the chase resumes (otherwise the cat sits down and pops back up as the catch ends)
       var preyCaughtNow = (typeof bird !== 'undefined' && bird && bird.state === 'caught') || (typeof flit !== 'undefined' && flit && flit.state === 'caught');
@@ -1235,12 +1328,16 @@
       // life pauses keep the cat seated instead of folding into a nap mid-pause (longer sitting)
       var lifeSitHold = (lifeMode === 'pause' || lifeMode === 'gaze' || lifeMode === 'strollpause' || lifeMode === 'find' || lifeMode === 'cool');
       TUNE.sleepAfter = (catGlance || glanceReturn || lifeSitHold || heartFxT >= 0) ? 1e9 : TUNE0.sleepAfter;
-      if (TUNE0.back != null) TUNE.back = TUNE0.back;
-      if (TUNE0.lead) TUNE.lead = TUNE0.lead;
+      // native pointer-lead / push-back belong to the old native pointer tow; scripted steering keeps the hidden
+      // hotspot collinear with the heading so those must stay off (they flung the root sideways while turning)
+      var nativeTow = lifeMode === 'off' && (catGrabbed || (YA && YA.on) || offPetting || simT - offNativeT < 0.18);
+      if (TUNE0.back != null) TUNE.back = nativeTow ? TUNE0.back : 0;
+      if (TUNE0.lead) TUNE.lead = nativeTow ? TUNE0.lead : [0, 0];
     }
     if (swatResolve && simT > swatResolve.expireAt + 0.6) { swatResolve = null; }
     if (lifeMode === 'off') {
       idleT += dt;
+      offFollowTick(dt);
       if (!calmMode && !(YA && YA.on)) {
         if (disturbCD <= 0 && idleT > LS(observeDur) * 0.55) {
           var nearT = nearFlyToy(160 * catScale());
@@ -1286,10 +1383,11 @@
     var rest = nativeRest(bux, buy);
     switch (lifeMode) {
       case 'find':
-        // let the native idle faceAfter/sitAfter/sleepAfter behave; only our passive glance may briefly steer
         if (lifeNotice) {
           if (updateLifeNoticeFacing(dt)) break;
         }
+        // settle into the viewer-facing 3/4 pose while locating the toy (head-only glance at flyers)
+        if (lifeT < 0.55) orientLifeFace(dt, lifeFaceYaw);
         if (lifeT >= findDur) { lifeNotice = null; lifeMode = 'approach'; lifeT = 0; }
         break;
       case 'approach':
@@ -1356,7 +1454,9 @@
           coolT += dt;
           if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
           if (bd <= swatReachPx(rest) + 16 || (!cmoving && bd < 190 * catScale()) || coolT >= coolFollowDur) {
-            coolPhase = 'watch'; lifeT = 0; coolLookT = 0; coolAlignT = 0.55; break;
+            coolPhase = 'watch'; lifeT = 0; coolLookT = 0; coolAlignT = 0;
+            lifeFaceYaw = pickLifeFaceYaw();
+            break;
           }
           steerTo(tp.x, tp.y, LIFE.slowV * 1.45, dt);
           break;
@@ -1369,20 +1469,23 @@
           ev('life:reengage:' + lifeToy);
           startChase(); break;
         }
+        // watching beat: body sits in the viewer-facing 3/4 pose; only the head follows the toy
         var tyaw = yawToScreen(tp.x, tp.y);
-        if (coolAlignT > 0 && frameState !== 'sit') {
-          if (orientLifeFace(dt, tyaw)) coolAlignT = 0; else coolAlignT -= dt;
-        } else if (Math.abs(normAngle(tyaw - frameYaw)) > 0.07) {
-          faceYawToward(tyaw, dt, frameState === 'sit' ? 2.2 : 2.8);
-        }
-        if (frameState === 'sit') {
-          if (!cmoving) {
+        orientLifeFace(dt, lifeFaceYaw);
+        if (!lifeNotice && (frameState === 'sit' || frameState === 'idle')) {
+          var trel = normAngle(tyaw - frameYaw);
+          if (cmoving) headLookTarget = clampv(trel, -0.8, 0.8);
+          else if (Math.abs(trel) > 2.2) {
+            // toy is behind the cat: look around gently instead of staring straight back
             coolLookT -= dt;
-            if (coolLookT <= 0) { coolLookT = lrand(0.85, 1.6); coolLookTarget = lrand(-0.42, 0.42); }
-          } else coolLookTarget = 0;
-          coolLookCur += (coolLookTarget - coolLookCur) * Math.min(1, dt * 4.5);
-        } else {
-          coolLookTarget = 0; coolLookCur += (0 - coolLookCur) * Math.min(1, dt * 8);
+            if (coolLookT <= 0) { coolLookT = lrand(1.1, 2.2); coolLookTarget = lrand(-0.55, 0.55); }
+            headLookTarget = coolLookTarget;
+          } else {
+            coolLookT -= dt;
+            if (coolLookT <= 0) { coolLookT = lrand(1.4, 2.8); coolLookCur = lrand(-0.18, 0.18); }
+            headLookTarget = clampv(trel, -0.55, 0.55) + coolLookCur;
+          }
+          headLookTarget = clampv(headLookTarget, -0.85, 0.85);
         }
         if (lifeT >= coolWatchDur) {
           coolLookCur = 0; coolLookTarget = 0;
@@ -1398,6 +1501,7 @@
         break;
       case 'gaze':
         if (lifeNotice) { if (updateLifeNoticeFacing(dt)) break; }
+        orientLifeFace(dt, lifeFaceYaw);
         if (lifeT >= gazeT && !lifeNotice) {
           if (!sessionDone && maybeSwitchToy(0.55)) { lifeMode = 'find'; lifeT = 0; findDur = lrand(0.7, 1.3); playLeft = Math.max(playLeft, LS(lrand(90, 180))); ev('life:resume'); }
           else goTired();
@@ -1579,6 +1683,9 @@
     heartFxT = -1; sitT = 0; lifeFaceYaw = -0.9; sleepOrientDone = false;
     sessionDone = false; coolT = 0; coolPhase = 'follow'; coolReengaged = false; coolLookCur = 0; coolLookTarget = 0; coolLookT = 0; coolAlignT = 0;
     tBase = null; realX = null; realY = null;
+    offSettling = false; offPtrMoveT = -9; offPtrVX = 0; offPtrVY = 0; offPtrLastT = null; offNativeT = -9;
+    offPetting = false; offPettingT = -9; offRevT = -9; offRevN = 0; offPrevMoveX = 0; offPrevMoveY = 0; offStrokeLen = 0;
+    catGrabbed = false; headLookCur = 0; headLookTarget = 0;
     offPurrT = lrand(10, 18); offMeowT = lrand(30, 55); offStretchT = lrand(45, 80);
     lifePurrCD = lrand(4, 8); lifeMeowCD = lrand(22, 44); lifeStretchCD = 30;
     vpX = opt.x != null ? opt.x : WW * 0.5; vpY = opt.y != null ? opt.y : WH * 0.62; vpInit = false;
@@ -1647,8 +1754,11 @@
     var fr = ctrl.update(dt);
     frameScale = fr.scale; frameYaw = fr.pose.root.yaw; frameX = fr.x; frameY = fr.y; frameState = fr.state;
     sitT = frameState === 'sit' ? sitT + dt : 0;
-    if (lifeMode === 'cool' && coolPhase === 'watch' && (frameState === 'sit' || frameState === 'idle') && Math.abs(coolLookCur) > 0.004 && fr.pose && fr.pose.head) {
-      fr.pose.head.yaw = (fr.pose.head.yaw || 0) + coolLookCur;
+    var hlOn = (frameState === 'sit' || frameState === 'idle');
+    headLookCur += ((hlOn ? headLookTarget : 0) - headLookCur) * Math.min(1, dt * 7.0);
+    if (Math.abs(headLookCur) < 0.003) headLookCur = 0;
+    if (Math.abs(headLookCur) > 0.004 && fr.pose && fr.pose.head) {
+      fr.pose.head.yaw = (fr.pose.head.yaw || 0) + headLookCur;
     }
     if (heartFxT >= 0) {
       heartFxT += dt;
@@ -3873,7 +3983,7 @@
   function toyInfo(){
     var l = enabledToys();
     var o = { toy: l.length ? l.join(',') : 'none', toys: l, lifeToy: lifeToy, held: !!(YA && YA.on), dragging: !!YA, life: lifeMode, hint: hideHint ? 0 : 1,
-      vp: [Math.round(vpX), Math.round(vpY)], cat: [Math.round(frameX), Math.round(frameY)], yaw: Math.round(frameYaw*1000)/1000, style: chaseStyle, lfs: Math.round(lifeFrameSpd) };
+      vp: [Math.round(vpX), Math.round(vpY)], cat: [Math.round(frameX), Math.round(frameY)], yaw: Math.round(frameYaw*1000)/1000, style: chaseStyle, lfs: Math.round(lifeFrameSpd), settle: offSettling ? 1 : 0, pet: offPetting ? 1 : 0 };
     o.attn = { yarn: Math.round((attn.yarn || 0) * 1000) / 1000, paper: Math.round((attn.paper || 0) * 1000) / 1000, bird: Math.round((attn.bird || 0) * 1000) / 1000, butterfly: Math.round((attn.butterfly || 0) * 1000) / 1000 };
     if (toyFlags.yarn && ballYarn) { var cy = ballYarn.center(); o.yarn = { x: Math.round(ballYarn.b.x), z: Math.round(ballYarn.b.z), y: Math.round(ballYarn.b.y), vx: Math.round(ballYarn.b.vx), vz: Math.round(ballYarn.b.vz), cx: Math.round(cy.x), cy: Math.round(cy.y) }; }
     if (toyFlags.paper && ballPaper) { var cp = ballPaper.center(); o.paper = { x: Math.round(ballPaper.b.x), z: Math.round(ballPaper.b.z), y: Math.round(ballPaper.b.y), vx: Math.round(ballPaper.b.vx), vz: Math.round(ballPaper.b.vz), vy: Math.round(ballPaper.b.vy), cx: Math.round(cp.x), cy: Math.round(cp.y), squash: Math.round((paperSim.sq || 0) * 100) / 100, roll: 0, bob: 0 }; }
@@ -3912,10 +4022,44 @@
     },
     move: function(x, y, t){
       var jd = realX == null ? 1e9 : Math.hypot(x - realX, y - realY);
+      var mdx = realX == null ? 0 : x - realX, mdy = realY == null ? 0 : y - realY;
+      if (offPtrLastT != null) {
+        var dtp = simT - offPtrLastT;
+        if (dtp > 0.002) {
+          var ivx = (x - offPtrLastX) / dtp, ivy = (y - offPtrLastY) / dtp;
+          var pa = Math.min(1, Math.max(0.12, dtp / 0.045));
+          offPtrVX += (ivx - offPtrVX) * pa; offPtrVY += (ivy - offPtrVY) * pa;
+        }
+      }
+      offPtrLastT = simT; offPtrLastX = x; offPtrLastY = y;
+      if (jd >= 0.5) offPtrMoveT = simT;
+      // back-and-forth strokes near the cat switch to native pointer feed so the controller's own
+      // purr360 / spinFall petting detection still works (chasing itself is scripted for clean facing)
+      if (lifeMode === 'off' && jd >= 2) {
+        var ml = Math.hypot(mdx, mdy) || 1, ux = mdx / ml, uy = mdy / ml;
+        offStrokeLen += ml;
+        var nearCat = Math.hypot(x - frameX, y - frameY) < 95 * catScale();
+        if (nearCat && lifeFrameSpd < 120 && offPrevMoveX * ux + offPrevMoveY * uy < -0.5 && offStrokeLen >= 28) {
+          offStrokeLen = 0;
+          offRevN = (simT - offRevT < 1.2) ? offRevN + 1 : 1;
+          offRevT = simT;
+          if (offRevN >= 3) {
+            offPetting = true; offPettingT = simT; offRevN = 0;
+          }
+        }
+        offPrevMoveX = ux; offPrevMoveY = uy;
+      }
+      if (offPetting && simT - offPettingT > 0.9) offPetting = false;
       realX = x; realY = y;
       if (lifeMode === 'off') {
-        if (jd >= 0.5) idleT = 0;
-        vpInit = true; vpX = x; vpY = y; ctrl.pointerMove(x, y, relT(t));
+        if (jd >= 0.5) { idleT = 0; offSettling = false; }
+        var petNear = Math.hypot(x - frameX, y - frameY) < 110 * catScale();
+        if (offPetting && !petNear) offPetting = false;
+        if (catGrabbed || (YA && YA.on) || (offPetting && petNear)) {
+          vpInit = true; vpX = x; vpY = y; ctrl.pointerMove(x, y, relT(t));
+          offNativeT = simT;
+          if (offPetting) offPettingT = simT;
+        }
       } else if (lifeMode === 'return') {
         // destination updated; the return handler walks over
       } else if (jd >= 0.5) {
@@ -3924,22 +4068,23 @@
       if (YA && !YA.on && Math.hypot(x - YA.x, y - YA.y) > 4) tryGrabYarn();
     },
     press: function(side, x, y, t){
-      idleT = 0; realX = x; realY = y;
+      idleT = 0; realX = x; realY = y; offSettling = false; offPtrMoveT = simT;
       if (lifeMode !== 'off') { if (lifeMode !== 'return') exitLife(); var pp = catPos(); if (Math.hypot(x - pp.x, y - pp.y) > 170) return true; }
       vpInit = true; vpX = x; vpY = y;
       return ctrl.press(side, x, y, relT(t));
     },
     scroll: function(dx, dy, t){
-      idleT = 0;
+      idleT = 0; offSettling = false; offPtrMoveT = simT;
       if (lifeMode !== 'off') { if (lifeMode !== 'return') exitLife(); return false; }
       return ctrl.scroll(dx, dy, relT(t));
     },
     grabH: function(h, dy){
       idleT = 0;
       if (lifeMode !== 'off' && lifeMode !== 'return') exitLife();
+      offSettling = false; catGrabbed = true;
       return ctrl.grab({ height: h, dy: dy });
     },
-    drop: function(){ return ctrl.drop(); },
+    drop: function(){ catGrabbed = false; offSettling = false; return ctrl.drop(); },
     pointerDown: pointerDown,
     pointerUp: pointerUp,
     meow: function(l){ return ctrl.meow(l); },
