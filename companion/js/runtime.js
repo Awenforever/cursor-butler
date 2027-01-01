@@ -721,7 +721,7 @@
         speed = Math.max(speed, Math.min(620, pspd * 1.25 + 40));
         speed = Math.min(speed, 620);
       }
-      scriptedDrive(realX, realY, speed, dt, rest + 6, 12.0, 0.10);
+      scriptedDrive(realX, realY, speed, dt, rest + 6, 22.0, 0.04);
       return;
     }
     if (!offSettling) {
